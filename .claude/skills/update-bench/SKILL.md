@@ -36,7 +36,8 @@ Work in `${ZSH_SETTINGS_DIR:-$PWD}`. Stop and say so if that is not this checkou
 
 Run `git status` and record every file it reports as modified, staged or untracked. That is this
 run's exclusion set: another session shares this tree, so nothing in it may be edited or committed
-here. Step 6 re-derives it.
+here. Step 6 re-derives it. A snapshot file that `bench-export` rewrites whole is never in the
+exclusion set: step 3 writes it again and step 6 commits it.
 
 `git fetch origin`, then:
 
