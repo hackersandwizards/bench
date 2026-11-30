@@ -3,6 +3,6 @@ $HOME/.bun/install/global node_modules (448 installed)
 ├── @openai/codex@0.172.0
 ├── ccusage@20.1.2
 ├── chrome-devtools-mcp@1.14.0
-├── mcp-remote@0.16.7
+├── mcp-remote@0.17.2
 ├── node-gyp@13.1.0
 └── npm-check@6.0.1

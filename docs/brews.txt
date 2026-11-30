@@ -53,7 +53,6 @@ gzip
 harfbuzz
 hf
 huggingface-cli
-icu4c@78
 icu4c@79
 jaq
 jpeg-turbo
@@ -110,7 +109,6 @@ nspr
 nss
 oniguruma
 openjpeg
-openssl@3
 openssl@4
 opus
 p11-kit
