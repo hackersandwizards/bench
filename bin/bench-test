@@ -1236,6 +1236,8 @@ mkdir -p "$H/.local/share/atuin"
 sqlite3 "$H/.local/share/atuin/history.db" "create table history(cwd text); insert into history values('$H/opt/repo'),('$H/opt/repo/sub'),('$H/opt/repo-old');"
 mkdir -p "$H/opt/repo/gone"
 zoxide add -s 3 "$H/opt/repo"; zoxide add "$H/opt/repo/home" "$H/opt/repo/gone" "$H/opt/repo-old"
+zo_db="$H/zoxide/db.zo"
+[[ ! -f $H/zoxide/db.txt ]] || zo_db="$H/zoxide/db.txt"
 rmdir "$H/opt/repo/gone"
 mkdir -p "$H/.config/tool" "$H/opt/elsewhere"
 printf 'see %s/opt/repo\n' "$H" > "$H/opt/elsewhere/ref.md"
@@ -1255,7 +1257,7 @@ assert_eq "list: the Claude projects of the repo and its subfolder, not of repo-
 found     $e-sub" "$(grep 'found     -' <<< "$out" | sed 's/^  //')"
 assert_ok "list: a config Stow links into ~/.config is followed" grep -qF "$H/.config [!**/gcloud/**]: 1 file(s), 1 ref(s)" <<< "$out"
 assert_ok "list: atuin's directory column" grep -qF "atuin [history.db history.cwd]: 1 file(s), 2 ref(s)" <<< "$out"
-assert_ok "list: zoxide entries, the sibling left out" grep -qF "zoxide/db.zo: 1 file(s), 3 ref(s)" <<< "$out"
+assert_ok "list: zoxide entries, the sibling left out" grep -qF "$zo_db: 1 file(s), 3 ref(s)" <<< "$out"
 assert_ok "plan: a zoxide entry with no folder left is named" grep -qF "drop      $H/opt/repo/gone" <<< "$(bpx "$H/opt/repo" "$H/opt/new")"
 assert_ok "list: a database it cannot read is named, not dropped" grep -qF "cannot read $H/.codex/state_9.sqlite" <<< "$out"
 assert_ok "list: a docker that does not answer is named, not read as no containers" grep -q "containers not checked" <<< "$out"
@@ -1309,7 +1311,7 @@ $H/opt/new/home
 $H/opt/repo-old" "$(zoxide query --list --all | sort)"
 assert_ok "zoxide: a vanished folder is named" grep -qF "dropped   $H/opt/repo/gone" <<< "$out"
 assert_eq "zoxide: a just-used entry scores as before" "12.0" "$(zoxide query --list --score "$H/opt/new" | awk -v p="$H/opt/new" '$2 == p { print $1 }')"
-assert_ok "zoxide: a copy of the database first" test -s "$H/zoxide/db.zo.bench-paths-bak"
+assert_ok "zoxide: a copy of the database first" test -s "$zo_db.bench-paths-bak"
 
 out=$(LSOF_OUT=$'p43\nczsh\nn'"$H/opt/new" bpx --apply "$H/opt/repo" "$H/opt/new")
 n=$(printf '%s' "$H/opt/new" | sed 's/[^A-Za-z0-9]/-/g')
@@ -1319,7 +1321,33 @@ assert_eq "text store rewritten, sibling key untouched" \
 assert_ok "with a backup next to it" grep -q "$H/opt/repo\"" "$H/.claude.json.bench-paths-bak"
 assert_ok "the repo-old project stays" test -d "$H/.claude/projects/$e-old"
 assert_eq "its memory link follows the move" "$H/opt/new/.git" "$(readlink "$H/.claude/projects/$n/memory")"
-rm -rf "$tdir"; unset -f bpx; unset _ZO_DATA_DIR
+
+unset _ZO_DATA_DIR
+if [[ $zo_db == */db.txt ]]; then
+  zo_xdg="$H/xdg"
+  legacy="$H/Library/Application Support/zoxide/db.zo"
+  current="$zo_xdg/zoxide/db.txt"
+  mkdir -p "$(dirname "$legacy")" "$H/opt/legacy"
+  python3 -I - "$legacy" "$H/opt/legacy" <<'PY'
+import os, struct, sys, time
+from pathlib import Path
+
+path = os.fsencode(sys.argv[2])
+Path(sys.argv[1]).write_bytes(struct.pack("<IQQ", 3, 1, len(path)) + path + struct.pack("<dQ", 3, int(time.time())))
+PY
+  cp "$legacy" "$tdir/zoxide-original"
+  out=$(XDG_DATA_HOME="$zo_xdg" bpx "$H/opt/legacy" "$H/opt/converted")
+  assert_ok "zoxide: plan finds the legacy macOS database" grep -qF "$legacy: 1 file(s), 1 ref(s)" <<< "$out"
+  assert_ok "zoxide: plan leaves the legacy database intact" cmp -s "$legacy" "$tdir/zoxide-original"
+  assert_fail "zoxide: plan does not migrate the database" test -e "$current"
+  mv "$H/opt/legacy" "$H/opt/converted"
+  out=$(XDG_DATA_HOME="$zo_xdg" bpx --apply "$H/opt/legacy" "$H/opt/converted")
+  assert_ok "zoxide: apply backs up the legacy format before migration" cmp -s "$legacy.bench-paths-bak" "$tdir/zoxide-original"
+  assert_ok "zoxide: apply moves the entry in the XDG database" grep -qF "$H/opt/converted" "$current"
+  out=$(XDG_DATA_HOME="$zo_xdg" bpx "$H/opt/converted")
+  assert_ok "zoxide: list finds the current XDG database" grep -qF "$current: 1 file(s), 1 ref(s)" <<< "$out"
+fi
+rm -rf "$tdir"; unset -f bpx
 
 step "README App Store checklist"
 assert_eq "the README names the Brewfile App Store apps" \

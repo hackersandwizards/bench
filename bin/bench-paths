@@ -57,7 +57,7 @@ grep -q "^$$ " <<< "$procs" || { echo "bench-paths: ps listed no process, not ev
 running() {  # running "a,b": the first of these process names that runs
   local n names; IFS=, read -ra names <<< "$1"
   for n in "${names[@]}"; do
-    cut -d' ' -f2- <<< "$procs" | grep -qxF -- "$n" || continue
+    grep -qxF -- "$n" < <(cut -d' ' -f2- <<< "$procs") || continue
     printf '%s' "$n"; return 0
   done
   return 1
@@ -133,6 +133,18 @@ done
 # reload; zoxide goes through its CLI; source is a copy whose source must
 # change; binary is listed only.
 AS="$HOME/Library/Application Support"
+zoxide_db() {
+  local legacy=${_ZO_DATA_DIR-$AS/zoxide}/db.zo xdg=${XDG_DATA_HOME:-} current version
+  [[ $xdg == /* ]] || xdg="$HOME/.local/share"
+  current=${_ZO_DATA_DIR-$xdg/zoxide}/db.txt
+  version=$(zoxide --version 2>/dev/null)
+  if [[ -e $current && ! $version =~ ^zoxide\ 0\.([0-9]|10)\. ]]; then
+    printf '%s\n' "$current"
+  else
+    printf '%s\n' "$legacy"
+  fi
+}
+
 stores() {
   cat <<EOF
 text|claude|$HOME/.claude.json|
@@ -169,7 +181,7 @@ text||$HOME/.zshrc|
 text||$HOME/.zshenv|
 text||$HOME/.zprofile|
 sqlite||$HOME/.local/share/atuin|history.db history.cwd
-zoxide||${_ZO_DATA_DIR:-$AS/zoxide}/db.zo|
+zoxide||$(zoxide_db)|
 launchd||$HOME/Library/LaunchAgents|*.plist
 EOF
 }
@@ -208,6 +220,23 @@ print(total)
 PY
 )
 
+zoxide_rows() (
+  if [[ $1 == */db.txt ]]; then
+    zoxide query --list --all --score
+    return
+  fi
+  # zoxide 0.11 migrates and removes db.zo even during a query.
+  local scratch output
+  scratch=$(mktemp -d) || return 1
+  trap 'rm -rf -- "$scratch"' EXIT
+  cp "$1" "$scratch/db.zo" || return 1
+  output=$(_ZO_DATA_DIR="$scratch" zoxide query --list --all --score 2>"$scratch/stderr") || {
+    cat "$scratch/stderr" >&2
+    return 1
+  }
+  printf '%s\n' "$output"
+)
+
 # zoxide entries inside old, as "<score> <path>", from the $zo_rows the store
 # loop read with one query.
 zo_inside() {
@@ -240,7 +269,7 @@ while IFS='|' read -r kind apps path glob; do
     # shellcheck disable=SC2086  # dbglob is a glob by design
     files=$(shopt -s nullglob; printf '%s\n' "$path"/$dbglob)
   elif [[ $kind == zoxide ]]; then
-    zo_rows=$(zoxide query --list --all --score 2>&1) || { warn "zoxide cannot read $path: $zo_rows"; continue; }
+    zo_rows=$(zoxide_rows "$path" 2>&1) || { warn "zoxide cannot read $path: $zo_rows"; continue; }
     files=$path
   else
     # -L: Stow links configs under ~/.config into a repo; rg skips links otherwise.
