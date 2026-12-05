@@ -55,9 +55,6 @@ alias cleanup=bench-clean
 
 alias ua=bench-update
 
-alias npm-check-update='npm-check --skip-unused --update --save-exact'
-alias ncu=npm-check-update
-
 alias cld='claude --dangerously-skip-permissions'
 alias cldr='cld --resume'
 alias cldc='cld --continue'

@@ -73,10 +73,4 @@ _bun_globals_exact() {
 
 have bun && have jaq && run "Bun globals" _bun_globals_exact
 
-# npm itself belongs to mise ("npm:npm"), which keeps it at its latest release.
-# npm-check finds the global root through global-prefix, which reads PREFIX and
-# ignores NPM_CONFIG_PREFIX, so it would otherwise look in npm's own install folder.
-have npm-check && \
-  run "npm globals" env NPM_CHECK_INSTALLER=npm PREFIX="$NPM_CONFIG_PREFIX" npm-check --global --update-all --save-exact --ignore npm
-
 step "Done"

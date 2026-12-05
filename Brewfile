@@ -15,8 +15,6 @@ brew "bat"
 brew "betterleaks"
 # Breadth-first version of find
 brew "bfs"
-# GNU binary tools for native development
-brew "binutils"
 # Software library to render fonts
 brew "freetype"
 # Vector graphics library with cross-device output support
@@ -89,20 +87,14 @@ brew "mas"
 brew "mise"
 # Deep clean and optimize your Mac
 brew "mole"
-# Protocol buffers (Google's data interchange format)
-brew "protobuf"
 # Free (GNU) replacement for the Pico text editor
 brew "nano"
 # 7-Zip (high compression file archiver) implementation
 brew "p7zip"
 # Swiss-army knife of markup format conversion
 brew "pandoc"
-# Framework for layout and rendering of i18n text
-brew "pango"
 # Shell command parallelization utility
 brew "parallel"
-# Package compiler and linker metadata toolkit
-brew "pkgconf"
 # PDF rendering library (based on the xpdf-3.0 code base)
 brew "poppler"
 # Perl-powered file rename script with many helpful built-ins
@@ -137,8 +129,6 @@ brew "wireguard-tools"
 brew "xh"
 # Tool for managing your YubiKey configuration
 brew "ykman"
-# General-purpose lossless data-compression library
-brew "zlib"
 # Shell extension to navigate your filesystem faster
 brew "zoxide"
 # UNIX shell (command interpreter)
