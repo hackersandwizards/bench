@@ -23,6 +23,8 @@ static.adguard.com drops TLS handshakes on some routes, so the adguard cask down
 - [ ] **GitHub / GitLab**: `gh auth login` and `glab auth login` if the wizard step was skipped.
 - [ ] **skhd Accessibility**: the first hotkey press prompts for it. System Settings -> Privacy & Security -> Accessibility -> enable skhd.
 - [ ] **Commercial fonts**: the wizard lists fonts from `docs/fonts.txt` that `fonts/` doesn't ship (no redistribution rights, the repo is public). Restore them from a `~/Library/Fonts` backup. Never commit them.
+- [ ] **claude-swap menu bar**: `cswap menubar --install-service` builds the menu bar app and starts it at login.
+- [ ] **Apps without a cask**: Reachy Mini Control from Pollen Robotics; the Safari web apps Calendar, Chat and Toggl Track via Safari -> File -> Add to Dock.
 - [ ] **Widgets**: rebuild desktop + Notification Center widgets by hand (right-click desktop -> Edit Widgets). macOS has no supported export.
 - [ ] **Default-app cleanup**: Apple system apps live in `/System/Applications` and are SIP-protected, so they cannot be deleted. The Dock replay already hides the unwanted ones. Delete unwanted App Store installs from `/Applications`.
 - [ ] **App settings outside this repo**: GUI app preferences other than Moom's are not synced. Licensed apps restore their own settings after sign-in.

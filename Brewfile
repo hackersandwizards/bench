@@ -1,4 +1,3 @@
-tap "anomalyco/tap"
 tap "asmvik/formulae" # maintained skhd fork; koekeishiya/skhd upstream is unmaintained
 tap "hashicorp/tap"
 # Plugin manager for zsh, inspired by antigen and antibody
@@ -138,11 +137,11 @@ brew "asmvik/formulae/skhd"
 # Infrastructure-as-code CLI
 brew "hashicorp/tap/terraform"
 cask "adguard"
-cask "anomalyco/tap/hex", trusted: true
 cask "antigravity-cli"
 cask "azure-cli"
+cask "chatgpt"
 cask "claude"
-cask "crossover"
+cask "elgato-wave-link"
 cask "fathom"
 cask "font-fira-sans"
 cask "font-input"
@@ -159,7 +158,6 @@ cask "font-sf-pro"
 cask "font-space-mono"
 cask "ghostty"
 cask "google-chrome"
-cask "jetbrains-toolbox"
 cask "luanti"
 cask "microsoft-excel"
 cask "microsoft-powerpoint"
