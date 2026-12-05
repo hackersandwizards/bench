@@ -312,58 +312,6 @@ assert_ok "running it leaves a real folder holding a link per file" \
   test -d "$tdir/home/.config/x" -a ! -L "$tdir/home/.config/x" -a -L "$tdir/home/.config/x/f"
 rm -rf "$tdir"
 
-step "bench-doctor checks the JDK configured in mise"
-tdir=$(mktemp -d)
-ide_options="$tdir/home/Library/Application Support/JetBrains/IntelliJFixture/options"
-mkdir -p "$ide_options" "$tdir/repo/home/.config/mise" "$tdir/home/.local/share/mise/installs/java/temurin-99/bin"
-printf '[tools]\njava = "temurin-99"\n' > "$tdir/repo/home/.config/mise/config.toml"
-touch "$tdir/home/.local/share/mise/installs/java/temurin-99/bin/java"
-chmod +x "$tdir/home/.local/share/mise/installs/java/temurin-99/bin/java"
-fixture_jdk_table() {
-  cat > "$ide_options/jdk.table.xml" <<XML
-<application><component name="ProjectJdkTable">
-  <jdk>
-    <name value="$1" />
-    <type value="JavaSDK" />
-    <homePath value="$tdir/home/.local/share/mise/installs/java/$2" />
-  </jdk>
-  <jdk>
-    <name value="temurin-88" />
-    <type value="JavaSDK" />
-    <homePath value="\$USER_HOME\$/.local/share/mise/installs/java/temurin-88" />
-  </jdk>
-</component></application>
-XML
-}
-fixture_jdk_doctor() {
-  HOME="$tdir/home" bash -c ". '$REPO_ROOT/bin/_lib.sh'; REPO_ROOT='$tdir/repo'
-    $(sed -n '/^echo "=== IntelliJ JDK pins ==="/,/^echo "=== Git auth ==="/p' "$REPO_ROOT/bin/bench-doctor")"
-}
-fixture_jdk_table temurin-99 temurin-99
-out=$(fixture_jdk_doctor)
-assert_fail "doctor ignores an obsolete SDK entry" grep -qF 'temurin-88' <<< "$out"
-mkdir -p "$tdir/home/dev/legacy/.idea"
-cat > "$ide_options/recentProjects.xml" <<'XML'
-<application><component name="RecentProjectsManager"><option name="additionalInfo"><map>
-  <entry key="$USER_HOME$/dev/legacy" />
-</map></option></component></application>
-XML
-cat > "$tdir/home/dev/legacy/.idea/misc.xml" <<'XML'
-<project><component name="ProjectRootManager" project-jdk-name="temurin-88" /></project>
-XML
-out=$(fixture_jdk_doctor)
-assert_ok "doctor warns when a recent project uses a registered SDK with no java" \
-  grep -qE '⚠.*dev/legacy \(temurin-88\).*bin/java' <<< "$out"
-assert_ok "doctor confirms the configured JDK" grep -qF 'temurin-99 SDK resolves' <<< "$out"
-fixture_jdk_table other-name temurin-99
-assert_ok "doctor reports a missing configured SDK registration" \
-  grep -qF 'add the temurin-99 SDK' <<< "$(fixture_jdk_doctor)"
-fixture_jdk_table temurin-99 temurin-88
-assert_ok "doctor reports a configured SDK pinned to the wrong path" \
-  grep -qF 'repoint the temurin-99 SDK' <<< "$(fixture_jdk_doctor)"
-unset -f fixture_jdk_table fixture_jdk_doctor
-rm -rf "$tdir"
-
 step "install.sh Touch ID step"
 # The block runs against a scratch file: sudo is a shim, ask always says yes.
 tdir=$(mktemp -d)
@@ -447,11 +395,11 @@ step "bench-export Brewfile drift"
 # A cask installed by hand reaches no record unless the drift check names it.
 tdir=$(mktemp -d)
 # shellcheck disable=SC2016  # literal $ in shim text
-printf '#!/bin/sh\ncase "$1 $2" in\n  "leaves ") echo stow; exit ${LEAVESFAIL:-0} ;;\n  "list --cask") printf "zed\\nhex\\nzzz-extra\\n" ;;\nesac\n' > "$tdir/brew"; chmod +x "$tdir/brew"
+printf '#!/bin/sh\ncase "$1 $2" in\n  "leaves ") echo stow; exit ${LEAVESFAIL:-0} ;;\n  "list --cask") printf "zed\\nslack\\nzzz-extra\\n" ;;\nesac\n' > "$tdir/brew"; chmod +x "$tdir/brew"
 drift() { LEAVESFAIL="$1" PATH="$tdir:$PATH" bash -c ". '$REPO_ROOT/bin/_lib.sh'; $(sed -n '/^leaves=""$/,/^fi$/p' "$REPO_ROOT/bin/bench-export"); echo \"leaves=[\$leaves]\"" 2>&1; }
 out=$(drift 0)
 assert_eq "names an installed cask the Brewfile lacks, and only that one" "1 0 0" \
-  "$(grep -c 'zzz-extra' <<<"$out") $(grep -cE '^ +(zed|hex|stow)$' <<<"$out") $(grep -c 'in sync' <<<"$out")"
+  "$(grep -c 'zzz-extra' <<<"$out") $(grep -cE '^ +(zed|slack|stow)$' <<<"$out") $(grep -c 'in sync' <<<"$out")"
 # A failing brew leaves can print part of its list; that part must never reach the snapshot.
 assert_ok "a failed brew leaves leaves nothing to snapshot" grep -qx 'leaves=\[\]' <<<"$(drift 1)"
 unset -f drift
@@ -516,30 +464,6 @@ assert_eq "entries left as they were" $'dev/here https://example.invalid/here.gi
 unset -f repos_block
 rm -rf "$tdir"
 
-step "JetBrains sweep removes only superseded versions"
-tdir=$(mktemp -d)
-mkdir -p "$tdir/Applications/Zzzide.app/Contents/Resources" \
-  "$tdir/Library/Caches/JetBrains/Zzzide2026.1" "$tdir/Library/Caches/JetBrains/Zzzide2026.2" \
-  "$tdir/Library/Caches/JetBrains/Zzzide2026.10" "$tdir/Library/Caches/JetBrains/Zzzide2027.1" \
-  "$tdir/Library/Caches/JetBrains/Yyyide2026.1" "$tdir/Library/Logs/JetBrains/Zzzide2026.1" \
-  "$tdir/Library/Application Support/JetBrains/Zzzide2026.1"
-printf '{"dataDirectoryName":"Zzzide2026.2"}' > "$tdir/Applications/Zzzide.app/Contents/Resources/product-info.json"
-jb() { HOME="$tdir" TMPDIR="$tdir" bash -c ". '$REPO_ROOT/bin/_lib.sh'; $(sed -n '/^sweep_jetbrains()/,/^}/p' "$REPO_ROOT/bin/bench-clean"); sweep_jetbrains" 2>&1; }
-jb >/dev/null
-assert_ok "an older dir stays while the installed version has no settings dir of its own" \
-  test -d "$tdir/Library/Application Support/JetBrains/Zzzide2026.1" -a -d "$tdir/Library/Caches/JetBrains/Zzzide2026.1"
-mkdir "$tdir/Library/Application Support/JetBrains/Zzzide2026.2"
-chmod 555 "$tdir/Library/Logs/JetBrains"
-out=$(jb)
-chmod 755 "$tdir/Library/Logs/JetBrains"
-assert_ok "a version dir it cannot remove is warned" grep -q 'removing .*Logs/JetBrains/Zzzide2026.1 failed' <<<"$out"
-# A newer dir is a rollback's settings: 2026.10 sorts after 2026.2 as a version.
-assert_eq "older version of an installed product removed, live and newer ones kept" "Zzzide2026.10 Zzzide2026.2 Zzzide2027.1" \
-  "$(command ls "$tdir/Library/Caches/JetBrains" | grep Zzz | xargs)"
-assert_ok "product with no installed app keeps its dir" test -d "$tdir/Library/Caches/JetBrains/Yyyide2026.1"
-assert_fail "once it has run, its older settings dir goes too" test -d "$tdir/Library/Application Support/JetBrains/Zzzide2026.1"
-rm -rf "$tdir"
-
 step "Claude temp sweep removes only finished sessions"
 tdir=$(mktemp -d)
 home="$tdir/home" root="$home/Library/Caches/claude-code-tmp/claude-$(id -u)" stub="$tdir/stub"
@@ -585,7 +509,7 @@ printf '#!/bin/sh\nprintf 1111\nexit 1\n' > "$stub/perl"; chmod +x "$stub/perl"
 sweep --dry-run >"$tdir/out"
 assert_eq "an unavailable batch age check falls back to individual checks" "$(grep "Claude temp:" "$tdir/dry")" "$(cat "$tdir/out")"
 rm -f "$stub/perl"
-assert_fail "dry run stops before the cache steps" grep -q 'JetBrains' "$tdir/dry"
+assert_fail "dry run stops before the cache steps" grep -q 'Claude HTTP cache' "$tdir/dry"
 assert_fail "an unknown flag is refused, never a full clean" env HOME="$home" TMPDIR="$tdir/tmp" PATH="$stub:$PATH" "$REPO_ROOT/bin/bench-clean" --dryrun
 printf '{"pid":%s,"procStart":"x","sessionId":null,"version":"2.0.0"}' "$active" > "$home/.claude/sessions/nosid.json"
 sweep >"$tdir/out"
@@ -1061,7 +985,7 @@ assert_ok "end-to-end dry run leaves all eligible entries on disk" \
   test -d "$ccroot" -a -f "$tmp/tmp.preview" -a -f "$old_session" -a -d "$images/$old_id" \
   -a -d "$images/$orphan_id" -a -f "$logs/.old"
 assert_eq "end-to-end dry run never calls Codex" "" "$(cat "$home/codex-calls")"
-assert_fail "end-to-end dry run omits non-sweep steps" grep -qE 'Homebrew cleanup|Sweep \.DS_Store|JetBrains|Claude HTTP cache' <<<"$out"
+assert_fail "end-to-end dry run omits non-sweep steps" grep -qE 'Homebrew cleanup|Sweep \.DS_Store|Claude HTTP cache' <<<"$out"
 assert_fail "end-to-end dry run never calls brew or fd" test -e "$home/full-clean-calls"
 assert_fail "end-to-end dry run writes no log" test -e "$tdir/repo/.bench-logs" -o -e "$home/warnings"
 unset -f clean_fixture
@@ -1207,7 +1131,7 @@ assert_ok "the path-store guide lists the Markdown schedules store" \
 tdir=$(mktemp -d); H="$tdir/home"; bp="$REPO_ROOT/bin/bench-paths"
 export _ZO_DATA_DIR="$H/zoxide"
 mkdir -p "$tdir/bin" "$H/opt/repo/home" "$H/opt/repo-old" "$H/opt/repo/.git" "$H/.codex" "$H/.claude/scheduled-tasks/t" \
-  "$H/.claude/schedules" "$H/Library/Application Support/JetBrains/IntelliJIdea2026.3/options" \
+  "$H/.claude/schedules" \
   "$H/Library/Application Support/Zed/db/0-stable"
 # shellcheck disable=SC2016  # literal $ in shim and fixture text
 printf '#!/bin/sh\n/bin/ps -axo pid=,comm= | grep "bash$"\nfor p in $CLAUDE_PIDS; do echo "$p /x/Application Support/bin/claude"; done\nfor n in $RUNNING; do echo "7 /x/$n.app/Contents/MacOS/$n"; done\n' > "$tdir/bin/ps"
@@ -1218,8 +1142,6 @@ chmod +x "$tdir/bin/"*
 printf '{"projects":{"%s/opt/repo":{},"%s/opt/repo-old":{},"%s/opt/repo/sub":{}}}\n' "$H" "$H" "$H" > "$H/.claude.json"
 printf 'Work in %s/opt/repo.\nKeep %s/opt/repo.bak\n' "$H" "$H" > "$H/.claude/scheduled-tasks/t/SKILL.md"
 printf 'Work in %s/opt/repo/sub\nKeep %s/opt/repo-old\n' "$H" "$H" > "$H/.claude/schedules/review.md"
-# shellcheck disable=SC2016  # literal $ in shim and fixture text
-printf '<option value="$USER_HOME$/opt/repo" />\n' > "$H/Library/Application Support/JetBrains/IntelliJIdea2026.3/options/recentProjects.xml"
 printf 'source ~/opt/repo/init.zsh\n' > "$H/opt/repo/home/.zshrc"
 ln -s opt/repo/home/.zshrc "$H/.zshrc"
 e=$(printf '%s' "$H/opt/repo" | sed 's/[^A-Za-z0-9]/-/g')
@@ -1251,7 +1173,6 @@ bpx() { env HOME="$H" PATH="$tdir/bin:$PATH" RUNNING="${RUNNING:-}" LSOF_OUT="${
 out=$(bpx "$H/opt/repo")
 assert_ok "list: absolute spelling, sibling and sub-path counted apart" grep -qF ".claude.json: 1 file(s), 2 ref(s)" <<< "$out"
 assert_ok "list: a .bak suffix is another path" grep -qF "scheduled-tasks [*.md]: 1 file(s), 1 ref(s)" <<< "$out"
-assert_ok "list: JetBrains \$USER_HOME\$ spelling" grep -qE "JetBrains .*: 1 file\(s\), 1 ref\(s\)" <<< "$out"
 assert_eq "list: sqlite counts prefix and exact rows, not the sibling" "1" "$(grep -c 'state_\*.sqlite.*2 ref' <<< "$out")"
 assert_eq "list: the Claude projects of the repo and its subfolder, not of repo-old" "found     $e
 found     $e-sub" "$(grep 'found     -' <<< "$out" | sed 's/^  //')"
@@ -1285,9 +1206,6 @@ assert_eq "a sentence's dot ends the path, a .bak suffix does not" "Work in $H/o
 Keep $H/opt/repo.bak" "$(cat "$H/.claude/scheduled-tasks/t/SKILL.md")"
 assert_eq "apply rewrites a Claude schedule and keeps the same-prefix neighbour" "Work in $H/opt/new/sub
 Keep $H/opt/repo-old" "$(cat "$H/.claude/schedules/review.md")"
-# shellcheck disable=SC2016  # literal $ in shim and fixture text
-assert_eq "JetBrains macro spelling rewritten" '<option value="$USER_HOME$/opt/new" />' \
-  "$(cat "$H/Library/Application Support/JetBrains/IntelliJIdea2026.3/options/recentProjects.xml")"
 assert_eq "relative symlink re-pointed, still relative" "opt/new/home/.zshrc" "$(readlink "$H/.zshrc")"
 assert_eq "symlinked config edited at its target" "source ~/opt/new/init.zsh" "$(cat "$H/opt/new/home/.zshrc")"
 assert_ok "the encoded transcript folder in Codex's import ledger follows" \

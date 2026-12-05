@@ -7,6 +7,3 @@
 # 0x2B = ANSI comma keycode.
 ctrl - 0x2B : osascript -l JavaScript "$(dirname "$(readlink "$HOME/.config/skhd/skhdrc")")/../macos/ghostty-grid.js"
 
-# Ctrl+Alt+I: reset IntelliJ IDEA tool-window layout. Quit IDEA first (script aborts otherwise).
-# 0x22 = ANSI 'i' keycode. Silent; run the script in a terminal to see results.
-ctrl + alt - 0x22 : "$(dirname "$(readlink "$HOME/.config/skhd/skhdrc")")/../macos/idea-reset-layout.py"

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Reclaim disk from caches, .DS_Store files, superseded JetBrains versions,
-# finished Claude temp entries, per-run temp files, old Codex sessions and
+# Reclaim disk from caches, .DS_Store files, finished Claude temp entries, per-run temp files, old Codex sessions and
 # images, and old T3 provider logs. Report store sizes against their budgets.
 # --dry-run previews the Claude, temp, Codex and T3 sweeps and reports sizes.
 set -u
@@ -26,7 +25,7 @@ sweep_cc_tmp() {  # sweep_cc_tmp [--dry-run]
   # macOS pgrep leaves out its own ancestors, the session running this among them.
   running=$(pgrep -ax claude); (( $? <= 1 )) || { warn "Claude temp: pgrep failed, nothing swept"; return 0; }
   # Controls that must hit: pgrep lists this shell, ps sees it. Otherwise "none running" means nothing.
-  if ! { pgrep -ax bash | grep -qx "$$" && ps -p "$$" >/dev/null 2>&1; }; then
+  if ! { grep -qx "$$" < <(pgrep -ax bash) && ps -p "$$" >/dev/null 2>&1; }; then
     warn "Claude temp: pgrep or ps control failed, nothing swept"; return 0
   fi
 
@@ -577,48 +576,6 @@ have fd && run "Sweep .DS_Store" fd -H -I -t f -g '.DS_Store' / \
   --exclude '/System/Volumes/Data' --exclude '/Volumes' --exclude "$HOME/OrbStack" -X rm -f
 
 run "Claude HTTP cache"  rm -rf "$HOME/Library/Application Support/Claude/Cache"
-
-# JetBrains names every config/cache dir after product-info.json's dataDirectoryName,
-# which is major.minor only (2026.2.2 lives in IntelliJIdea2026.2). Patch upgrades
-# reuse their dirs and minor upgrades can leave old directories behind.
-sweep_jetbrains() {
-  local roots=("$HOME/Library/Caches/JetBrains" "$HOME/Library/Logs/JetBrains" \
-               "$HOME/Library/Application Support/JetBrains")
-  local app pi name root d p v top live="|" installed="" nlive=0 stale=0
-  have jaq || { skip "JetBrains: jaq missing, version dirs not swept"; return 0; }
-  for app in /Applications/*.app "$HOME/Applications"/*.app; do
-    pi="$app/Contents/Resources/product-info.json"   # JetBrains-only file: its presence is the test
-    [[ -f "$pi" ]] || continue                       # also absorbs an unmatched literal glob
-    name=$(jaq -r '.dataDirectoryName // empty' "$pi" 2>/dev/null)
-    [[ -n "$name" ]] || continue
-    p=${name%%[0-9]*}; live+="$name|"; installed+="$p ${name#"$p"}"$'\n'; nlive=$((nlive + 1))
-  done
-  # Toolbox can temporarily remove an app bundle during an update, so an empty app list cannot establish which versions are stale.
-  (( nlive )) || { skip "JetBrains: no IDE found, nothing swept"; return 0; }
-  for root in "${roots[@]}"; do
-    for d in "$root"/*/; do
-      [[ -d "$d" ]] || continue
-      name=$(basename "$d")
-      # Require a version suffix to spare support directories such as Toolbox, Daemon and Air.
-      [[ "$name" =~ ^[A-Za-z]+[0-9]+(\.[0-9]+)+$ ]] || continue
-      [[ "$live" == *"|$name|"* ]] && continue
-      # Superseded means older than the newest installed version of the product: a
-      # newer dir is a rolled-back version's settings. A product with no app found
-      # (uninstalled, or Toolbox in a custom folder) keeps its settings.
-      p=${name%%[0-9]*}; v=${name#"$p"}
-      top=$(awk -v p="$p" '$1 == p { print $2 }' <<<"$installed" | sort -V | tail -1)
-      [[ -n "$top" && "$(printf '%s\n' "$v" "$top" | sort -V | head -1)" == "$v" ]] || continue
-      # Until the newest installed version has its own settings dir it has not run, and
-      # the older one is the only copy of the settings it imports on first launch.
-      [[ -d "$HOME/Library/Application Support/JetBrains/$p$top" ]] || continue
-      if rm -rf "$d"; then ok "JetBrains: removed ${d%/}"; else warn "JetBrains: removing ${d%/} failed"; fi
-      stale=$((stale + 1))
-    done
-  done
-  # Named, not counted: these carry settings, not just cache.
-  (( stale )) || ok "JetBrains: no superseded version dirs"
-}
-maintenance_report "JetBrains version dirs" sweep_jetbrains
 
 maintenance_report "Claude Code temp folders" sweep_cc_tmp
 maintenance_report "Temp folder leftovers" sweep_tmpdir

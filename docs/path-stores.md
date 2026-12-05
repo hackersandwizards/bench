@@ -14,7 +14,7 @@ A store whose app is running is left alone and named under "Manual steps": quit 
 
 ## How a match works
 
-A store may spell the same folder five ways: absolute (`/Users/…/opt/x`), `~/opt/x`, `$HOME/opt/x`, `${HOME}/opt/x`, and JetBrains' `$USER_HOME$/opt/x`. A match ends where the path ends, so `/opt/x` never hits `/opt/x-old` or `/opt/x.bak`, while a sentence's closing dot still ends it. Claude Code names a project folder after its path with every character other than a letter or digit turned into `-`. That encoding is lossy (`/opt/x-y` and `/opt/x/y` encode alike), so `bench-paths` reads the `cwd` field in a project's transcripts before it renames the project.
+A store may spell the same folder four ways: absolute (`/Users/…/opt/x`), `~/opt/x`, `$HOME/opt/x` and `${HOME}/opt/x`. A match ends where the path ends, so `/opt/x` never hits `/opt/x-old` or `/opt/x.bak`, while a sentence's closing dot still ends it. Claude Code names a project folder after its path with every character other than a letter or digit turned into `-`. That encoding is lossy (`/opt/x-y` and `/opt/x/y` encode alike), so `bench-paths` reads the `cwd` field in a project's transcripts before it renames the project.
 
 ## Stores bench-paths rewrites
 
@@ -35,7 +35,6 @@ Measured on 08.11.2026 with three sample paths (`~/dev/hackersandwizards/interna
 | `~/.codex/config.toml` (`[projects."<path>"]` trust), `.codex-global-state.json` (workspace roots, tab routes), `external_agent_session_imports.json` (imported Claude transcript paths, encoded) | TOML/JSON, absolute and encoded | codex, Codex | text |
 | `~/.codex/state_*.sqlite` (`threads.cwd`, `project_roots.path`) | SQLite, absolute | codex, Codex | SQL update, backup via SQLite's backup API |
 | `~/.codex/sqlite/codex-dev.db` (`local_thread_catalog.cwd`) | SQLite, absolute | codex, Codex | SQL update |
-| JetBrains: `*/options/recentProjects.xml`, `trusted-paths.xml`, `other.xml`, `runner.layout.xml`, `*/workspace/*.xml`, `jba_config/*.xml`, `air/session-identities/*/session-identities.json`, Toolbox and Daemon `rhizome/db.json` | XML/JSON, `$USER_HOME$` and absolute | idea, jetbrains-toolbox | text |
 | Zed: `db/*/db.sqlite` (`workspaces`, `trusted_worktrees`, `sidebar_threads`, `editors.buffer_path`, `kv_store.value`) | SQLite, absolute | zed | SQL update |
 | Gemini and Antigravity: `~/.gemini/projects.json`, `trustedFolders.json`, `antigravity-cli/settings.json`, `antigravity-cli/cache/projects.json`, `config/projects/*.json` | JSON, absolute | Antigravity | text |
 | `~/Library/LaunchAgents/*.plist` (skhd and t3code store a `PATH` with `~/dev/hackersandwizards/internal/bench/bin` and `node_modules/.bin` folders) | XML plist, absolute | none | text, then reload: `launchctl bootout` and `bootstrap` |
@@ -70,7 +69,7 @@ These stores record where something happened. A stale entry there breaks nothing
 - Shell and CLI history: atuin `history.command` and `records.db`, rtk `history.db` and `tee/*.log`, wrangler logs in `~/Library/Preferences/.wrangler/logs`.
 - macOS: Finder's Go-to-folder history in `com.apple.finder.plist`, the open/save panel's recents, `com.apple.sharedfilelist` recents, Office and Safari sandbox bookmarks, `Knowledge/knowledgeC.db`.
 - Chrome for Testing crash dumps and the `Chrome-headless/scoped_dir*` profiles that headless runs leave behind.
-- JetBrains `tasks/*.zip` and `app-internal-state.db`, Zed `threads/`, Gemini and Antigravity conversations, Docker buildx refs.
+- Zed `threads/`, Gemini and Antigravity conversations, Docker buildx refs.
 
 ## Searched and empty
 

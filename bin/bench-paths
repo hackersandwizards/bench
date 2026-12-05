@@ -33,7 +33,7 @@ if [[ $old == "$HOME"/* ]]; then
   [[ $new == "$HOME"/* ]] || nrel=""
   i=1
   # shellcheck disable=SC2088,SC2016  # literal spellings, never expanded
-  for pre in '~/' '$HOME/' '${HOME}/' '$USER_HOME$/'; do
+  for pre in '~/' '$HOME/' '${HOME}/'; do
     export "O$i=$pre$rel"
     # A new path outside $HOME has no relative spelling: write it absolute.
     if [[ -n $nrel ]]; then export "N$i=$pre$nrel"; else export "N$i=$new"; fi
@@ -167,7 +167,6 @@ binary|Claude|$AS/Claude/git-shadow|
 text|codex,Codex|$HOME/.codex|{config.toml,.codex-global-state.json,external_agent_session_imports.json}
 sqlite|codex,Codex|$HOME/.codex|state_*.sqlite threads.cwd project_roots.path
 sqlite|codex,Codex|$HOME/.codex/sqlite|codex-dev.db local_thread_catalog.cwd
-text|idea,jetbrains-toolbox|$AS/JetBrains|{*.xml,db.json,session-identities.json}
 sqlite|zed|$AS/Zed/db|*/db.sqlite workspaces.paths workspaces.identity_paths trusted_worktrees.absolute_path sidebar_threads.folder_paths sidebar_threads.main_worktree_paths editors.buffer_path kv_store.value
 text|Antigravity|$HOME/.gemini/projects.json|
 text|Antigravity|$HOME/.gemini/trustedFolders.json|
