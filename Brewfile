@@ -1,4 +1,3 @@
-tap "asmvik/formulae" # maintained skhd fork; koekeishiya/skhd upstream is unmaintained
 tap "hashicorp/tap"
 # Plugin manager for zsh, inspired by antigen and antibody
 brew "antidote"
@@ -132,8 +131,6 @@ brew "ykman"
 brew "zoxide"
 # UNIX shell (command interpreter)
 brew "zsh"
-# Simple hotkey-daemon for macOS
-brew "asmvik/formulae/skhd"
 # Infrastructure-as-code CLI
 brew "hashicorp/tap/terraform"
 cask "adguard"

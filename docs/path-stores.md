@@ -37,9 +37,9 @@ Measured on 08.11.2026 with three sample paths (`~/dev/hackersandwizards/interna
 | `~/.codex/sqlite/codex-dev.db` (`local_thread_catalog.cwd`) | SQLite, absolute | codex, Codex | SQL update |
 | Zed: `db/*/db.sqlite` (`workspaces`, `trusted_worktrees`, `sidebar_threads`, `editors.buffer_path`, `kv_store.value`) | SQLite, absolute | zed | SQL update |
 | Gemini and Antigravity: `~/.gemini/projects.json`, `trustedFolders.json`, `antigravity-cli/settings.json`, `antigravity-cli/cache/projects.json`, `config/projects/*.json` | JSON, absolute | Antigravity | text |
-| `~/Library/LaunchAgents/*.plist` (skhd and t3code store a `PATH` with `~/dev/hackersandwizards/internal/bench/bin` and `node_modules/.bin` folders) | XML plist, absolute | none | text, then reload: `launchctl bootout` and `bootstrap` |
+| `~/Library/LaunchAgents/*.plist` (t3code stores a `PATH` with `~/dev/hackersandwizards/internal/bench/bin` and `node_modules/.bin` folders) | XML plist, absolute | none | text, then reload: `launchctl bootout` and `bootstrap` |
 | Symlinks in `~` to depth 3, in `~/.claude/projects/*/` and `~/.claude-swap-backup/sessions/*/` (Stow links into this repo, project `memory` links) | symlink, relative or absolute | none | re-point, keeping the relative or absolute style |
-| `~/.config/**` except `gcloud/` (mole `purge_paths` and `whitelist`, Zed, Ghostty, skhd configs) | text, absolute or `$HOME` | none | text, at the symlink's target; the backup lands there too, which this repo's `.gitignore` covers |
+| `~/.config/**` except `gcloud/` (mole `purge_paths` and `whitelist`, Zed and Ghostty configs) | text, absolute or `$HOME` | none | text, at the symlink's target; the backup lands there too, which this repo's `.gitignore` covers |
 | `~/.zshrc`, `~/.zshenv`, `~/.zprofile` | zsh, `~` | none | text; open shells keep the old value until restarted |
 | `~/Library/Application Support/rtk/trusted_filters.json` | JSON, absolute | none | text |
 | atuin: `~/.local/share/atuin/history.db` (`history.cwd`, read by directory-scoped search) | SQLite, absolute | none | SQL update, backup via SQLite's backup API. `atuin store rebuild history` refills this table from `records.db`, which keeps the old paths |
@@ -73,4 +73,4 @@ These stores record where something happened. A stale entry there breaks nothing
 
 ## Searched and empty
 
-`~/.gitconfig` has no `includeIf` and no `safe.directory`. direnv's allow list is empty. 1Password has no SSH agent config (`~/.config/1Password/ssh/agent.toml` does not exist). `~/.ssh/config`, skhd's `skhdrc` and the Ghostty config name no folder under `~/dev` or `~/opt`. VS Code and Cursor are not installed.
+`~/.gitconfig` has no `includeIf` and no `safe.directory`. direnv's allow list is empty. 1Password has no SSH agent config (`~/.config/1Password/ssh/agent.toml` does not exist). `~/.ssh/config` and the Ghostty config name no folder under `~/dev` or `~/opt`. VS Code and Cursor are not installed.

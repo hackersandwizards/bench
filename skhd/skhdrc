@@ -1,9 +1,0 @@
-# skhd global hotkeys. https://github.com/koekeishiya/skhd
-# Symlinked to ~/.config/skhd/skhdrc by install.sh.
-# Script paths derive from that symlink's target so the repo can live anywhere
-# (no hardcoded install location); skhd runs each command through a shell.
-
-# Ctrl+Comma: tile all Ghostty windows into a dynamic grid.
-# 0x2B = ANSI comma keycode.
-ctrl - 0x2B : osascript -l JavaScript "$(dirname "$(readlink "$HOME/.config/skhd/skhdrc")")/../macos/ghostty-grid.js"
-

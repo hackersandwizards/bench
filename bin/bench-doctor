@@ -115,11 +115,9 @@ untracked=$(git -C "$REPO_ROOT" ls-files -o -- home)
 [[ -z $untracked ]] || { warn "untracked files under home/ — move them out of the public repo:"; printf '%s\n' "$untracked" | indent; }
 
 echo
-echo "=== Config symlinks + skhd ==="
+echo "=== Config symlinks ==="
 # readlink-compare, not -L: a dangling or foreign-repo symlink must fail.
 check "ghostty config -> repo" test "$(readlink "$HOME/.config/ghostty/config.ghostty" 2>/dev/null)" = "$REPO_ROOT/ghostty/config.ghostty"
-check "skhdrc -> repo" test "$(readlink "$HOME/.config/skhd/skhdrc" 2>/dev/null)" = "$REPO_ROOT/skhd/skhdrc"
-check "skhd running" pgrep -xq skhd
 
 echo
 echo "=== Fonts ==="

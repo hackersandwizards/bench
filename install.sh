@@ -260,7 +260,7 @@ fi
 
 istep "Ghostty config symlink"
 ghostty_target="$HOME/.config/ghostty/config.ghostty"
-# readlink-compare as for skhd below: a link left by a repo move dangles.
+# readlink-compare: a link left by a repo move dangles.
 if [[ "$(readlink "$ghostty_target" 2>/dev/null)" == "$REPO_ROOT/ghostty/config.ghostty" ]]; then
   ok "Ghostty config already symlinked"
 elif [[ ! -d "/Applications/Ghostty.app" ]]; then
@@ -272,30 +272,6 @@ elif ask "Symlink Ghostty config?"; then
   ok "Ghostty config symlinked"
 else
   skip "Skipped Ghostty"
-fi
-
-istep "skhd hotkeys (symlink + service)"
-skhd_target="$HOME/.config/skhd/skhdrc"
-skhd_plist="$HOME/Library/LaunchAgents/com.koekeishiya.skhd.plist"
-if ! have skhd; then
-  warn "skhd not installed — run the Brewfile step first"
-elif [[ "$(readlink "$skhd_target" 2>/dev/null)" == "$REPO_ROOT/skhd/skhdrc" ]] && pgrep -xq skhd; then
-  ok "skhd already linked and running"
-elif ask "Symlink skhdrc and start the skhd service?"; then
-  mkdir -p "$HOME/.config/skhd"
-  backup "$skhd_target"
-  ln -sf "$REPO_ROOT/skhd/skhdrc" "$skhd_target"
-  # --restart-service aborts when the LaunchAgent was never installed;
-  # --start-service installs it when missing. Branch on the plist, not pgrep.
-  if [[ -f "$skhd_plist" ]]; then skhd_cmd=--restart-service; else skhd_cmd=--start-service; fi
-  if skhd "$skhd_cmd"; then
-    ok "skhd linked and service started"
-    printf '%s\n' "First hotkey use prompts for Accessibility permission (System Settings → Privacy & Security → Accessibility)." | indent
-  else
-    warn "skhd $skhd_cmd failed — check /tmp/skhd_$USER.err.log, then re-run"
-  fi
-else
-  skip "Skipped skhd"
 fi
 
 istep "Install fonts (fonts/ + checklist from docs/fonts.txt)"

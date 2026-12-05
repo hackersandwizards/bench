@@ -7,7 +7,7 @@ What `install.sh` does, and what it leaves to you. The install commands are in t
 Any folder works: `init.zsh` finds its own location. The wizard asks before every step; only trusting the Brewfile taps and creating an empty `secrets.zsh` (mode 600) happen without a prompt:
 
 - **Packages**: `brew bundle`, runtimes and CLI tools via `mise install` (`home/.config/mise/config.toml`), npm/bun/pip globals
-- **Config**: Stow symlinks, `~/.gitconfig.local`, repo-local git hooks, `~/.zshrc` source line, Ghostty config, skhd, fonts, atuin history import, brew zsh as login shell, Touch ID for sudo, Claude Code CLI
+- **Config**: Stow symlinks, `~/.gitconfig.local`, repo-local git hooks, `~/.zshrc` source line, Ghostty config, fonts, atuin history import, brew zsh as login shell, Touch ID for sudo, Claude Code CLI
 - **Logins + keys**: `gh`/`glab` auth, missing API keys into `secrets.zsh` (key list: `docs/secret-keys.txt`)
 - **Default repos**: `~/dev` + `~/opt` created, missing clones from `docs/repos.txt`, each under `~/dev/hackersandwizards/` in `engines/`, `internal/`, `public/` or `trainings/`
 - **Machine state from `docs/` snapshots**: Safari favorites (merge), Dock layout (replace), Finder sidebar (mirror; installs mysides via sudo from a GitHub pkg), Moom settings (import)
@@ -21,7 +21,6 @@ static.adguard.com drops TLS handshakes on some routes, so the adguard cask down
 `install.sh` replays everything scriptable. These need a human: interactive logins and UI state macOS exposes no API for. Work through them once after the wizard:
 
 - [ ] **GitHub / GitLab**: `gh auth login` and `glab auth login` if the wizard step was skipped.
-- [ ] **skhd Accessibility**: the first hotkey press prompts for it. System Settings -> Privacy & Security -> Accessibility -> enable skhd.
 - [ ] **Commercial fonts**: the wizard lists fonts from `docs/fonts.txt` that `fonts/` doesn't ship (no redistribution rights, the repo is public). Restore them from a `~/Library/Fonts` backup. Never commit them.
 - [ ] **claude-swap menu bar**: `cswap menubar --install-service` registers the menu bar to start at login and starts it.
 - [ ] **Apps without a cask**: Reachy Mini Control from Pollen Robotics; the Safari web apps Calendar, Chat and Toggl Track via Safari -> File -> Add to Dock.
