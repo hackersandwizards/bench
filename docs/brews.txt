@@ -1,11 +1,9 @@
-abseil
 antidote
 atuin
 bash
 bat
 betterleaks
 bfs
-binutils
 brotli
 ca-certificates
 cairo
@@ -26,7 +24,6 @@ file-formula
 findutils
 fontconfig
 freetype
-fribidi
 fzf
 gawk
 gettext
@@ -63,7 +60,6 @@ lame
 lefthook
 less
 libassuan
-libdatrie
 libgcrypt
 libgit2
 libgpg-error
@@ -78,7 +74,6 @@ libpsl
 libsodium
 libssh2
 libtasn1
-libthai
 libtiff
 libunistring
 libusb
@@ -114,15 +109,12 @@ opus
 p11-kit
 p7zip
 pandoc
-pango
 parallel
 pcre2
 pinentry
 pixman
-pkgconf
 poppler
 popt
-protobuf
 pycparser
 python-certifi
 python-cryptography
@@ -136,7 +128,6 @@ rustup
 sdl2-compat
 sdl3
 shellcheck
-skhd
 sqlite
 starship
 stow
@@ -158,7 +149,6 @@ xorgproto
 xxhash
 xz
 ykman
-zlib
 zoxide
 zsh
 zstd

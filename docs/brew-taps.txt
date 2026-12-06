@@ -1,2 +1,1 @@
-asmvik/formulae
 hashicorp/tap

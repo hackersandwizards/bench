@@ -1,10 +1,8 @@
 antidote
-asmvik/formulae/skhd
 atuin
 bat
 betterleaks
 bfs
-binutils
 coreutils
 curl
 diffutils
@@ -42,11 +40,8 @@ mole
 nano
 p7zip
 pandoc
-pango
 parallel
-pkgconf
 poppler
-protobuf
 rename
 ripgrep
 rsync
@@ -63,6 +58,5 @@ wget
 wireguard-tools
 xh
 ykman
-zlib
 zoxide
 zsh
