@@ -22,7 +22,6 @@ static.adguard.com drops TLS handshakes on some routes, so the adguard cask down
 
 - [ ] **GitHub / GitLab**: `gh auth login` and `glab auth login` if the wizard step was skipped.
 - [ ] **Commercial fonts**: the wizard lists fonts from `docs/fonts.txt` that `fonts/` doesn't ship (no redistribution rights, the repo is public). Restore them from a `~/Library/Fonts` backup. Never commit them.
-- [ ] **pi**: run `pi`, then `/login` once for Anthropic and once for OpenAI; `pi --list-models` then lists them beside the local models.
 - [ ] **claude-swap menu bar**: `cswap menubar --install-service` registers the menu bar to start at login and starts it.
 - [ ] **Apps without a cask**: Reachy Mini Control from Pollen Robotics; oMLX from its [GitHub release DMG](https://github.com/jundot/omlx/releases), whose app ships the custom Metal kernels the Homebrew formula builds only with full Xcode; the Safari web apps Calendar, Chat and Toggl Track via Safari -> File -> Add to Dock.
 - [ ] **Widgets**: rebuild desktop + Notification Center widgets by hand (right-click desktop -> Edit Widgets). macOS has no supported export.

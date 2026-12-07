@@ -1,6 +1,6 @@
 {
-  "defaultProvider": "openai",
-  "defaultModel": "gpt-6.2-sol",
+  "defaultProvider": "local-mlx",
+  "defaultModel": "inkling-2-mini",
   "defaultThinkingLevel": "high",
   "theme": "light",
   "terminal": {
@@ -9,13 +9,7 @@
   "quietStartup": false,
   "defaultProjectTrust": "always",
   "enabledModels": [
-    "anthropic/claude-fable-5-2",
-    "openai/gpt-6.2-sol",
-    "anthropic/claude-opus-5-5",
-    "local-mlx/inkling-2-mini",
-    "splash/qwen4-35b-a3b",
-    "splash/inkling-2-mini",
-    "omlx/Qwen4-35B-A3B-oQ4e-mtp"
+    "local-mlx/inkling-2-mini"
   ],
   "packages": [
     "npm:pi-web-access"
