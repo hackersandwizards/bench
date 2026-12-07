@@ -43,6 +43,55 @@
             }
           }
         ]
+      },
+      "splash": {
+        "api_url": "http://127.0.0.1:8002/v1",
+        "available_models": [
+          {
+            "name": "qwen4-35b-a3b",
+            "display_name": "Qwen4 35B-A3B — local Splash",
+            "max_tokens": 262144,
+            "capabilities": {
+              "tools": true,
+              "images": true,
+              "parallel_tool_calls": true,
+              "prompt_cache_key": false,
+              "chat_completions": true,
+              "interleaved_reasoning": true
+            }
+          },
+          {
+            "name": "inkling-2-mini",
+            "display_name": "Inkling 2 Mini — local Splash",
+            "max_tokens": 262144,
+            "capabilities": {
+              "tools": true,
+              "images": true,
+              "parallel_tool_calls": true,
+              "prompt_cache_key": false,
+              "chat_completions": true,
+              "interleaved_reasoning": true
+            }
+          }
+        ]
+      },
+      "omlx": {
+        "api_url": "http://127.0.0.1:8003/v1",
+        "available_models": [
+          {
+            "name": "Qwen4-35B-A3B-oQ4e-mtp",
+            "display_name": "Qwen4 35B-A3B — local oMLX",
+            "max_tokens": 262144,
+            "capabilities": {
+              "tools": true,
+              "images": true,
+              "parallel_tool_calls": true,
+              "prompt_cache_key": false,
+              "chat_completions": true,
+              "interleaved_reasoning": true
+            }
+          }
+        ]
       }
     }
   },

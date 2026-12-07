@@ -1,0 +1,27 @@
+{
+  "defaultProvider": "openai",
+  "defaultModel": "gpt-6.2-sol",
+  "defaultThinkingLevel": "high",
+  "theme": "light",
+  "terminal": {
+    "showTerminalProgress": true
+  },
+  "quietStartup": false,
+  "defaultProjectTrust": "always",
+  "enabledModels": [
+    "anthropic/claude-fable-5-2",
+    "openai/gpt-6.2-sol",
+    "anthropic/claude-opus-5-5",
+    "local-mlx/inkling-2-mini",
+    "splash/qwen4-35b-a3b",
+    "splash/inkling-2-mini",
+    "omlx/Qwen4-35B-A3B-oQ4e-mtp"
+  ],
+  "packages": [
+    "npm:pi-web-access"
+  ],
+  "defaultTools": [
+    "+codemode"
+  ],
+  "httpIdleTimeoutMs": 300000
+}

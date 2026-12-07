@@ -1,4 +1,5 @@
 tap "hashicorp/tap"
+tap "incoai/tap"
 # Plugin manager for zsh, inspired by antigen and antibody
 brew "antidote"
 # Library for manipulating PNG images
@@ -133,6 +134,8 @@ brew "zoxide"
 brew "zsh"
 # Infrastructure-as-code CLI
 brew "hashicorp/tap/terraform"
+# Local LLM server on Metal with DFlash2 speculative decoding (Qwen4, Inkling 2 Mini)
+brew "incoai/tap/splash"
 cask "adguard"
 cask "antigravity-cli"
 cask "azure-cli"
