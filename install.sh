@@ -424,6 +424,22 @@ else
   skip "Skipped Claude Code install"
 fi
 
+# Native installer, not brew: the Homebrew cask disables auto-update and lags
+# behind upstream. Installs to ~/.local/bin, which exports.zsh already puts on PATH.
+istep "Install Antigravity CLI"
+if have agy || [[ -x "$HOME/.local/bin/agy" ]]; then
+  ok "agy already installed"
+elif ask "Install Antigravity CLI (official installer)?"; then
+  curl -fsSL https://antigravity.google/cli/install.sh | bash
+  if have agy || [[ -x "$HOME/.local/bin/agy" ]]; then
+    ok "Antigravity CLI installed"
+  else
+    warn "Antigravity CLI install failed — re-run 'curl -fsSL https://antigravity.google/cli/install.sh | bash'"
+  fi
+else
+  skip "Skipped Antigravity CLI install"
+fi
+
 # Merge-only: prepends snapshot entries missing from the favorites bar, never
 # deletes or reorders existing ones. bin/safari-favorites owns the guarantees
 # (Safari-quit re-check, Full Disk Access message, backup, atomic write).

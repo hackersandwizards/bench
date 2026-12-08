@@ -7,7 +7,7 @@ What `install.sh` does, and what it leaves to you. The install commands are in t
 Any folder works: `init.zsh` finds its own location. The wizard asks before every step; only trusting the Brewfile taps and creating an empty `secrets.zsh` (mode 600) happen without a prompt:
 
 - **Packages**: `brew bundle`, runtimes and CLI tools via `mise install` (`home/.config/mise/config.toml`), npm/bun/pip globals
-- **Config**: Stow symlinks, `~/.gitconfig.local`, repo-local git hooks, `~/.zshrc` source line, Ghostty config, fonts, atuin history import, brew zsh as login shell, Touch ID for sudo, Claude Code CLI
+- **Config**: Stow symlinks, `~/.gitconfig.local`, repo-local git hooks, `~/.zshrc` source line, Ghostty config, fonts, atuin history import, brew zsh as login shell, Touch ID for sudo, Claude Code CLI, Antigravity CLI
 - **Logins + keys**: `gh`/`glab` auth, missing API keys into `secrets.zsh` (key list: `docs/secret-keys.txt`)
 - **Default repos**: `~/dev` + `~/opt` created, missing clones from `docs/repos.txt`, each under `~/dev/hackersandwizards/` in `engines/`, `internal/`, `public/` or `trainings/`
 - **Machine state from `docs/` snapshots**: Safari favorites (merge), Dock layout (replace), Finder sidebar (mirror; installs mysides via sudo from a GitHub pkg), Moom settings (import)

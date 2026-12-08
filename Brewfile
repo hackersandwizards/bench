@@ -137,7 +137,6 @@ brew "hashicorp/tap/terraform"
 # Local LLM server on Metal with DFlash2 speculative decoding (Qwen4, Inkling 2 Mini)
 brew "incoai/tap/splash"
 cask "adguard"
-cask "antigravity-cli"
 cask "azure-cli"
 cask "chatgpt"
 cask "claude"
