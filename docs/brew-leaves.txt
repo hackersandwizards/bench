@@ -29,6 +29,7 @@ grep
 gzip
 hashicorp/tap/terraform
 hf
+incoai/tap/splash
 jaq
 jq
 just
