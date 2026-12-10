@@ -62,13 +62,24 @@ version `lsof` shows open. Remove the rest with `mise uninstall`, else move it t
 run `brew autoremove`, `brew cleanup -s`, `bun pm cache rm` and `uv cache prune`, and move
 `~/.npm/_npx/*` to `~/.Trash`.
 
-## 6. Report
+## 6. Histories
+
+Agent histories are kept 14 days. Delete each path these `find` calls list:
+
+- `find ~/.codex/sessions ~/.codex/archived_sessions -type f -mtime +14`
+- `find ~/.gemini/antigravity-cli/conversations ~/.gemini/antigravity-cli/brain -mindepth 1 -maxdepth 1 -mtime +14`
+- each folder `~/Library/Caches/claude-code-tmp/claude-501/*/*` for which `find <folder> -mtime -14 -print -quit` prints nothing
+
+Claude Code's transcripts follow its own `cleanupPeriodDays` setting. T3's threads and database are not this step's.
+
+## 7. Report
 
 - free space before and after, and that Time Machine local snapshots hold deleted space until
   macOS expires them after 24 hours
 - the mole lines and Docker's reclaimed space, verbatim, and the removed volumes by name
 - each version removed in step 5, and each kept with the repo that pins it
 - the shell check result
+- per store in step 6, the count and size deleted
 - the Trash with its size, for Benedikt to empty in Finder
 - as a question, anything `mo clean` lists under `Large files` beyond Mail data, Time Machine
   local snapshots, Docker storage, OrbStack data and mise Java installs, which Benedikt keeps
