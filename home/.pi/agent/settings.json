@@ -1,7 +1,7 @@
 {
-  "defaultProvider": "local-mlx",
-  "defaultModel": "inkling-2-mini",
-  "defaultThinkingLevel": "high",
+  "defaultProvider": "openai-codex",
+  "defaultModel": "gpt-6.2-sol",
+  "defaultThinkingLevel": "medium",
   "theme": "light",
   "terminal": {
     "showTerminalProgress": true
@@ -9,7 +9,12 @@
   "quietStartup": false,
   "defaultProjectTrust": "always",
   "enabledModels": [
-    "local-mlx/inkling-2-mini"
+    "local-mlx/inkling-2-mini",
+    "google-ai-ultra/gemini-4-neon",
+    "anthropic/claude-opus-5-5",
+    "openai-codex/gpt-6.2-sol",
+    "anthropic/claude-fable-5-2",
+    "openai-codex/gpt-6.3-astra"
   ],
   "packages": [
     "npm:pi-web-access"
@@ -17,5 +22,21 @@
   "defaultTools": [
     "+codemode"
   ],
-  "httpIdleTimeoutMs": 300000
+  "httpIdleTimeoutMs": 300000,
+  "lastChangelogVersion": "1.10.0",
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0"
+  },
+  "radiusIntroShown": true,
+  "deviceId": "9617b293-cb2a-4fd2-88fa-4fb0d2e6ffcb",
+  "compaction": {
+    "modelOverrides": {
+      "anthropic/claude-opus-5-5": {
+        "reserveTokens": 600000
+      },
+      "anthropic/claude-fable-5-2": {
+        "reserveTokens": 600000
+      }
+    }
+  }
 }
