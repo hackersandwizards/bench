@@ -36,6 +36,12 @@
       },
       "anthropic/claude-fable-5-2": {
         "reserveTokens": 600000
+      },
+      "google-ai-ultra/gemini-4-neon": {
+        "reserveTokens": 648576
+      },
+      "openai-codex/gpt-6.2-sol": {
+        "reserveTokens": 100000
       }
     }
   }
