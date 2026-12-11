@@ -72,10 +72,18 @@ Agent histories are kept 14 days. Delete each path these `find` calls list:
 
 Claude Code's transcripts follow its own `cleanupPeriodDays` setting. T3's threads and database are not this step's.
 
-## 7. Report
+## 7. Time Machine snapshots
 
-- free space before and after, and that Time Machine local snapshots hold deleted space until
-  macOS expires them after 24 hours
+Only when `df -k /` shows under 52428800 KiB (50 GiB) available; otherwise skip this step. Record
+the dates `tmutil listlocalsnapshotdates /` lists and `df -h /`. Delete every date but the newest,
+oldest first, each with `tmutil deletelocalsnapshots <date> </dev/null`, which needs no `sudo`.
+Record both again.
+
+## 8. Report
+
+- free space before and after, step 7's snapshot count and free space before and after or that it
+  was skipped, and that the snapshots kept hold deleted space until macOS expires them after 24
+  hours
 - the mole lines and Docker's reclaimed space, verbatim, and the removed volumes by name
 - each version removed in step 5, and each kept with the repo that pins it
 - the shell check result
