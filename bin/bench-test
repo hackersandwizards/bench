@@ -300,6 +300,29 @@ assert_ok "and a foreign link and a dangling one, which would stop Stow" \
 assert_ok "and a dangling link on a parent folder" test -L "$(compgen -G "$tdir/home/.p.backup-*")"
 rm -rf "$tdir"
 
+step "install.sh Pi web search default"
+tdir=$(mktemp -d)
+pi_web_search_step() {
+  HOME="$1" bash -c ". '$REPO_ROOT/bin/_lib.sh'; istep() { :; }; ask() { return 0; }
+    $(sed -n '/^istep "Set Pi web search default"$/,/^fi$/p' "$REPO_ROOT/install.sh")" >/dev/null
+}
+profile="$tdir/new/.pi/agent/web-search.json"
+pi_web_search_step "$tdir/new"
+assert_ok "a new profile gets a private file with the Curator off" \
+  bash -c 'test ! -L "$1" && test "$(stat -f %Lp "$1")" = 600 && jaq -e '\''.workflow == "none"'\'' "$1" >/dev/null' _ "$profile"
+printf '%s\n' '{"workflow":"summary-review"}' > "$profile"
+pi_web_search_step "$tdir/new"
+assert_eq "an existing profile is left alone" '{"workflow":"summary-review"}' "$(cat "$profile")"
+mkdir -p "$tdir/legacy/.pi" "$tdir/folded" "$tdir/linked/.pi"
+printf '%s\n' '{"workflow":"summary-review"}' > "$tdir/legacy/.pi/web-search.json"
+ln -s "$tdir/folded" "$tdir/linked/.pi/agent"
+pi_web_search_step "$tdir/legacy"
+pi_web_search_step "$tdir/linked"
+assert_fail "does not shadow a legacy config" test -e "$tdir/legacy/.pi/agent/web-search.json"
+assert_fail "does not seed a config through a linked profile directory" test -e "$tdir/folded/web-search.json"
+unset -f pi_web_search_step
+rm -rf "$tdir"
+
 step "bench-doctor prints the command that unfolds a folded Stow folder"
 tdir=$(mktemp -d)
 git init -q "$tdir/repo" && mkdir -p "$tdir/repo/home/.config/x" "$tdir/home/.config"

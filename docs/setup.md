@@ -12,6 +12,8 @@ Any folder works: `init.zsh` finds its own location. The wizard asks before ever
 - **Default repos**: `~/dev` + `~/opt` created, missing clones from `docs/repos.txt`, each under `~/dev/hackersandwizards/` in `engines/`, `internal/`, `public/` or `trainings/`
 - **Machine state from `docs/` snapshots**: Safari favorites (merge), Dock layout (replace), Finder sidebar (mirror; installs mysides via sudo from a GitHub pkg), Moom settings (import)
 
+The wizard can set Pi web searches to run without the Curator. It creates a private `~/.pi/agent/web-search.json` and leaves existing files alone. The extension can store credentials in that file, so bench does not symlink or export it. If you already have a Pi web search config, run `/curator off` at the Pi prompt to change it.
+
 `macos.sh` also sets default apps: Zed opens txt/md/json/yaml/toml, Ghostty runs .sh/.command/.tool.
 
 static.adguard.com drops TLS handshakes on some routes, so the adguard cask download hangs. The wizard's `brew bundle` step works around it and pre-seeds brew's cache from AdGuard's adtidy.org mirror. A manual `brew bundle` run skips that workaround.

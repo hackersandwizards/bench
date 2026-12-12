@@ -163,6 +163,24 @@ else
   skip "Skipped stow"
 fi
 
+istep "Set Pi web search default"
+pi_web_search="$HOME/.pi/agent/web-search.json"
+pi_web_search_legacy="$HOME/.pi/web-search.json"
+if [[ -e $pi_web_search || -L $pi_web_search || -e $pi_web_search_legacy || -L $pi_web_search_legacy ]]; then
+  skip "Pi web search config already exists"
+elif [[ -L $HOME/.pi || -L $HOME/.pi/agent ]]; then
+  warn "Pi profile directory is a symlink — run /curator off in Pi to set the default there"
+elif ask "Set Pi web searches to run without the Curator?"; then
+  # pi-web-access also writes credentials here, so seed a private file rather than Stowing it.
+  if (umask 077; set -C; mkdir -p "${pi_web_search%/*}" && printf '%s\n' '{"workflow":"none"}' > "$pi_web_search"); then
+    ok "Pi search Curator off by default"
+  else
+    warn "Could not seed ~/.pi/agent/web-search.json — run /curator off in Pi"
+  fi
+else
+  skip "Skipped Pi web search default"
+fi
+
 # Runtimes and CLIs declared in home/.config/mise/config.toml (linked by Stow above).
 istep "Install mise tools"
 if ! have mise; then
