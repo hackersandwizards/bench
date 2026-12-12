@@ -17,7 +17,8 @@
     "openai-codex/gpt-6.3-astra"
   ],
   "packages": [
-    "npm:pi-web-access"
+    "npm:pi-web-access",
+    "npm:pi-multi-pass"
   ],
   "defaultTools": [
     "+codemode"
