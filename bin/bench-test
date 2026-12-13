@@ -1268,7 +1268,7 @@ assert_eq "the README names the Brewfile App Store apps" \
 step "chrome-devtools launcher hands the server only a build in the cache"
 # Offline: a stub @puppeteer/browsers installs a fake build, a stub `bun x` target prints the
 # path the launcher passes. The code is .mcp.json's; .codex/config.toml must carry the same.
-code=$(jq -r '.mcpServers["chrome-devtools"].args[2]' "$REPO_ROOT/.mcp.json")
+code=$(jaq -r '.mcpServers["chrome-devtools"].args[2]' "$REPO_ROOT/.mcp.json")
 assert_ok "Codex runs the same launcher" grep -qF "$code" "$REPO_ROOT/.codex/config.toml"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/node_modules/@puppeteer/browsers" "$tdir/node_modules/.bin"

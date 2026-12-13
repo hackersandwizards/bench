@@ -265,8 +265,8 @@ canonical_url() {
   case "$host" in
     # gh prints an error body on stdout, so only its exit status says it answered.
     github.com) have gh && now=$(gh api "repos/$path" --jq .full_name 2>/dev/null) || now= ;;
-    gitlab.com) have glab && have jq &&
-      now=$(glab api "projects/${path//\//%2F}" 2>/dev/null | jq -r '.path_with_namespace // empty') ;;
+    gitlab.com) have glab && have jaq &&
+      now=$(glab api "projects/${path//\//%2F}" 2>/dev/null | jaq -r '.path_with_namespace // empty') ;;
   esac
   [[ -n "$now" ]] && printf 'https://%s/%s.git' "$host" "$now" || printf '%s' "$1"
 }
