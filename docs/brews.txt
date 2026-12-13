@@ -33,7 +33,6 @@ git
 git-delta
 git-filter-repo
 git-lfs
-gitleaks
 glab
 glib
 gmp

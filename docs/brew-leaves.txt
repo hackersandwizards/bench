@@ -20,7 +20,6 @@ gh
 git
 git-delta
 git-filter-repo
-gitleaks
 glab
 gnu-sed
 gnu-tar
