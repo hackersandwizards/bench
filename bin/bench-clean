@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reclaim disk from caches, .DS_Store files, finished Claude temp entries, per-run temp files, old Codex sessions and
-# images, and old T3 provider logs. Report store sizes against their budgets.
-# --dry-run previews the Claude, temp, Codex and T3 sweeps and reports sizes.
+# images, and old T3 provider logs.
+# --dry-run previews the Claude, temp, Codex and T3 sweeps.
 set -u
 
 # shellcheck source-path=SCRIPTDIR
@@ -518,35 +518,6 @@ allocated_kb() {
   du -sk -- "$1" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ { print $1 }'
 }
 
-report_sizes() {
-  local label budget folder size gb temp_label="\$TMPDIR"
-  while IFS='|' read -r label budget; do
-    if [[ "$label" == "$temp_label" ]]; then
-      resolve_tmpdir folder || { skip "Size: $label ($folder)"; continue; }
-    else
-      folder="$HOME/${label#\~/}"
-      [[ -e "$folder" || -L "$folder" ]] || { skip "Size: $label does not exist"; continue; }
-    fi
-    if ! size=$(set -o pipefail; allocated_kb "$folder") || [[ -z "$size" ]]; then
-      warn "Size: $label measurement incomplete"
-      continue
-    fi
-    gb=$(LC_ALL=C awk -v kb="$size" 'BEGIN { printf "%.1f", kb / 1048576 }')
-    if (( size > budget * 1048576 )); then
-      warn "Size: $label $gb GB, over its $budget GB budget"
-    else
-      ok "Size: $label $gb GB of $budget GB"
-    fi
-  done <<'STORES'
-$TMPDIR|2
-~/Library/Caches/claude-code-tmp|5
-~/.claude/projects|40
-~/.codex|15
-~/.t3|10
-~/Library/Application Support/Claude|18
-STORES
-}
-
 case "${1:-}" in
   "") maintenance_output bench-clean ;;
   --dry-run)
@@ -555,7 +526,6 @@ case "${1:-}" in
     maintenance_report "Temp folder leftovers (dry run)" sweep_tmpdir --dry-run
     maintenance_report "Codex sessions and images (dry run)" sweep_codex --dry-run
     maintenance_report "T3 provider logs (dry run)" sweep_t3_logs --dry-run
-    maintenance_report "Store sizes" report_sizes
     exit 0
     ;;
   *) fail "usage: bench-clean [--dry-run]"; exit 2 ;;
@@ -581,6 +551,5 @@ maintenance_report "Claude Code temp folders" sweep_cc_tmp
 maintenance_report "Temp folder leftovers" sweep_tmpdir
 maintenance_report "Codex sessions and images" sweep_codex
 maintenance_report "T3 provider logs" sweep_t3_logs
-maintenance_report "Store sizes" report_sizes
 
 step "Done"

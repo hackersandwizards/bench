@@ -950,30 +950,6 @@ assert_ok "T3 leaves a symlinked provider target untouched" test -f "$logs/.old"
 unlink "$logs"
 mv "$home/provider-target" "$logs"
 
-step "bench-clean reports store sizes and budgets"
-mkdir -p "$home/Library/Application Support/Claude"
-cat > "$stub/du" <<'SH'
-#!/bin/sh
-[ "$1 $2" = '-sk --' ] || exit 99
-case "$3" in
-  */tmp) printf '1572864\t%s\n' "$3"; exit 1 ;;
-  */.codex) printf '16777216\t%s\n' "$3" ;;
-  */Application\ Support/Claude) exit 1 ;;
-  *) printf '0\t%s\n' "$3" ;;
-esac
-SH
-chmod +x "$stub/du"
-out=$(clean_fixture report_sizes)
-# shellcheck disable=SC2016  # the first store label is literal
-assert_ok "a partial du result of 1572864 KB warns that the measurement is incomplete" \
-  grep -qE '⚠.*Size: \$TMPDIR measurement incomplete' <<<"$out"
-assert_fail "a partial du result has no budget verdict" grep -qE "Size: \\\$TMPDIR [0-9]" <<<"$out"
-assert_ok "a store over budget warns" grep -q '⚠.*Size: ~/.codex 16.0 GB, over its 15 GB budget' <<<"$out"
-assert_ok "a missing store skips" grep -q '·.*Size: ~/.claude/projects does not exist' <<<"$out"
-assert_ok "du with no number warns" grep -q '⚠.*Size: ~/Library/Application Support/Claude measurement incomplete' <<<"$out"
-assert_eq "all six stores are reported" 6 "$(grep -c 'Size:' <<<"$out")"
-rm -f "$stub/du"
-
 step "bench-clean dry run previews every sweep without running cleanup or writing logs"
 mkdir -p "$tdir/repo/bin" "$images/$old_id"
 cp "$REPO_ROOT/bin/bench-clean" "$REPO_ROOT/bin/_lib.sh" "$tdir/repo/bin/"
@@ -990,12 +966,7 @@ cat > "$stub/brew" <<'SH'
 echo called >> "$HOME/full-clean-calls"
 SH
 cp "$stub/brew" "$stub/fd"
-cat > "$stub/du" <<'SH'
-#!/bin/sh
-case "$3" in */Application\ Support/Claude) exit 1 ;; esac
-exec /usr/bin/du "$@"
-SH
-chmod +x "$stub/pgrep" "$stub/brew" "$stub/fd" "$stub/du"
+chmod +x "$stub/pgrep" "$stub/brew" "$stub/fd"
 : > "$home/codex-calls"
 out=$(HOME="$home" TMPDIR="$tmp" PATH="$stub:$PATH" BENCH_OUTPUT=quiet WARN_LOG="$home/warnings" \
   "$tdir/repo/bin/bench-clean" --dry-run 2>&1)
@@ -1003,7 +974,6 @@ assert_eq "end-to-end dry run exits successfully" 0 "$?"
 for label in 'Claude temp' 'Temp dir' 'Codex sessions' 'Codex images' 'T3 provider logs'; do
   assert_ok "end-to-end dry run previews $label" grep -qE "$label: would remove [1-9]" <<<"$out"
 done
-assert_ok "end-to-end dry run reports store sizes" grep -q 'Size:' <<<"$out"
 assert_ok "end-to-end dry run leaves all eligible entries on disk" \
   test -d "$ccroot" -a -f "$tmp/tmp.preview" -a -f "$old_session" -a -d "$images/$old_id" \
   -a -d "$images/$orphan_id" -a -f "$logs/.old"
