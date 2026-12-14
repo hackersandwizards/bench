@@ -123,6 +123,7 @@ readline
 rename
 ripgrep
 rsync
+ruff
 rustup
 sdl2-compat
 sdl3

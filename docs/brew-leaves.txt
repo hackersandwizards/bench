@@ -45,6 +45,7 @@ poppler
 rename
 ripgrep
 rsync
+ruff
 rustup
 shellcheck
 starship
