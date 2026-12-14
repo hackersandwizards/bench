@@ -395,6 +395,82 @@ assert_fail "and two that differ only in spelling or case" \
 unset -f fixture_transcribe
 rm -rf "$tdir"
 
+step "calcopy"
+tdir=$(mktemp -d)
+tdir=$(cd "$tdir" && pwd -P)
+mkdir -p "$tdir/stubs" "$tdir/checkout/bin" "$tdir/checkout/calcopy" "$tdir/tmp"
+cp "$REPO_ROOT/bin/calcopy" "$tdir/checkout/bin/"
+cp "$REPO_ROOT/calcopy/main.swift" "$REPO_ROOT/calcopy/Info.plist" "$tdir/checkout/calcopy/"
+cat > "$tdir/stubs/swiftc" <<'SH'
+#!/bin/sh
+printf '%s\n' swiftc >> "$CALCOPY_FIXTURE/builds"
+[ "$1" = -module-cache-path ] && [ "$2" = "$CALCOPY_FIXTURE/checkout/.calcopy/module-cache" ] &&
+  [ "$3" = "$CALCOPY_FIXTURE/checkout/calcopy/main.swift" ] && [ "$4" = -o ] || exit 1
+printf '%s\n' "$BUILD_MARKER" > "$5"
+chmod +x "$5"
+exit "$COMPILE_EXIT"
+SH
+cat > "$tdir/stubs/codesign" <<'SH'
+#!/bin/sh
+printf '%s\n' codesign >> "$CALCOPY_FIXTURE/builds"
+[ "$1" = --force ] && [ "$2" = --sign ] && [ "$3" = - ] && [ -x "$4/Contents/MacOS/CalCopy" ]
+SH
+cat > "$tdir/stubs/open" <<'SH'
+#!/bin/sh
+[ "$1" = -W ] && [ "$2" = -n ] && [ "$3" = "$CALCOPY_FIXTURE/checkout/.calcopy/CalCopy.app" ] &&
+  [ "$4" = --args ] && [ "$5" = "$EXPECTED_MODE" ] && [ -f "$6" ] || exit 1
+if [ "$5" = apply ]; then [ "$7" = "$CALCOPY_FIXTURE/ops.json" ] || exit 1; fi
+if [ "$APP_LOG" = missing ]; then rm "$6"; else printf '%s' "$APP_LOG" > "$6"; fi
+SH
+chmod +x "$tdir/stubs/swiftc" "$tdir/stubs/codesign" "$tdir/stubs/open" || exit 1
+fixture_calcopy() {
+  env PATH="$tdir/stubs:$PATH" TMPDIR="$tdir/tmp" CALCOPY_FIXTURE="$tdir" \
+    COMPILE_EXIT="${compile_exit:-0}" BUILD_MARKER="${build_marker:-original}" \
+    APP_LOG="$1" EXPECTED_MODE="$2" "$tdir/checkout/bin/calcopy" "${3:-$2}"
+}
+printf '[]\n' > "$tdir/ops.json"
+clean=$'status 3\nshow: Example event'
+assert_fail "CalCopy status before setup does not launch" fixture_calcopy "$clean" status
+assert_fail "CalCopy status before setup does not build" test -e "$tdir/builds"
+assert_ok "CalCopy ask builds and launches the permission request" fixture_calcopy $'status 3\n' ask
+assert_eq "CalCopy builds and signs once" $'swiftc\ncodesign' "$(<"$tdir/builds")"
+app_bin="$tdir/checkout/.calcopy/CalCopy.app/Contents/MacOS/CalCopy"
+assert_eq "CalCopy status prints access without requesting it" 'status 3' "$(fixture_calcopy $'status 3\n' status)"
+assert_ok "CalCopy accepts a clean application log" fixture_calcopy "$clean" apply "$tdir/ops.json"
+assert_eq "CalCopy prints the application log" "$clean" "$(fixture_calcopy "$clean" apply "$tdir/ops.json")"
+touch "$tdir/checkout/calcopy/main.swift"
+assert_ok "CalCopy still runs after an mtime-only change" fixture_calcopy "$clean" apply "$tdir/ops.json"
+assert_eq "CalCopy does not rebuild or sign again with the same stamp" $'swiftc\ncodesign' "$(<"$tdir/builds")"
+printf '\n// changed\n' >> "$tdir/checkout/calcopy/main.swift"
+out=$(build_marker=updated fixture_calcopy "$clean" apply "$tdir/ops.json" 2>&1)
+assert_eq "CalCopy applies after rebuilding" 0 "$?"
+assert_ok "CalCopy warns to run calcopy ask again after rebuilding" grep -Fq 'calcopy ask' <<<"$out"
+assert_eq "CalCopy rebuilds and signs when the source changes" $'swiftc\ncodesign\nswiftc\ncodesign' "$(<"$tdir/builds")"
+assert_eq "CalCopy installs the new binary" updated "$(<"$app_bin")"
+printf '\n<!-- updated metadata -->\n' >> "$tdir/checkout/calcopy/Info.plist"
+compile_exit=1 build_marker=broken assert_fail "CalCopy exits non-zero when compilation fails" \
+  fixture_calcopy "$clean" apply "$tdir/ops.json"
+assert_eq "CalCopy keeps the working binary after a failed compile" updated "$(<"$app_bin")"
+assert_eq "CalCopy never signs a failed compile" $'swiftc\ncodesign\nswiftc\ncodesign\nswiftc' "$(<"$tdir/builds")"
+build_marker=metadata assert_ok "CalCopy retries a failed build on the next apply" \
+  fixture_calcopy "$clean" apply "$tdir/ops.json"
+assert_eq "CalCopy installs a new binary after the plist changes" metadata "$(<"$app_bin")"
+for failure in 'status 2' 'STOP no match' 'ERROR malformed JSON'; do
+  bad_log=$'status 3\n'"$failure"$'\n'
+  if [[ $failure == 'status 2' ]]; then bad_log=$'status 2\n'; fi
+  result=$(fixture_calcopy "$bad_log" apply "$tdir/ops.json" 2>&1)
+  assert_eq "CalCopy exits 1 on $failure" 1 "$?"
+  assert_ok "CalCopy prints $failure" grep -Fxq "$failure" <<<"$result"
+done
+for app_log in '' missing; do
+  result=$(fixture_calcopy "$app_log" apply "$tdir/ops.json" 2>&1)
+  assert_eq "CalCopy rejects log: ${app_log:-empty}" 1 "$?"
+  assert_eq "CalCopy explains log: ${app_log:-empty}" 'ERROR CalCopy did not write a log.' "$result"
+done
+assert_eq "CalCopy removes its launch logs" '' "$(find "$tdir/tmp" -type f)"
+unset -f fixture_calcopy
+rm -rf "$tdir"
+
 step "bench-export dumpers fail with their producer"
 # A dumper is a pipeline into sed. Without pipefail sed's exit 0 hides a failed
 # dockutil or mysides, and dump_to overwrites the snapshot with nothing.

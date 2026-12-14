@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "usage: calcopy ask | status | <ops.json>"
+  echo "  ask     build CalCopy if needed and request full calendar access"
+  echo "  status  check the installed app's access without building or prompting"
+  echo "  JSON    apply an array of show, move, delete or create operations"
+  echo "          keys: op, cal, title, start, end; move adds newStart and newEnd;"
+  echo "          create accepts loc. Times use UTC YYYY-MM-DDTHH:MM:SSZ."
+}
+
+(($# == 1)) || { usage >&2; exit 2; }
+mode=$1
+input=()
+case $mode in
+  -h|--help) usage; exit 0 ;;
+  ask|status) ;;
+  *) mode=apply
+     if [[ $1 == /* ]]; then input=("$1"); else input=("$PWD/$1"); fi ;;
+esac
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+state="$root/.calcopy"
+app="$state/CalCopy.app"
+stamp="$app/Contents/Resources/source.sha256"
+build="" log="" locked=0
+
+cleanup() {
+  if [[ -n $build ]]; then
+    # Keep the old bundle recoverable if installing its replacement failed.
+    if [[ -d $build/previous.app && ! -d $app ]]; then
+      mv "$build/previous.app" "$app" || {
+        echo "ERROR restore the previous CalCopy app from $build/previous.app" >&2
+        build=""
+      }
+    fi
+    [[ -z $build ]] || rm -rf "$build"
+  fi
+  [[ -z $log ]] || rm -f "$log"
+  ((locked == 0)) || rmdir "$state/lock"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ $mode == status ]]; then
+  [[ -x $app/Contents/MacOS/CalCopy ]] || {
+    echo 'STOP CalCopy is not built. Run calcopy ask.' >&2
+    exit 1
+  }
+else
+  mkdir -p "$state"
+  if ! mkdir "$state/lock" 2>/dev/null; then
+    echo "STOP CalCopy is in use. If no other run is active, remove $state/lock and retry." >&2
+    exit 1
+  fi
+  locked=1
+  hash=$(cd "$root/calcopy" && shasum -a 256 main.swift Info.plist | shasum -a 256)
+  hash=${hash%% *}
+  if [[ ! -f $stamp || $(<"$stamp") != "$hash" ]]; then
+    build=$(mktemp -d "$state/build.XXXXXX")
+    new_app="$build/CalCopy.app"
+    mkdir -p "$new_app/Contents/MacOS" "$new_app/Contents/Resources"
+    cp "$root/calcopy/Info.plist" "$new_app/Contents/"
+    printf '%s\n' "$hash" > "$new_app/Contents/Resources/source.sha256"
+    if ! swiftc -module-cache-path "$state/module-cache" "$root/calcopy/main.swift" \
+      -o "$new_app/Contents/MacOS/CalCopy" || ! codesign --force --sign - "$new_app"; then
+      echo 'ERROR CalCopy build failed. The previous app was left in place.' >&2
+      exit 1
+    fi
+    if [[ -d $app ]]; then mv "$app" "$build/previous.app"; fi
+    mv "$new_app" "$app"
+    if [[ -d $build/previous.app ]]; then
+      echo 'CalCopy was rebuilt. Run calcopy ask to renew calendar access.' >&2
+    fi
+  fi
+fi
+
+log=$(mktemp "${TMPDIR:-/tmp}/calcopy.XXXXXX")
+# LaunchServices attributes access to the bundle, but open -W hides its exit status.
+launch_status=0
+open -W -n "$app" --args "$mode" "$log" ${input[@]+"${input[@]}"} || launch_status=$?
+[[ -s $log ]] || { echo 'ERROR CalCopy did not write a log.' >&2; exit 1; }
+cat "$log"
+if ((launch_status != 0)); then
+  echo 'ERROR Could not launch CalCopy.' >&2
+  exit 1
+fi
+IFS= read -r status < "$log" || true
+if [[ $status != 'status 3' ]]; then
+  echo 'STOP CalCopy needs full calendar access. Run calcopy ask.' >&2
+  exit 1
+fi
+if grep -qE '^(STOP|ERROR)([[:space:]]|$)' "$log"; then exit 1; fi

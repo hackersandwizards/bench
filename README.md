@@ -46,6 +46,7 @@ The Dock, Finder sidebar and Moom steps replace your own layout with the snapsho
 - `bench-paths <old> [<new>]`: before moving a folder, list every reference to it; `--apply` after the move.
 - `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.
 - `transcribe <file>` writes a transcript and subtitles using T3 Code's Parakeet Ultra model. [Transcription guide](docs/transcription.md)
+- `calcopy <ops.json>` applies iCloud calendar corrections. Run `calcopy ask` for full calendar access and `calcopy status` to check it.
 - `safari-favorites`: export or merge the Safari favorites bar.
 - `ZSH_PROFILE=1 zsh -i -c exit`: profile shell startup.
 

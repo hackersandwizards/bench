@@ -22,7 +22,8 @@ secrets.zsh           # Untracked, gitignored - API keys go here
 install.sh            # Fresh-machine bootstrap (sources bin/_lib.sh)
 macos.sh              # Opt-in macOS system defaults
 Brewfile              # Executable source of truth for brew packages
-bin/                  # Maintenance commands (bench-doctor/update/export/paths/clean/test/prefs-diff, safari-favorites, _lib.sh) and transcribe (speech to text with T3 Code's Parakeet Ultra)
+bin/                  # Maintenance commands (bench-doctor/update/export/paths/clean/test/prefs-diff, safari-favorites, _lib.sh) plus transcribe (speech to text) and calcopy (iCloud calendar corrections)
+calcopy/              # Swift EventKit helper and app metadata; bin/calcopy builds the signed bundle in .calcopy/
 assets/               # Desktop wallpapers copied from the brand repository; origin and version in assets/SOURCE.txt
 fonts/                # Only fonts with verified redistribution rights (repo is public); free families come as Brewfile font casks
 .githooks/pre-commit  # betterleaks + shellcheck + zsh -n on staged files

@@ -593,6 +593,19 @@ else
   done 3< "$keys_doc"
 fi
 
+istep "Set up CalCopy for iCloud calendar corrections"
+if "$REPO_ROOT/bin/calcopy" status >/dev/null 2>&1; then
+  skip "CalCopy already has full calendar access"
+elif ask "Build CalCopy if needed and request full calendar access?"; then
+  if "$REPO_ROOT/bin/calcopy" ask; then
+    ok "CalCopy has full calendar access"
+  else
+    warn "CalCopy setup failed — see the message above"
+  fi
+else
+  skip "Skipped CalCopy — run 'calcopy ask' later"
+fi
+
 step "Optional next steps"
 echo "  • Run 'bench-doctor' to verify the install"
 echo "  • Run 'bench-export' to check the Brewfile and refresh the docs/ snapshots"
