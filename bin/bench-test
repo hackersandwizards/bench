@@ -37,6 +37,29 @@ assert_fail() {  # assert_fail label cmd...  (expects non-zero exit)
   else ok "$label"; passed=$((passed + 1)); fi
 }
 
+step "bench-migrate: bound deletion and Git-aware exclusions"
+mkdir -p "$REPO_ROOT/.bench-logs"
+tdir=$(mktemp -d "$REPO_ROOT/.bench-logs/migrate-test.XXXXXX") || exit 1
+src="$tdir/from here"; dst="$tdir/to here"; migrate="$REPO_ROOT/bin/bench-migrate"
+mkdir -p "$src/project/node_modules" "$src/project/dist" "$src/project/sub/dist" "$src/dist"
+env -i HOME="$tdir" PATH="$PATH" git init -q "$src/project"
+printf 'node_modules/\n/dist/\n' > "$src/project/.gitignore"
+touch "$src/project/node_modules/drop" "$src/project/dist/tracked" "$src/project/sub/dist/keep" "$src/dist/keep"
+env -i HOME="$tdir" PATH="$PATH" git -C "$src/project" add -f dist/tracked
+printf 'source local\ntarget local\n%s\t%s\tdefault\trw\n' "$src" "$dst" > "$tdir/list"
+migrate_status() {
+  HOME="$tdir" "$migrate" "$@" --config "$tdir/list" >/dev/null 2>&1
+  echo "$?"
+}
+assert_eq "delete requires an explicit source folder" 2 "$(migrate_status copy --delete)"
+assert_eq "delete rejects a folder outside the list" 2 "$(migrate_status copy --delete --only "$tdir")"
+assert_eq "reject an unknown migration step" 2 "$(migrate_status typo)"
+assert_eq "copy reads tab-separated paths with spaces" 0 "$(migrate_status copy)"
+assert_eq "skip only ignored paths without tracked files" $'./dist/keep\n./project/dist/tracked\n./project/sub/dist/keep' \
+  "$(cd "$dst" && find . -name .git -prune -o -type f ! -name .gitignore -print | sort)"
+unset -f migrate_status
+rm -rf "$tdir"
+
 step "have()"
 assert_ok   "finds an existing binary" have sh
 assert_fail "rejects a missing binary" have zzz-not-a-real-binary

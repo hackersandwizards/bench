@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Run on the source. Use Python 3 and rsync 3.2.3+ on both ends (brew install rsync on Mac).
+
+plan       print checkout baselines and preview both paths without writing
+copy       sync twice; pass --delete only with --only SRC
+verify     compare checksums and run Git connectivity checks before repair
+repair     reconnect copied worktrees and prune missing ones on the target
+deps       trust and install tools and run setup in trusted writable checkouts
+gws        stream the Mac sign-in over SSH (no local target)
+leftovers  list local Git work and ignored files differing from the copy
+
+Default: .bench-migrate in the bench root. First lines: source local and
+target SSH_ALIAS (or target local). Then one TAB-separated row per mapping:
+SRC    DST    EXCLUDES    MODE
+Use absolute paths or literal ~/ on each side. Give files their final name.
+Quote ~/ paths on the command line so the right machine expands them.
+EXCLUDES: default, - for none, or comma-separated basenames. Only Git-ignored
+paths without tracked files qualify. ro archives also omit auth.json and
+mcp-auth.json everywhere. Use --folder instead of the file for a one-off.
+Example: bench-migrate plan --target local --folder '~/work' '~/backup' default rw
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess as sp
+import sys
+import unicodedata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT = "node_modules,.venv,.terraform,.astro,.next,dist,target,.cache,.DS_Store"
+ARCHIVE_SKIP = {"auth.json", "mcp-auth.json"}
+MAC = sys.platform == "darwin"
+
+
+def arguments():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False
+    )
+    parser.add_argument("step", choices=["plan", "copy", "verify", "repair", "deps", "gws", "leftovers"])
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--source", help="local or this machine's hostname")
+    parser.add_argument("--target", help="local or [user@]SSH_ALIAS")
+    parser.add_argument("--folder", nargs=4, action="append", metavar=("SRC", "DST", "EXCLUDES", "rw|ro"))
+    parser.add_argument("--only", action="append", metavar="SRC", help="one listed source or a subfolder")
+    parser.add_argument("--delete", action="store_true", help="mirror that folder in plan or copy")
+    args = parser.parse_args()
+    if args.delete and (not args.only or args.step not in ("plan", "copy")):
+        parser.error("--delete requires plan or copy and --only SRC")
+    if args.only and args.step in ("repair", "gws"):
+        parser.error("run this step with the full list")
+    if args.config and args.folder:
+        parser.error("choose --config or --folder")
+    rows = args.folder or []
+    hosts = {}
+    if args.config or not (args.folder or (args.step == "gws" and args.target)):
+        config = args.config or ROOT / ".bench-migrate"
+        for n, line in enumerate(config.read_text().splitlines(), 1):
+            if not line.strip() or line.startswith("#"):
+                continue
+            key, _, value = line.partition(" ")
+            if "\t" in line:
+                rows.append(line.split("\t"))
+            elif key in ("source", "target") and value and key not in hosts:
+                hosts[key] = value.strip()
+            else:
+                parser.error(f"{config}:{n}: expected host or tab-separated row")
+    source = args.source or hosts.get("source", "local")
+    if source not in ("local", socket.gethostname(), socket.gethostname().split(".")[0]):
+        parser.error("run bench-migrate on the configured source")
+    args.target = args.target or hosts.get("target", "")
+    if not re.fullmatch(r"(?:[\w.][\w.-]*@)?[\w][\w.-]*", args.target):
+        parser.error("set --target local or an SSH alias")
+    if args.step == "gws":
+        if not MAC or args.target == "local":
+            parser.error("gws requires a Mac source and an SSH target")
+        return args, []
+    if not rows or any(len(row) != 4 for row in rows):
+        parser.error("expected SRC DST EXCLUDES rw|ro for each mapping")
+    only = None
+    if args.only:
+        only = Path(args.only[0]).expanduser()
+        if len(args.only) != 1 or not only.is_absolute() or ".." in only.parts or only.is_symlink():
+            parser.error("--only takes one explicit source path")
+        only = only.resolve()
+    folders = []
+    args.parent_repo = None
+    for src, dst, excludes, mode in rows:
+        names = (DEFAULT if excludes == "default" else excludes).split(",")
+        if mode not in ("rw", "ro") or any(
+            not re.fullmatch(r"[\w.-]+", name) or name == ".git" for name in names
+        ):
+            parser.error("use comma-separated basenames, default or -, and rw or ro")
+        if any(not p.startswith(("/", "~/")) or ".." in Path(p).parts for p in (src, dst)):
+            parser.error("use absolute paths or ~/ without ..")
+        path = Path(src).expanduser()
+        if path.is_symlink() or path == Path.home() or path in Path.home().parents:
+            parser.error(f"use the physical path of a dedicated source: {path}")
+        path = path.resolve()
+        if only and only != path and path not in only.parents:
+            continue
+        if only:
+            dst = str(Path(dst) / only.relative_to(path))
+            for parent in only.parents:
+                if parent != path and path not in parent.parents:
+                    break
+                if (parent / ".git").exists():
+                    args.parent_repo = parent
+                    break
+            path = only
+        if not path.exists() or (args.delete and not path.is_dir()):
+            parser.error(f"check the source path: {path}")
+        folders.append((path, dst, set() if excludes == "-" else set(names), mode == "ro"))
+    if not folders or (only and len(folders) != 1):
+        parser.error("--only must select a folder within exactly one source")
+    if len({src for src, *_ in folders}) != len(folders):
+        parser.error("each source must have a single destination")
+    return args, folders
+
+
+def target_command(host, code):
+    cmd = ["python3", "-I", "-c", code]
+    return cmd if host == "local" else ["ssh", "-T", host, shlex.join(cmd)]
+
+
+def git(repo, *args):
+    return sp.check_output(["git", "--no-optional-locks", "-C", repo, *args])
+
+
+def ignored(repo, path):
+    rel = str(path.relative_to(repo))
+    check = sp.run(["git", "-C", repo, "check-ignore", "-q", "--", rel], check=False)
+    if check.returncode not in (0, 1):
+        sys.exit(f"cannot check Git ignores in {repo}")
+    return check.returncode == 0 and not git(repo, "--literal-pathspecs", "ls-files", "-z", "--", rel)
+
+
+def scan(root, names, readonly, parent_repo):
+    repos, skips = {}, []
+
+    def walk(folder, repo=None):
+        with os.scandir(folder) as entries:
+            children = list(entries)
+        if any(f.name == ".git" and not f.is_symlink() for f in children):
+            repo = folder
+            repos[repo] = []
+        for f in children:
+            if f.name == ".git" or (readonly and f.name in ARCHIVE_SKIP):
+                continue
+            path = folder / f.name
+            if repo and f.name in names and ignored(repo, path):
+                # Anchored literal rsync patterns, not globs for same-named siblings.
+                rel = str(path.relative_to(root))
+                if re.search(r"[*?\[]", rel):
+                    rel = re.sub(r"([\\*?\[])", r"\\\1", rel)
+                skips.append("/" + rel)
+            elif f.is_dir(follow_symlinks=False):
+                walk(path, repo)
+            elif repo in repos and (f.name == ".env" or f.name.startswith(".env.")):
+                repos[repo].append(str(path.relative_to(repo)))
+
+    if root.is_dir():
+        walk(root, parent_repo)
+    return repos, skips
+
+
+def report(repo, envs, baseline):
+    print(f"checkout {repo}", flush=True)
+    branches = git(repo, "for-each-ref", "--format=%(refname:short)%09%(upstream)", "refs/heads")
+    for line in os.fsdecode(branches).splitlines():
+        if line.endswith("\t"):
+            print("  no upstream:", line[:-1])
+    if baseline:
+        count = len(git(repo, "status", "--porcelain").splitlines())
+        stashes = len(git(repo, "stash", "list", "--format=%H").splitlines())
+        print(f"  status={count} stashes={stashes} env={sorted(envs)}", flush=True)
+    else:
+        head = git(repo, "rev-parse", "--revs-only", "HEAD").strip()
+        for label, cmd in [
+            ("unpushed", ["rev-list", "--branches", *([head] if head else []), "--not", "--remotes"]),
+            ("stash", ["stash", "list", "--format=%gd"]),
+            ("untracked", ["ls-files", "--others", "--exclude-standard"]),
+        ]:
+            for line in git(repo, *cmd).splitlines():
+                print(f"  {label}: {os.fsdecode(line)}", flush=True)
+
+
+def sync(args, src, dst, readonly, skips, first):
+    cmd = ["rsync", "-ais", "--mkpath", "--from0", "--exclude-from=-"]
+    if MAC:
+        cmd.append("--iconv=utf-8-mac,utf-8")
+    if args.step != "copy":
+        cmd.append("--dry-run")
+    if not first:
+        cmd.append("--checksum")
+    if args.step == "leftovers":
+        cmd.extend(
+            [
+                "--exclude=.git",
+                "--omit-dir-times",
+                "--out-format=%i changed or missing (including ignored): %n",
+            ]
+        )
+    if args.delete:
+        cmd.append("--delete")
+    if readonly:
+        cmd.append("--chmod=a-w")
+        skips.extend(ARCHIVE_SKIP)
+    slash = "/" if src.is_dir() else ""
+    target = "" if args.target == "local" else args.target + ":"
+    cmd.extend([str(src) + slash, target + str(dst) + slash])
+    print(f"{src} -> {target}{dst}", flush=True)
+    data = b"".join(os.fsencode(name) + b"\0" for name in skips)
+    if args.step == "verify":
+        changes = sp.check_output(cmd, input=data)
+        if changes:
+            sys.stdout.buffer.write(changes)
+            sys.exit("target differs; review the list and repeat copy before repair")
+    else:
+        # Exit 24: files vanished during the live pass. The second pass must pass.
+        result = sp.run(cmd, input=data, check=False)
+        if not (first and result.returncode == 24):
+            result.check_returncode()
+
+
+def credentials(host):
+    receiver = """
+import json, os, sys, tempfile
+from pathlib import Path
+data = sys.stdin.buffer.read()
+if not data.endswith(b'\\0') or not isinstance(json.loads(data[:-1]), dict):
+    sys.exit(1)
+folder = Path.home() / '.config/gws'
+folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:
+    try:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(data[:-1])
+        f.flush()
+        os.replace(f.name, folder / 'credentials.json')
+    finally:
+        Path(f.name).unlink(missing_ok=True)
+"""
+    # Keep the pipe open until export exits. Only commit a successful stream.
+    with sp.Popen(
+        target_command(host, receiver), stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL
+    ) as ssh:
+        with ssh.stdin:
+            export = sp.run(
+                ["gws", "auth", "export", "--unmasked"], check=False, stdout=ssh.stdin, stderr=sp.DEVNULL
+            )
+            if export.returncode == 0:
+                ssh.stdin.write(b"\0")
+        if ssh.wait() or export.returncode:
+            sys.exit("gws transfer failed; check the source sign-in and SSH access")
+
+
+def main():
+    args, folders = arguments()
+    if args.step == "gws":
+        credentials(args.target)
+        return
+    remote = target_command(args.target, (ROOT / "bin/_migrate.py").read_text())
+    iconv = MAC and args.step not in ("repair", "deps")
+    if iconv and b"iconv" not in sp.check_output(["rsync", "--version"]).replace(b"no iconv", b""):
+        sys.exit("put Homebrew rsync first on PATH: brew install rsync")
+    request = json.dumps(["paths", [[dst, src.is_dir()] for src, dst, _, _ in folders], iconv])
+    destinations = json.loads(sp.check_output(remote, input=request.encode()))
+    mappings = {row[0]: Path(dst) for row, dst in zip(folders, destinations)}
+    if args.target == "local":
+        for src in mappings:
+            for dst in mappings.values():
+                if src == dst or src in dst.parents or dst in src.parents:
+                    sys.exit("choose disjoint local sources and targets")
+
+    def mapped(path):
+        for src, dst in mappings.items():
+            if src == path or src in path.parents:
+                relative = str(path.relative_to(src))
+                return dst / (unicodedata.normalize("NFC", relative) if MAC else relative)
+        sys.exit(f"include the main checkout for {path}")
+
+    checkouts = []
+    for first in [True, False] if args.step == "copy" else [False]:
+        for src, _, names, readonly in folders:
+            repos, skips = scan(src, names, readonly, args.parent_repo)
+            for repo, envs in sorted(repos.items()):
+                if args.step in ("plan", "leftovers"):
+                    report(repo, envs, args.step == "plan")
+                elif args.step in ("verify", "repair", "deps") and (not readonly or args.step == "verify"):
+                    admin = Path(os.fsdecode(git(repo, "rev-parse", "--absolute-git-dir")).rstrip("\n"))
+                    links = {}
+                    if args.step == "repair" and admin == repo / ".git":
+                        links = {f.parent.name: f.read_text() for f in admin.glob("worktrees/*/gitdir")}
+                    checkouts.append([str(mapped(repo)), str(mapped(admin)), links])
+            if args.step not in ("repair", "deps"):
+                sync(args, src, mappings[src], readonly, skips, first)
+    if checkouts:
+        sp.run(remote, input=json.dumps([args.step, checkouts, False]).encode(), check=True)
+
+
+if __name__ == "__main__":
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            del os.environ[key]
+    try:
+        main()
+    except sp.CalledProcessError as error:
+        sys.exit(f"{error.cmd[0]} failed (exit {error.returncode})")
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))
