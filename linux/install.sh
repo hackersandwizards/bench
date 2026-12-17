@@ -124,8 +124,11 @@ register_ssh_key() {
     return
   fi
   read -r _ body _ < "$key.pub"
-  keys=$(timeout 60s "$tool" api --hostname "$host" --paginate "$endpoint") ||
-    abort "$tool could not list SSH keys on $host; check account permissions and re-run."
+  if ! keys=$(timeout 60s "$tool" api --hostname "$host" --paginate "$endpoint"); then
+    # gh's default login lacks the admin:public_key scope that lists and adds keys.
+    warn "$tool could not list SSH keys on $host; grant key access (gh: gh auth refresh -h github.com -s admin:public_key) and re-run."
+    return
+  fi
   # shellcheck disable=SC2016
   present=$(jaq -s --arg body "$body" 'any(.[][]; (.key | split(" ")[1]) == $body)' <<< "$keys") ||
     abort "$tool returned an invalid SSH key list; check the CLI version and re-run."

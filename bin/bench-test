@@ -1331,7 +1331,8 @@ mkdir -p "$tdir/bin" "$tdir/home"
 printf '#!/bin/sh\n[ "$*" = "auth status --hostname github.com" ] && echo STATUS_SENTINEL\n' > "$tdir/bin/gh"
 printf '#!/bin/sh\nexit 1\n' > "$tdir/bin/glab"
 printf '#!/bin/sh\necho '\''{"auth_method":"none"}'\''\n' > "$tdir/bin/gws"
-chmod +x "$tdir/bin/gh" "$tdir/bin/glab" "$tdir/bin/gws"
+printf '#!/bin/sh\necho '\''{"authenticated":true,"linked":true}'\''\n' > "$tdir/bin/t3"
+chmod +x "$tdir/bin/gh" "$tdir/bin/glab" "$tdir/bin/gws" "$tdir/bin/t3"
 ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/bin/jaq"
 out=$(HOME="$tdir/home" bash -c "
   . '$REPO_ROOT/bin/_lib.sh'
@@ -1341,6 +1342,8 @@ assert_eq "doctor reports a standing login without showing status output" $'\033
   "$(grep -E ' gh |STATUS_SENTINEL' <<<"$out" || :)"
 assert_ok "doctor gives the login command for a missing login" grep -qF 'glab not signed in — run: glab auth login --hostname gitlab.com' <<<"$out"
 assert_ok "doctor rejects a successful gws probe with no token" grep -qF 'gws not signed in — run: gws auth login' <<<"$out"
+assert_ok "doctor accepts a JSON probe that reports a login" grep -qF 'T3 Connect signed in' <<<"$out"
+assert_ok "doctor names a missing CLI instead of its login" grep -qF 'Codex not installed' <<<"$out"
 rm -rf "$tdir"
 
 if [[ $OSTYPE == linux* ]]; then

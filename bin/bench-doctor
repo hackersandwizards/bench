@@ -216,7 +216,11 @@ echo "=== Logins ==="
 login_status() {
   local label=$1 remedy=$2
   shift 2
-  if "$@" </dev/null >/dev/null 2>&1; then
+  local bin=$1
+  [[ $bin != login_json ]] || bin=$3
+  if ! have "$bin"; then
+    warn "$label not installed"
+  elif "$@" </dev/null >/dev/null 2>&1; then
     ok "$label signed in"
   else
     warn "$label not signed in — run: $remedy"
@@ -228,6 +232,7 @@ checkout_ssh_hosts() {
   [[ -d $HOME/dev ]] || return 0
   while IFS= read -r -d '' marker; do
     while read -r _ url; do
+      [[ $url == git@* || $url == ssh://* ]] || continue
       slug=$(repo_slug "$url")
       case ${slug%%/*} in github.com|gitlab.com) printf '%s\n' "${slug%%/*}" ;; esac
     done < <(git -C "${marker%/.git}" config --local --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null)
@@ -235,20 +240,26 @@ checkout_ssh_hosts() {
 }
 
 ssh_login_status() {
-  local host=$1 out rc=0
+  local host=$1 out pub rc=0
   out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=5 -o ConnectionAttempts=1 \
     -o StrictHostKeyChecking=yes -o ControlPath=none -o AddKeysToAgent=no \
     -o UpdateHostKeys=no "git@$host" </dev/null 2>&1) || rc=$?
   # GitHub authenticates but deliberately returns 1 because it does not offer a shell.
   if [[ $rc == 0 || ( $host == github.com && $rc == 1 && $out == *'successfully authenticated'* ) ]]; then
     ok "SSH $host signed in"
-  elif [[ $out == *'Permission denied (publickey)'* && -s $HOME/.ssh/id_ed25519.pub ]]; then
+  elif [[ $out == *'Permission denied (publickey)'* ]] && pub=$(first_file "$HOME"/.ssh/id_ed25519.pub "$HOME"/.ssh/id_*.pub); then
     local tool=gh
     [[ $host != gitlab.com ]] || tool=glab
-    warn "SSH $host key not accepted — run: $tool ssh-key add ~/.ssh/id_ed25519.pub --title bench"
+    warn "SSH $host key not accepted — run: $tool ssh-key add ${pub/#$HOME/~} --title bench"
   else
     warn "SSH $host not verified — run: ssh -T git@$host"
   fi
+}
+
+first_file() {
+  local f
+  for f; do [[ -s $f ]] && { printf '%s\n' "$f"; return; }; done
+  return 1
 }
 
 login_json() {
@@ -258,7 +269,7 @@ login_json() {
   jaq -e "$predicate" <<< "$state"
 }
 
-login_status gh 'gh auth login --web' gh auth status --hostname github.com
+login_status gh 'gh auth login --web -s admin:public_key' gh auth status --hostname github.com
 login_status glab 'glab auth login --hostname gitlab.com' glab auth status --hostname gitlab.com
 if [[ -d $HOME/dev ]]; then
   while IFS= read -r host; do ssh_login_status "$host"; done < <(checkout_ssh_hosts | sort -u)
