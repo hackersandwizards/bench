@@ -144,7 +144,8 @@ check_bench_schedules() {
       return
     fi
   done
-  prompt="Register the missing bench maintenance tasks on this T3 environment.
+  prompt="This run is unattended: nobody answers questions. Decide, and report what you decided.
+Register the missing bench maintenance tasks on this T3 environment.
 Missing: ${missing_schedules[*]}
 
 Read ~/.claude/skills/schedules/SKILL.md and the named files under
@@ -156,10 +157,10 @@ Leave existing tasks (including disabled ones) unchanged. Do not run
 either maintenance job. If setup is blocked, report why in this thread."
   if thread=$(t3 thread start "$REPO_ROOT" - --base-dir "$t3_home" \
       --provider claudeAgent --model claude-opus-5-5 --option effort=medium \
-      --title 'Set up bench maintenance schedules' <<< "$prompt" 2>/dev/null); then
+      --title 'Set up bench maintenance schedules' <<< "$prompt"); then
     ok "T3 schedule setup thread started: $thread"
   else
-    warn "Could not start T3 schedule setup — open this checkout in running T3 Code, check Claude access, then re-run install.sh"
+    warn "Could not start T3 schedule setup (T3's error above) — re-run install.sh once fixed"
   fi
 }
 
