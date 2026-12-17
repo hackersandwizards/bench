@@ -11,7 +11,8 @@ allowed-tools: Bash, Read, Edit, Grep, Glob
 
 **The run fixes what is reversible, needs no password, and carries no judgment about what the
 baseline should be. Everything else it reports, with the command that fixes it.** Never answer a
-password prompt, never reach for `sudo`, never bypass the pre-commit hook, never write a secret
+password prompt, never reach for `sudo` beyond the two `sudo -n` commands this file names for
+Linux, never bypass the pre-commit hook, never write a secret
 value.
 
 Never retry a `bench-*` script and never re-run one with a password: a failed step downgrades to a warn on its own and the run continues. A catch-up run is a normal run.
@@ -51,7 +52,9 @@ assertions.
 
 ### 2. Update the machine
 
-`bench-update`, then `bench-clean`. That is `ua && cleanup`.
+On Linux, the system update in "Linux system update" below comes first. Then, on both systems,
+`bench-update`, then `bench-clean`. That is `ua && cleanup`. On Linux, `bench-update` skips
+Homebrew and pip, and `bench-clean` empties the pacman cache with `sudo -n`.
 
 Keep the full output; the warn lines are this step's product. Shapes to read correctly:
 
@@ -63,6 +66,18 @@ Keep the full output; the warn lines are this step's product. Shapes to read cor
 - `mise upgrade --prune` deletes the tool versions an upgrade replaced, and `mise prune` the ones
   no tracked config selects. Repeat every removal they name in the report. Adopting a newer major line pinned in `home/.config/mise/config.toml` is a
   human's call, not a silent config edit.
+
+#### Linux system update
+
+1. **News.** `curl -fsS https://archlinux.org/feeds/news/` and the last upgrade's start,
+   `grep 'starting full system upgrade' /var/log/pacman.log | tail -1` (none: the last 30 days).
+   Read every item published after it. An item asking for manual intervention for a package
+   `pacman -Qq <name>` finds installed stops this part: no system update, no restart, and the report
+   names the item's title and link. A failed fetch stops it the same way.
+2. **Update.** `sudo -n pacman -Syu --noconfirm`. snap-pac takes a snapshot before and after;
+   keep the numbers it prints. A non-zero exit, a password request included, means no restart this
+   run: report its last 40 lines and go on with `bench-update`. Each `installed as ... .pacnew` line
+   goes to "Needs a human".
 
 ### 3. Refresh the repo's picture of the machine
 
@@ -156,3 +171,26 @@ Report, in this order and short:
 - what needs a human, one line each with the command
 - what the export decided for you, with the snapshot diffs
 - the gate result, the commit and the push
+- on Linux: the news items read, the pacman result with its snapshot numbers, and the restart
+  decision of step 7 with the condition that decided it
+
+### 7. Restart (Linux only)
+
+After the push and before step 6's report, restart when all three hold, else the report names the
+one that failed:
+
+- step 2's pacman ran and exited 0;
+- the running kernel is not the installed one, or a boot-critical package changed since boot. This
+  prints `restart`:
+
+  ```bash
+  r=$(uname -r); base=$(cat "/usr/lib/modules/$r/pkgbase" 2>/dev/null); boot=$(date -d "$(uptime -s)" +%FT%T); { [[ -n $base ]] && pacman -Qlq "$base" | grep -qx "/usr/lib/modules/$r/vmlinuz"; } && ! awk -v b="$boot" 'substr($1,2,19) > b && / \[ALPM\] (upgraded|installed) (glibc|systemd|linux-firmware[^ ]*|amd-ucode|intel-ucode) /' /var/log/pacman.log | grep -q . || echo restart
+  ```
+
+- no other T3 thread runs: T3's `t3_thread_list` with `allProjects` and `includeSubagents` true and
+  `statuses` `preparing`, `queued`, `starting`, `running` and `waiting` lists no thread besides the
+  `currentThreadId` it returns. Without that tool, no restart.
+
+Then `sudo -n shutdown -r +1 "bench maintenance restart"` as the last command, and the report
+names the restart and `sudo shutdown -c`, which cancels it within the minute. A restart
+left out is due again in the next run, which runs this check from the machine's state.
