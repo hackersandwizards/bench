@@ -155,6 +155,8 @@ anything. Use schedule_task only for listed tasks that are still absent.
 Follow the skill's project checkout, fresh session and next-run checks.
 Leave existing tasks (including disabled ones) unchanged. Do not run
 either maintenance job. If setup is blocked, report why in this thread."
+  # A fresh machine has no bench project yet; on one that has it, the add fails and changes nothing.
+  t3 project add "$REPO_ROOT" --base-dir "$t3_home" </dev/null >/dev/null 2>&1 || true
   if thread=$(t3 thread start "$REPO_ROOT" - --base-dir "$t3_home" \
       --provider pi --model openai-codex/gpt-6.2-sol --option thinking=medium \
       --title 'Set up bench maintenance schedules' <<< "$prompt"); then
