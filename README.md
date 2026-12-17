@@ -31,11 +31,19 @@ cd ~/dev/hackersandwizards/internal/bench
 ./install.sh
 ```
 
-`install.sh` selects the installer with `uname`. On Linux it stops without making changes. On a Mac the wizard asks before every step and can be re-run. It ends on `Done` with a recap of any warnings. Open a new terminal, then run `bench-doctor`: it checks that everything is wired up. Then work through [After the wizard](docs/setup.md#after-the-wizard).
+`install.sh` selects the installer with `uname`. On a Mac the wizard asks before every step and can be re-run. It ends on `Done` with a recap of any warnings. Open a new terminal, then run `bench-doctor`: it checks that everything is wired up. Then work through [After the wizard](docs/setup.md#after-the-wizard).
 
 `./macos.sh` sets about 60 macOS system defaults and the default apps; the wizard offers it as one of its steps. Its trackpad and keyboard defaults apply after a logout.
 
 The Dock, Finder sidebar and Moom steps replace your own layout with the snapshots in `docs/`. Say no to them to keep yours.
+
+### Linux tools (Arch and CachyOS)
+
+Run `./install.sh --git-name 'Your Name' --git-email 'you@example.com'` from the checkout as your regular user. Omit the arguments if `~/.gitconfig.local` already has `user.name` and `user.email`. Debian setup is not implemented.
+
+The installer needs passwordless `sudo` only for `pacman`. If a package is missing, it runs a full system upgrade with the install to avoid a partial Arch upgrade. It links the shared dotfiles and Linux overlay, installs mise tools and selected Bun globals from `docs/buns.txt`, and uses the official [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) and [T3 Code](https://t3.codes/docs/install) installers. It adds PATH entries to `~/.profile` and sources bench from `~/.zshrc`.
+
+If no standard SSH identity exists, it makes an Ed25519 key with no passphrase. It registers the public key for each already signed-in `gh` and `glab` account, skipping keys already registered. Re-run after signing in to register any skipped key. Services, Docker permissions and T3 Connect are separate setup steps.
 
 ## Daily use
 

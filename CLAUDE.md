@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Purpose
 
-Shared zsh, Stow dotfiles, mise, hooks and diagnostics for Apple Silicon Macs and Linux hosts. Only the Mac installer is ready.
+Shared zsh, Stow dotfiles, mise, hooks and diagnostics for Apple Silicon Macs and Linux hosts. The Linux installer sets up tools on Arch and CachyOS.
 
 ## Structure
 
@@ -26,7 +26,7 @@ macos/                # Mac wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.s
 macos/home/           # Mac Stow overlay: .gitconfig.platform uses absolute tool paths for launchd
 macos/calcopy/        # Swift EventKit helper; the signed bundle stays in .calcopy/
 macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
-linux/                # env.sh locates the Antidote clone; install.sh stops before making changes
+linux/                # env.sh locates the Antidote clone; install.sh sets up tools via pacman
 linux/home/           # Linux Stow overlay: .gitconfig.platform finds gh, glab, fd and zsh on PATH
 assets/               # Desktop wallpapers copied from the brand repository; origin and version in assets/SOURCE.txt
 fonts/                # Only fonts with verified redistribution rights (repo is public); free families come as Brewfile font casks

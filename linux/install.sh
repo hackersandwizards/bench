@@ -1,3 +1,158 @@
 #!/usr/bin/env bash
-echo "bench: Linux setup is not available yet. No changes made." >&2
-exit 1
+set -euo pipefail
+
+# shellcheck source=bin/_lib.sh
+. "$(dirname "$0")/../bin/_lib.sh"
+
+abort() { fail "$1" >&2; exit 1; }
+usage() { echo 'Usage: ./install.sh [--git-name NAME --git-email EMAIL]'; }
+
+name='' email=''
+while (($#)); do
+  case "$1" in
+    --help) usage; exit 0 ;;
+    --git-name|--git-email)
+      [[ -n ${2:-} && $2 != --* ]] || abort "Missing value for $1"
+      if [[ $1 == --git-name ]]; then name=$2; else email=$2; fi
+      shift 2 ;;
+    *) usage >&2; abort "Unknown option: $1" ;;
+  esac
+done
+
+(( EUID != 0 )) || abort 'Run as your regular user with passwordless sudo for pacman.'
+have pacman || abort 'Linux setup currently requires pacman (Arch or CachyOS). No changes made.'
+cd "$HOME"
+export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never BUN_INSTALL="$HOME/.bun"
+export PATH="$REPO_ROOT/bin:$HOME/.local/bin:$HOME/.t3/bin:$BUN_INSTALL/bin:$PATH"
+exec </dev/null
+
+step 'System packages'
+mapfile -t packages < "$REPO_ROOT/linux/packages-arch.txt"
+if pacman -T "${packages[@]}" >/dev/null; then
+  ok 'System packages already installed'
+else
+  sudo -n pacman -Syu --needed --noconfirm "${packages[@]}" ||
+    abort 'pacman failed; check the package output and passwordless sudo, then re-run.'
+fi
+
+step 'Stow and Git identity'
+identity="$HOME/.gitconfig.local"
+old_name=$(git config --file "$identity" --get user.name 2>/dev/null || :)
+old_email=$(git config --file "$identity" --get user.email 2>/dev/null || :)
+name=${name:-$old_name}
+email=${email:-$old_email}
+[[ -n $name && -n $email ]] || abort 'Supply --git-name and --git-email or set user.name and user.email in ~/.gitconfig.local.'
+
+untracked=$(git -C "$REPO_ROOT" ls-files -o -- home linux/home)
+[[ -z $untracked ]] || abort 'Move untracked files out of home/ and linux/home/ before running Stow.'
+needs_stow=false
+for package in home linux/home; do
+  rels=$(stow_files "$package")
+  [[ -n $rels ]] || abort "No tracked files in $package; run setup from a Git checkout."
+  while IFS= read -r rel; do
+    if ! [[ -L $HOME/$rel && $HOME/$rel -ef $REPO_ROOT/$package/$rel ]]; then needs_stow=true; fi
+  done <<< "$rels"
+done
+if $needs_stow; then
+  stow_home || abort 'Stow failed; move the conflicting local files aside and re-run.'
+else
+  ok 'Dotfiles already linked'
+fi
+if [[ $name != "$old_name" ]]; then git config --file "$identity" --replace-all user.name "$name"; fi
+if [[ $email != "$old_email" ]]; then git config --file "$identity" --replace-all user.email "$email"; fi
+ok 'Git identity configured'
+
+step 'mise and Bun tools'
+mise install
+snapshot=$(parse_node "$REPO_ROOT/docs/buns.txt")
+for entry in gws:@googleworkspace/cli codex:@openai/codex pi:@earendil-works/pi-coding-agent \
+    mcp-remote:mcp-remote chrome-devtools-mcp:chrome-devtools-mcp; do
+  cmd=${entry%%:*} package=${entry#*:}
+  if [[ -x $BUN_INSTALL/bin/$cmd ]]; then
+    ok "$cmd already installed"
+  else
+    grep -qxF "$package" <<< "$snapshot" || abort "Add $package to the Bun snapshot before installing."
+    bun add -g "$package"
+  fi
+done
+# The gws npm launcher otherwise downloads its binary on the first real command.
+timeout 3m gws --version >/dev/null
+
+install_vendor() {
+  local cmd=$1 url=$2 interpreter=$3
+  if have "$cmd"; then
+    ok "$cmd already installed"
+  else
+    curl -fsSL --max-time 60 "$url" | timeout 10m "$interpreter" || abort "$cmd installer failed; see output above and re-run."
+    have "$cmd" || abort "$cmd installer did not put $cmd on PATH."
+  fi
+}
+
+step 'Native agent tools'
+install_vendor claude https://claude.ai/install.sh bash
+install_vendor agy https://antigravity.google/cli/install.sh bash
+install_vendor t3 https://t3.codes/install.sh sh
+if [[ ! -f $ANTIDOTE_SH ]]; then
+  timeout 3m git clone --depth=1 https://github.com/mattmc3/antidote.git "${ANTIDOTE_SH%/*}"
+else
+  ok 'Antidote already installed'
+fi
+
+step 'Shell startup'
+quoted_repo=${REPO_ROOT//\'/\'\\\'\'}
+# shellcheck disable=SC2016
+profile_line='export PATH='"'$quoted_repo/bin'"':"$HOME/.local/bin:$HOME/.t3/bin:$HOME/.bun/bin:$HOME/.local/share/mise/shims:$PATH"'
+if ! grep -qxF -- "$profile_line" "$HOME/.profile" 2>/dev/null; then
+  printf '\n%s\n' "$profile_line" >> "$HOME/.profile"
+else
+  ok 'Login-shell PATH already configured'
+fi
+zshrc="${ZDOTDIR:-$HOME}/.zshrc"
+if ! grep -qF -- "$REPO_ROOT/init.zsh" "$zshrc" 2>/dev/null; then
+  line="[[ ! -f '$quoted_repo/init.zsh' ]] || source '$quoted_repo/init.zsh'"
+  grep -qxF -- "$line" "$zshrc" 2>/dev/null || printf '\n%s\n' "$line" >> "$zshrc"
+fi
+
+register_ssh_key() {
+  local tool=$1 host=$2 endpoint=$3 keys body present
+  if ! timeout 30s "$tool" auth status --hostname "$host" >/dev/null 2>&1; then
+    skip "$tool is not signed in; re-run after login to register the SSH key"
+    return
+  fi
+  if [[ ! -s $key.pub ]]; then
+    warn "$tool: no public key next to the existing private key; register your public key manually"
+    return
+  fi
+  read -r _ body _ < "$key.pub"
+  keys=$(timeout 60s "$tool" api --hostname "$host" --paginate "$endpoint") ||
+    abort "$tool could not list SSH keys on $host; check account permissions and re-run."
+  # shellcheck disable=SC2016
+  present=$(jaq -s --arg body "$body" 'any(.[][]; (.key | split(" ")[1]) == $body)' <<< "$keys") ||
+    abort "$tool returned an invalid SSH key list; check the CLI version and re-run."
+  if [[ $present == true ]]; then
+    ok "$tool already has the SSH key"
+  else
+    timeout 60s "$tool" ssh-key add "$key.pub" --title 'bench' ||
+      abort "$tool could not register the SSH key on $host; check account permissions and re-run."
+  fi
+}
+
+step 'SSH key'
+install -d -m 700 "$HOME/.ssh/control"
+key=
+for candidate in "$HOME/.ssh/id_ed25519" "$HOME/.ssh"/id_*; do
+  [[ -f $candidate && $candidate != *.pub && $candidate != *-cert && $candidate != *.bak ]] || continue
+  key=$candidate
+  break
+done
+if [[ -z $key ]]; then
+  key="$HOME/.ssh/id_ed25519"
+  [[ ! -e $key.pub && ! -L $key && ! -L $key.pub ]] || abort 'Resolve the existing SSH key path before generating a new key.'
+  ssh-keygen -q -t ed25519 -N '' -C 'bench' -f "$key"
+else
+  ok 'Kept existing SSH key'
+fi
+(cd "$HOME"; GH_HOST=github.com register_ssh_key gh github.com user/keys)
+(cd "$HOME"; GITLAB_HOST=gitlab.com register_ssh_key glab gitlab.com user/keys)
+
+ok 'Linux tool setup complete'
