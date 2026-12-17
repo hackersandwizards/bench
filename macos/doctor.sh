@@ -39,7 +39,7 @@ check_mac_defaults() {
   # the file underneath), so it warned every day about a state that is fine.
   # Stderr flows through on purpose: the script's own message (Full Disk Access,
   # Safari never launched, corrupt plist) is the diagnosis, not a guess here.
-  if ! missing_favs=$("$REPO_ROOT/macos/bin/safari-favorites" missing "$REPO_ROOT/docs/safari-favorites.txt"); then
+  if ! missing_favs=$("$REPO_ROOT/bin/safari-favorites" missing "$REPO_ROOT/docs/safari-favorites.txt"); then
     warn "cannot read Safari favorites (see message above)"
   elif [[ -z "$missing_favs" ]]; then
     ok "all snapshot favorites present in Safari"

@@ -20,7 +20,7 @@ case $mode in
      if [[ $1 == /* ]]; then input=("$1"); else input=("$PWD/$1"); fi ;;
 esac
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 state="$root/.calcopy"
 app="$state/CalCopy.app"
 stamp="$app/Contents/Resources/source.sha256"

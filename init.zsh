@@ -50,10 +50,9 @@ _init_cache starship init zsh
 
 _antidote_bundle() {
   local txt="$ZSH_SETTINGS_DIR/$1.txt" out="$ZSH_SETTINGS_DIR/$1.zsh"
-  if [[ ! -f "$out" || "$txt" -nt "$out" ]]; then
+  if [[ ! -f "$out" || "$txt" -nt "$out" ]] && source "$ANTIDOTE_SH"; then
     # tmp + mv as in _init_cache: a failed bundle must not leave an empty file
     # newer than the .txt, which every later shell would source as valid.
-    source "$ANTIDOTE_SH" || return 1
     if antidote bundle < "$txt" > "$out.$$"; then mv "$out.$$" "$out"; else rm -f "$out.$$"; fi
   fi
   [[ -f "$out" ]] && source "$out"

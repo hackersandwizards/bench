@@ -38,7 +38,7 @@ have brew && step "Brewfile drift"
 if brew_ready; then
   if leaves=$(brew leaves) && casks=$(brew list --cask); then
     # Brewfile names a tap's formula or cask in full; brew lists it by its last part.
-    declared() { awk -F'"' -v k="$1" '$0 ~ "^" k " " { n = $2; sub(/.*\//, "", n); print n }' "$REPO_ROOT/Brewfile" | sort -u; }
+    declared() { awk -F'"' -v k="$1" '$0 ~ "^" k " " { n = $2; sub(/.*\//, "", n); print n }' "$REPO_ROOT/macos/Brewfile" | sort -u; }
     missing="$(comm -23 <(awk -F/ '{ print $NF }' <<<"$leaves" | sort -u) <(declared brew))"
     missing_casks="$(comm -23 <(sort -u <<<"$casks") <(declared cask))"
     if [[ -z "$missing$missing_casks" ]]; then
@@ -73,7 +73,7 @@ have npm   && dump_to "$DOCS/npms.txt"  npm list -g --depth=0 --no-unicode &
 # grep .: an empty list with exit 0 fails too, since the replay refuses an empty snapshot.
 dock_dump()    { set -o pipefail; dockutil --list | sed "s|$HOME|\$HOME|g" | grep .; }
 sidebar_dump() { set -o pipefail; mysides list    | sed "s|$HOME|\$HOME|g" | grep .; }
-safari_dump()  { set -o pipefail; "$REPO_ROOT/macos/bin/safari-favorites" export | grep .; }
+safari_dump()  { set -o pipefail; "$REPO_ROOT/bin/safari-favorites" export | grep .; }
 dump_to "$DOCS/safari-favorites.txt" safari_dump &
 have dockutil && dump_to "$DOCS/dock.txt"           dock_dump    &
 have mysides  && dump_to "$DOCS/finder-sidebar.txt" sidebar_dump &

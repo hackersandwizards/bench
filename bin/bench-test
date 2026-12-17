@@ -214,7 +214,7 @@ unset -f brew sw_vers
 rm -rf "$brewdir"
 
 step "safari-favorites merge"
-sf="$REPO_ROOT/macos/bin/safari-favorites"
+sf="$REPO_ROOT/bin/safari-favorites"
 tdir=$(mktemp -d)
 python3 - "$tdir/b.plist" <<'PY'
 import plistlib, sys
@@ -394,7 +394,7 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ffmpeg-args"\n' "$tdir" > "$tdir/b
 printf '#!/bin/sh\nmkdir "%s/wav" && printf "%%s\\n" "%s/wav"\n' "$tdir" "$tdir" > "$tdir/bin/mktemp"
 chmod +x "$tdir/bin/uv" "$tdir/bin/ffmpeg" "$tdir/bin/mktemp"
 fixture_transcribe() {
-  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/macos/bin/transcribe" "$@"
+  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/transcribe" "$@"
 }
 : > "$tdir/talk.wav"
 out=$(fixture_transcribe "$tdir/talk.wav" 2>&1)
@@ -429,8 +429,8 @@ rm -rf "$tdir"
 step "calcopy"
 tdir=$(mktemp -d)
 tdir=$(cd "$tdir" && pwd -P)
-mkdir -p "$tdir/stubs" "$tdir/checkout/macos/bin" "$tdir/checkout/macos/calcopy" "$tdir/tmp"
-cp "$REPO_ROOT/macos/bin/calcopy" "$tdir/checkout/macos/bin/"
+mkdir -p "$tdir/stubs" "$tdir/checkout/bin" "$tdir/checkout/macos/calcopy" "$tdir/tmp"
+cp "$REPO_ROOT/bin/calcopy" "$tdir/checkout/bin/"
 cp "$REPO_ROOT/macos/calcopy/main.swift" "$REPO_ROOT/macos/calcopy/Info.plist" "$tdir/checkout/macos/calcopy/"
 cat > "$tdir/stubs/swiftc" <<'SH'
 #!/bin/sh
@@ -457,7 +457,7 @@ chmod +x "$tdir/stubs/swiftc" "$tdir/stubs/codesign" "$tdir/stubs/open" || exit 
 fixture_calcopy() {
   env PATH="$tdir/stubs:$PATH" TMPDIR="$tdir/tmp" CALCOPY_FIXTURE="$tdir" \
     COMPILE_EXIT="${compile_exit:-0}" BUILD_MARKER="${build_marker:-original}" \
-    APP_LOG="$1" EXPECTED_MODE="$2" "$tdir/checkout/macos/bin/calcopy" "${3:-$2}"
+    APP_LOG="$1" EXPECTED_MODE="$2" "$tdir/checkout/bin/calcopy" "${3:-$2}"
 }
 printf '[]\n' > "$tdir/ops.json"
 clean=$'status 3\nshow: Example event'
@@ -1175,7 +1175,7 @@ printf '#!/bin/sh\nexit 7\n' > "$tdir/bin/ffmpeg"
 chmod +x "$tdir/bin/mktemp" "$tdir/bin/ffmpeg"
 : > "$model"; : > "$tdir/talk.mp4"
 fixture_transcribe_status() {
-  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/macos/bin/transcribe" "$tdir/talk.mp4" >/dev/null 2>&1
+  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/transcribe" "$tdir/talk.mp4" >/dev/null 2>&1
   echo "$?"
 }
 assert_eq "propagates ffmpeg failure" 7 "$(fixture_transcribe_status)"
@@ -1209,6 +1209,10 @@ assert_fail "failed bundle writes no plugins.zsh" test -e "$tdir/plugins.zsh"
 printf 'antidote() { echo bundled; }\n' > "$tdir/antidote.zsh"
 fixture_bundle
 assert_ok "a bundle that succeeds writes it" test -s "$tdir/plugins.zsh"
+printf 'echo cached\n' > "$tdir/plugins.zsh"
+touch -t 202001010000 "$tdir/plugins.zsh"
+mv "$tdir/antidote.zsh" "$tdir/antidote.disabled"
+assert_eq "missing Antidote still loads a stale bundle" cached "$(fixture_bundle)"
 rm -f "$tdir/plugins.zsh"
 # Homebrew keeps the bottle's build mtime on the binary; the link carries the
 # pour time. A cache between the two must regenerate.
@@ -1372,7 +1376,7 @@ rm -rf "$tdir"; unset -f bpx
 
 step "README App Store checklist"
 assert_eq "the README names the Brewfile App Store apps" \
-  "$(awk -F '"' '/^mas "/ { printf "%s%s", sep, $2; sep = " and " }' "$REPO_ROOT/Brewfile")" \
+  "$(awk -F '"' '/^mas "/ { printf "%s%s", sep, $2; sep = " and " }' "$REPO_ROOT/macos/Brewfile")" \
   "$(sed -n "s/^.*skips the \`mas\` apps (\(.*\))\.$/\1/p" "$REPO_ROOT/README.md")"
 
 step "chrome-devtools launcher hands the server only a build in the cache"

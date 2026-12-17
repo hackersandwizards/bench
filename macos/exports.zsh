@@ -1,6 +1,5 @@
 source "$ZSH_SETTINGS_DIR/macos/env.sh"
 path=(
-  "$ZSH_SETTINGS_DIR/macos/bin"
   "$BENCH_BREW/opt/rustup/bin"
   "$HOME/.cargo/bin" "$HOME/go/bin" "$HOME/.t3/bin"
   "$BENCH_BREW/opt/python@3.14/libexec/bin"

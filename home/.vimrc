@@ -12,6 +12,6 @@ endfunction
 
 command! ClearRegisters call ClearRegisters()
 
-if executable('brew')
-    execute 'set rtp+=' . fnameescape(fnamemodify(exepath('brew'), ':h:h') . '/opt/fzf')
+if has('macunix')
+    execute 'source' fnameescape(fnamemodify(resolve(expand('<sfile>:p')), ':h:h') . '/macos/fzf.vim')
 endif

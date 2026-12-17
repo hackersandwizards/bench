@@ -4,8 +4,9 @@
 #   bench-prefs-diff diff    # after: shows what changed
 set -u
 
-# shellcheck source=bin/_lib.sh
-. "$(dirname "$0")/../../bin/_lib.sh"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=_lib.sh
+. "$(dirname "$0")/_lib.sh"
 
 # $HOME, not /tmp: a fixed name in world-writable /tmp invites symlink games.
 SNAP="${XDG_CACHE_HOME:-$HOME/.cache}/bench-prefs-snap"

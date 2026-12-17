@@ -86,7 +86,7 @@ fi
 # declined. Parsed from the Brewfile's own `tap` lines, the single source of truth.
 # brew trust is idempotent and works before the tap is tapped.
 if have brew; then
-  awk -F'"' '/^tap /{print $2}' "$REPO_ROOT/Brewfile" | while read -r tap; do
+  awk -F'"' '/^tap /{print $2}' "$REPO_ROOT/macos/Brewfile" | while read -r tap; do
     [[ -n "$tap" ]] || continue
     if brew trust --tap "$tap" >/dev/null 2>&1; then
       ok "Trusted tap: $tap"
@@ -114,7 +114,7 @@ elif have brew && ask "Run 'brew bundle' now?"; then
   # install needs this: `brew upgrade` skips auto_updates casks like adguard.
   # minimal: one hardcoded cask, generalize to a mirror map if a second cask
   # hits this, drop when the route heals.
-  if grep -q '^cask "adguard"' "$REPO_ROOT/Brewfile" \
+  if grep -q '^cask "adguard"' "$REPO_ROOT/macos/Brewfile" \
       && adguard_cache=$(brew --cache --cask adguard 2>/dev/null) \
       && [[ "$adguard_cache" == *--* && ! -f "$adguard_cache" ]]; then
     mkdir -p "${adguard_cache%/*}"
@@ -128,7 +128,7 @@ elif have brew && ask "Run 'brew bundle' now?"; then
       warn "adguard mirror download failed, brew bundle will retry the primary CDN"
     fi
   fi
-  if brew bundle --file="$REPO_ROOT/Brewfile"; then
+  if brew bundle --file="$REPO_ROOT/macos/Brewfile"; then
     ok "Brewfile installed"
   else
     warn "brew bundle finished with failures — re-run this step after fixing them"
@@ -458,22 +458,22 @@ else
 fi
 
 # Merge-only: prepends snapshot entries missing from the favorites bar, never
-# deletes or reorders existing ones. macos/bin/safari-favorites owns the guarantees
+# deletes or reorders existing ones. bin/safari-favorites owns the guarantees
 # (Safari-quit re-check, Full Disk Access message, backup, atomic write).
 istep "Merge Safari favorites from docs/safari-favorites.txt"
 fav_doc="$REPO_ROOT/docs/safari-favorites.txt"
 if [[ ! -s "$fav_doc" ]]; then
   skip "docs/safari-favorites.txt missing/empty — run bench-export on the old machine"
-# Read-only probe before the prompts: macos/bin/safari-favorites owns the diagnosis
+# Read-only probe before the prompts: bin/safari-favorites owns the diagnosis
 # (no Full Disk Access, Safari never launched), so its stderr is the message.
-elif ! "$REPO_ROOT/macos/bin/safari-favorites" missing "$fav_doc" >/dev/null; then
+elif ! "$REPO_ROOT/bin/safari-favorites" missing "$fav_doc" >/dev/null; then
   warn "Safari favorites: cannot read Safari bookmarks (see message above) — fix and re-run install.sh"
 elif ask "Prepend missing snapshot favorites into Safari's favorites bar?"; then
   if pgrep -xq Safari && ask "Safari must be quit for the write to stick. Quit it now?"; then
     osascript -e 'quit app "Safari"'
     for _ in {1..10}; do pgrep -xq Safari || break; sleep 1; done
   fi
-  if "$REPO_ROOT/macos/bin/safari-favorites" merge "$fav_doc"; then
+  if "$REPO_ROOT/bin/safari-favorites" merge "$fav_doc"; then
     ok "Safari favorites merged"
   else
     warn "Safari favorites merge failed (see message above) — fix and re-run install.sh"
@@ -548,7 +548,7 @@ fi
 # run on a fresh machine: "optional next steps" were skipped in practice.
 istep "Apply macOS system defaults (macos.sh)"
 if ask "Run ./macos.sh now? (keyboard, trackpad, Finder, Dock, wallpaper)"; then
-  if "$REPO_ROOT/macos.sh"; then
+  if "$REPO_ROOT/macos/macos.sh"; then
     ok "macos.sh applied — log out/restart for trackpad + keyboard changes"
   else
     warn "macos.sh exited with an error partway — re-run './macos.sh'"
@@ -593,10 +593,10 @@ else
 fi
 
 istep "Set up CalCopy for iCloud calendar corrections"
-if "$REPO_ROOT/macos/bin/calcopy" status >/dev/null 2>&1; then
+if "$REPO_ROOT/bin/calcopy" status >/dev/null 2>&1; then
   skip "CalCopy already has full calendar access"
 elif ask "Build CalCopy if needed and request full calendar access?"; then
-  if "$REPO_ROOT/macos/bin/calcopy" ask; then
+  if "$REPO_ROOT/bin/calcopy" ask; then
     ok "CalCopy has full calendar access"
   else
     warn "CalCopy setup failed — see the message above"
