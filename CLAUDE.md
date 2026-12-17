@@ -20,7 +20,8 @@ starship.toml         # Starship prompt config
 ripgreprc             # rg defaults, wired via RIPGREP_CONFIG_PATH in exports.zsh
 secrets.zsh           # Untracked, gitignored - API keys go here
 install.sh            # Selects macos/install.sh or linux/install.sh by uname
-bin/                  # Shared _lib.sh and bench-doctor, plus bench-update/export/paths/clean/test
+bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/clean/test
+                      # bench-migrate runs _migrate.py on the destination
                       # Mac commands: bench-prefs-diff, safari-favorites, transcribe and calcopy
 macos/                # Mac wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
 macos/home/           # Mac Stow overlay: .gitconfig.platform uses absolute tool paths for launchd
