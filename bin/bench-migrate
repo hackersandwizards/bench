@@ -53,6 +53,14 @@ TRANSIENT = [
     "rebase-apply/",
     "sequencer/",
 ]
+OPERATIONS = [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "BISECT_LOG",
+    "rebase-merge",
+    "rebase-apply",
+]
 MAC = sys.platform == "darwin"
 
 
@@ -254,6 +262,10 @@ def report(repo, envs, full, seen):
                 print("  unpushed:", os.fsdecode(commit))
         else:
             print("  unpushed:", int(git(repo, "rev-list", "--count", *revs)))
+        for state in OPERATIONS:
+            path = git(repo, "rev-parse", "--git-path", state).decode().strip()
+            if (Path(repo) / path).exists():
+                print("  operation in progress:", state)
         for stash in git(repo, "stash", "list", "--format=%gd").splitlines():
             print("  stash:", os.fsdecode(stash))
     else:
@@ -333,7 +345,8 @@ def sync(args, src, dst, readonly, skips, repos):
         result.check_returncode()
     if step == "verify" and output:
         raise ValueError(
-            "target differs; review the list and repeat copy before repair"
+            "target differs; repeat copy, then for target-only files that remain run"
+            " copy --only <folder> --delete, before repair"
         )
     if step == "plan":
         replaced = rb"(?m)^(?:[<>ch][fLDS][^+].*|\*deleting  .*[^/\n])$"
@@ -354,7 +367,9 @@ def credentials(host):
     receive = """umask 077; dir="$HOME/.config/gws"
 mkdir -p "$dir" && tmp=$(mktemp "$dir/credentials.XXXXXX") || exit 1
 trap 'rm -f "$tmp"' EXIT
-cat > "$tmp" && test -s "$tmp" && mv "$tmp" "$dir/credentials.json" """
+cat > "$tmp" && test -s "$tmp" || exit 1
+test ! -e "$dir/credentials.json" || cp -p "$dir/credentials.json" "$dir/credentials.json.bak"
+mv "$tmp" "$dir/credentials.json" """
     pipe = 'gws auth export --unmasked | ssh -T "$1" "$2"'
     cmd = ["bash", "-o", "pipefail", "-c", pipe, "gws", host, receive]
     sp.run(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
