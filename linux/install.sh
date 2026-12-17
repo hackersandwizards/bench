@@ -102,11 +102,14 @@ step 'Shell startup'
 quoted_repo=${REPO_ROOT//\'/\'\\\'\'}
 # shellcheck disable=SC2016
 profile_line='export PATH='"'$quoted_repo/bin'"':"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/mise/shims:$PATH"'
-if ! grep -qxF -- "$profile_line" "$HOME/.profile" 2>/dev/null; then
-  printf '\n%s\n' "$profile_line" >> "$HOME/.profile"
-else
-  ok 'Login-shell PATH already configured'
-fi
+# ~/.profile serves sh and bash logins; zsh reads only ~/.zshenv for `ssh host command`.
+for profile in "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zshenv"; do
+  if ! grep -qxF -- "$profile_line" "$profile" 2>/dev/null; then
+    printf '\n%s\n' "$profile_line" >> "$profile"
+  else
+    ok "PATH already in $profile"
+  fi
+done
 zshrc="${ZDOTDIR:-$HOME}/.zshrc"
 if ! grep -qF -- "$REPO_ROOT/init.zsh" "$zshrc" 2>/dev/null; then
   line="[[ ! -f '$quoted_repo/init.zsh' ]] || source '$quoted_repo/init.zsh'"
