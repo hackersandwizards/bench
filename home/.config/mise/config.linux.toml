@@ -1,0 +1,8 @@
+[tools]
+jaq = "latest"
+xh = "latest"
+pandoc = "latest"
+shellcheck = "latest"
+ruff = "latest"
+betterleaks = "latest"
+terraform = "latest"
