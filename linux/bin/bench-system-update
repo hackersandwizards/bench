@@ -13,6 +13,8 @@ log=$root/var/log/pacman.log
 state=${XDG_STATE_HOME:-$HOME/.local/state}/bench-restart
 feed_url=https://archlinux.org/feeds/news/
 export LC_ALL=C
+# A failure set -e ends on still prints a decision line.
+trap 'echo "unknown:failed at line $LINENO"' ERR
 
 end() { echo "$1:$2"; exit "${3:-1}"; }
 
@@ -93,8 +95,8 @@ news_gate() {
     t=$(rss_epoch "$date") || end unknown "Arch news date unreadable: $date"
     [[ -z $oldest ]] || ((t < oldest)) && oldest=$t
     ((t > cutoff)) || continue
-    # Any installed package named in the title stops the update, and so does "intervention".
-    [[ ${title,,} == *intervention* ]] && end no-restart "news: $title"
+    # A manual intervention for an installed package stops the update.
+    [[ ${title,,} == *intervention* ]] || continue
     # Package names start with a letter or digit, so no word reaches pacman as an option.
     read -ra words <<<"$(tr -c '[:alnum:]+._-' ' ' <<<"${title,,}" | tr ' ' '\n' | grep -E '^[a-z0-9]' | tr '\n' ' ')"
     ((${#words[@]})) || continue
@@ -128,10 +130,11 @@ kernels() {
   echo "$r $k $base"
 }
 
-# The kernel file of Limine's default entry, in limine-entry-tool's layout. Unknown fails.
+# The kernel file and then the module files of Limine's default entry, one per line, in
+# limine-entry-tool's layout. Unknown fails.
 boot_kernel() {
   local esp="" c n=0 conf line depth expanded idx path i vis
-  local -a ancestors=() kern=() dep=() vis_entries=()
+  local -a ancestors=() kern=() mods=() dep=() vis_entries=()
   for c in "$root/boot" "$root/efi" "$root/boot/efi"; do
     [[ -f $c/limine.conf ]] && { esp=$c; n=$((n + 1)); }
   done
@@ -151,7 +154,7 @@ boot_kernel() {
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line =~ ^(/+)(\+?)(.*)$ ]]; then
       i=$((i + 1)); depth=${#BASH_REMATCH[1]}; expanded=${BASH_REMATCH[2]}
-      dep[i]=$depth; kern[i]=""
+      dep[i]=$depth; kern[i]="" mods[i]=""
       ancestors=("${ancestors[@]:0:depth-1}")
       vis=1
       for c in "${ancestors[@]}"; do [[ $c == + ]] || vis=0; done
@@ -159,6 +162,10 @@ boot_kernel() {
       ancestors+=("${expanded:-.}")
     elif ((i >= 0)) && [[ $line =~ ^[[:space:]]*(kernel_)?path:[[:space:]]*(.*[^[:space:]]) ]]; then
       kern[i]=${BASH_REMATCH[2]}
+    elif ((i >= 0)) && [[ $line =~ ^[[:space:]]*module_path:[[:space:]]*boot\(\):(/[^#[:space:]]+)[[:space:]]*$ ]]; then
+      mods[i]+=$esp${BASH_REMATCH[1]}$'\n'
+    elif ((i >= 0)) && [[ $line =~ ^[[:space:]]*module_path: ]]; then
+      return 1
     fi
   done < "$conf"
   ((idx <= ${#vis_entries[@]})) || return 1
@@ -167,7 +174,8 @@ boot_kernel() {
   ((i + 1 < ${#dep[@]})) && ((dep[i + 1] > dep[i])) && return 1
   path=${kern[i]}
   [[ $path =~ ^boot\(\):(/[^#]+)$ ]] || return 1
-  echo "$esp${BASH_REMATCH[1]}"
+  [[ -n ${mods[i]} ]] || return 1
+  printf '%s\n%s' "$esp${BASH_REMATCH[1]}" "${mods[i]}"
 }
 
 boot_time() {
@@ -191,7 +199,8 @@ boot_critical_since() {  # boot_critical_since <epoch>
 }
 
 decide() {
-  local r k base bt pkg rc=0 kfile img day last reason
+  local r k base bt pkg rc=0 kfile img day last reason boot a b
+  local -a imgs
   read -r r k base < <(kernels) || end unknown "module trees unreadable" 0
   [[ -n ${base:-} ]] || end unknown "module trees unreadable" 0
   bt=$(boot_time) || end unknown "boot time unreadable" 0
@@ -200,11 +209,15 @@ decide() {
   if [[ $k != "$r" ]]; then reason="kernel $k"
   elif ((rc == 0)); then reason="$pkg changed since boot"
   else end no-restart "running kernel $r is current" 0; fi
-  kfile=$(boot_kernel) || end unknown "Limine default entry not recognised" 0
+  boot=$(boot_kernel) || end unknown "Limine default entry not recognised" 0
+  kfile=${boot%%$'\n'*}
+  mapfile -t imgs <<<"${boot#*$'\n'}"
   # cksum comes with coreutils; cmp needs diffutils, which a minimal install may lack.
-  [[ -r $kfile && $(cksum < "$kfile") == "$(cksum < "$modules/$k/vmlinuz")" ]] || end unknown "Limine default entry does not boot $k" 0
-  for img in "$(dirname "$kfile")"/initramfs*; do
-    [[ -f $img ]] || end unknown "no initramfs beside $kfile" 0
+  a=$(cksum < "$kfile") && b=$(cksum < "$modules/$k/vmlinuz") && [[ -n $a && $a == "$b" ]] ||
+    end unknown "Limine default entry does not boot $k" 0
+  for img in "${imgs[@]}"; do
+    [[ -n $img ]] || continue
+    [[ -f $img ]] || end unknown "boot image missing: $img" 0
     [[ $img -nt $kfile ]] || end unknown "stale boot image $img" 0
   done
   if [[ -e $state ]]; then
@@ -217,14 +230,14 @@ decide() {
 
 update() {
   local rc=0 bad
-  out=$(mktemp)
+  out=$(mktemp) || end unknown "no temp file"
   trap 'rm -f "$out"' EXIT
   # shellcheck disable=SC2024  # the output file is the user's own, written without root
   sudo -n pacman -Syu --noconfirm >"$out" 2>&1 || rc=$?
   cat "$out"
   grep -oE '/[^ ]+\.pac(new|save)' "$out" | sed 's/^/pacnew: /' || true
   ((rc == 0)) || end no-restart "pacman exited $rc"
-  bad=$(while IFS= read -r line; do if is_error "$line"; then printf '%s\n' "$line"; fi; done < "$out") \
+  bad=$(while IFS= read -r line || [[ -n $line ]]; do if is_error "$line"; then printf '%s\n' "$line"; fi; done < "$out") \
     || end no-restart "pacman output unreadable"
   [[ -z $bad ]] || { printf '%s\n' "$bad"; end no-restart "pacman reported an error"; }
 }
