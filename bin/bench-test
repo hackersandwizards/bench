@@ -411,7 +411,8 @@ assert_eq "Linux selects the agent installer" linux "$(fixture_install Linux)"
 assert_fail "unknown systems refuse installation" fixture_install Unknown
 rm -rf "$tdir"
 
-if [[ $OSTYPE == linux* ]]; then
+# Needs Python 3.11+ (tomllib); a Mac without Homebrew Python skips it.
+if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
   assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
 fi
 
@@ -1817,6 +1818,8 @@ sys_reset; echo old > "$sr/boot/mid/linux-cachyos/vmlinuz-linux-cachyos"
 assert_eq "Limine still boots the old kernel: unknown" "0 unknown:Limine default entry does not boot 6.2-c" "$(sysu_run)"
 sys_reset; sed -i.bak 's/^default_entry: 2$/default_entry: 1/' "$sr/boot/limine.conf"
 assert_eq "a default entry on a directory: unknown" "0 unknown:Limine default entry not recognised" "$(sysu_run)"
+sys_reset; awk '$0 == "  //linux-cachyos" { print "  //Closed"; print "    ///old"; print "    path: boot():/mid/linux-cachyos/vmlinuz-linux-cachyos" } 1' "$sr/boot/limine.conf" | sed 's/^default_entry: 2$/default_entry: 3/' > "$sr/boot/limine.new" && mv "$sr/boot/limine.new" "$sr/boot/limine.conf"
+assert_eq "children of a closed folder are not counted" "0 restart:kernel 6.2-c" "$(sysu_run)"
 sys_reset; chmod 000 "$sr/var/log/pacman.log"
 assert_eq "an unreadable pacman.log stops the update" "1 unknown:no completed full upgrade in pacman.log" "$(sysu_run)"
 chmod -R u+rwX "$tdir"; rm -rf "$tdir"

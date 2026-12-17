@@ -126,9 +126,18 @@ def trust(home, repos):
         ".tool-versions",
         ".config/mise.toml",
         ".config/mise/config.toml",
+        "mise.local.toml",
+        ".mise.local.toml",
+        ".mise/config.toml",
+        "mise/config.toml",
     )
     for repo in paths:
-        if any((Path(repo) / name).is_file() for name in configs):
+        root = Path(repo)
+        if (
+            any((root / name).is_file() for name in configs)
+            or any(root.glob("mise.*.toml"))
+            or any(root.glob(".config/mise/conf.d/*.toml"))
+        ):
             run("mise", "trust", repo)
 
 
