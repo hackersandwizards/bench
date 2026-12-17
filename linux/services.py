@@ -145,8 +145,26 @@ def activate(user, home, rule, account, changes):
             "--base-dir",
             str(home / ".t3"),
         )
+    providers(manager, home)
     if not (status["connect"] or {}).get("enabled"):
         connect(account)
+
+
+def providers(manager, home):
+    """Enable the pi and Antigravity providers, which T3 leaves off on a new machine."""
+    path = home / ".t3/userdata/settings.json"
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    instances = settings.setdefault("providerInstances", {})
+    names = {"pi": "Pi", "antigravity": "Antigravity"}
+    if all(instances.get(name, {}).get("enabled") for name in names):
+        return
+    for name, label in names.items():
+        default = {"driver": name, "displayName": label}
+        instances[name] = {**default, **instances.get(name, {}), "enabled": True}
+    # T3 keeps its settings in memory: write them while the service is stopped.
+    run(*manager, "stop", "t3code.service")
+    install(path, json.dumps(settings, indent=2) + "\n")
+    run(*manager, "start", "t3code.service")
 
 
 def main():
