@@ -16,6 +16,9 @@ def destinations(rows):
             sys.exit(f"use a physical target path: {path.resolve()}")
         if path == home or path in home.parents or path.parent == Path("/"):
             sys.exit(f"choose a dedicated target below {path}")
+        root = path if directory else path.parent
+        if (root / ".bench-migrate-backup").is_symlink():
+            sys.exit(f"refusing a linked backup directory in {root}")
         if path.exists() and directory != path.is_dir():
             sys.exit(f"file/directory mismatch at {path}")
         if any(path == p or path in p.parents or p in path.parents for p in paths):
@@ -82,21 +85,6 @@ def deps(repo):
 
 def main():
     step, rows, iconv = json.load(sys.stdin)
-    if step == "guard":
-        repos, candidates = rows
-        reasons = []
-        for repo in repos:
-            admin = Path(repo) / ".git"
-            if admin.is_file():
-                pointer = admin.read_text().removeprefix("gitdir: ").rstrip("\n")
-                admin = Path(repo) / pointer
-            if (admin / "bench-migrate-target").exists():
-                reasons.append(f"protected after repair/deps: {repo}")
-        for path, stamp in candidates:
-            if os.path.lexists(path) and Path(path).lstat().st_mtime_ns > stamp:
-                reasons.append(f"newer on target: {path}")
-        print(json.dumps(reasons))
-        return
     if step == "paths":
         if iconv and b"iconv" not in sp.check_output(["rsync", "--version"]).replace(
             b"no iconv", b""
@@ -115,20 +103,10 @@ def main():
             if path.resolve(strict=True) != path:
                 sys.exit(f"refusing symlink at {path}")
         print(f"{step}: {repo}", flush=True)
-        if step in ("repair", "deps"):
-            marker = admin / "bench-migrate-target"
-            if not marker.exists():
-                marker.touch(exist_ok=False)
         if step == "verify":
             # The .git file still points at the source until repair.
             git = ["git", f"--git-dir={admin}", f"--work-tree={repo}"]
             sp.run([*git, "fsck", "--connectivity-only"], cwd=repo, check=True)
-            status = sp.check_output(
-                [*git, "--no-optional-locks", "status", "--porcelain"], cwd=repo
-            )
-            print(f"  status={len(status.splitlines())}", flush=True)
-            if (admin / "lfs/objects").is_dir():
-                sp.run([*git, "lfs", "fsck"], cwd=repo, check=True)
         elif step == "deps":
             actual = sp.check_output(
                 ["git", "rev-parse", "--absolute-git-dir"], cwd=repo

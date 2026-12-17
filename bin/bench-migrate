@@ -9,12 +9,10 @@ deps       trust and install tools and run setup in trusted writable checkouts
 gws        stream the Mac sign-in over SSH (no local target)
 leftovers  list local Git work and ignored files differing from the copy
 
-Order: plan, copy, verify, repair, deps, leftovers. Rerun plan and leftovers
-anytime. Retry copy and verify before repair. Copy mirrors Git metadata
-(except locks and in-progress operations) and keeps other extras unless
---delete is set. Newer target files and repair/deps block copy unless you
-explicitly --overwrite. Afterwards repeat verify, repair and deps. Repair
-can be repeated; repeating deps also reruns the checkout's setup script.
+Order: plan, copy, verify, repair, deps, leftovers. Copy replaces target
+files and mirrors Git metadata. Replaced and deleted files go under
+.bench-migrate-backup/<timestamp> in each destination (beside single files).
+After copying again repeat verify and repair. Repeating deps reruns setup.
 
 Default: .bench-migrate in the bench root. First lines: source local and
 target SSH_ALIAS (or target local). Then one TAB-separated row per mapping:
@@ -35,12 +33,26 @@ import shlex
 import socket
 import subprocess as sp
 import sys
+import time
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = "node_modules,.venv,.terraform,.astro,.next,dist,target,.cache,.DS_Store"
 ARCHIVE_SKIP = {"auth.json", "mcp-auth.json"}
+TRANSIENT = [
+    "MERGE_*",
+    "AUTO_MERGE",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "SQUASH_MSG",
+    "REBASE_HEAD",
+    "BISECT_*",
+    "rebase-merge/",
+    "rebase-apply/",
+    "sequencer/",
+]
 MAC = sys.platform == "darwin"
 
 
@@ -51,40 +63,24 @@ def arguments():
         allow_abbrev=False,
     )
     steps = ["plan", "copy", "verify", "repair", "deps", "gws", "leftovers"]
-    parser.add_argument("step", metavar="{" + ",".join(steps) + "}")
-    parser.add_argument("--config", type=Path)
-    parser.add_argument("--source", help="local or this machine's hostname")
-    parser.add_argument("--target", help="local or [user@]SSH_ALIAS")
-    parser.add_argument(
-        "--folder",
-        nargs=4,
-        action="append",
-        metavar=("SRC", "DST", "EXCLUDES", "rw|ro"),
-    )
-    parser.add_argument(
+    add = parser.add_argument
+    add("step", metavar="{" + ",".join(steps) + "}")
+    add("--config", type=Path)
+    add("--source", help="local or this machine's hostname")
+    add("--target", help="local or [user@]SSH_ALIAS")
+    fields = ("SRC", "DST", "EXCLUDES", "rw|ro")
+    add("--folder", nargs=4, action="append", metavar=fields)
+    add(
         "--only",
         action="append",
         metavar="SRC",
-        help="one listed source or a subfolder",
+        help="one folder, not part of a checkout",
     )
-    parser.add_argument(
-        "--delete", action="store_true", help="mirror that folder in plan or copy"
-    )
-    parser.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="allow replacing newer or repaired targets in plan or copy",
-    )
-    parser.add_argument(
-        "--full",
-        action="store_true",
-        help="list individual leftovers instead of counts",
-    )
+    add("--delete", action="store_true", help="mirror that folder in plan or copy")
+    add("--full", action="store_true", help="list individual leftovers")
     args = parser.parse_args()
     if args.step not in steps:
         parser.error(f"unknown migration step: {args.step}")
-    if args.overwrite and args.step not in ("plan", "copy"):
-        parser.error("--overwrite requires plan or copy")
     if args.full and args.step != "leftovers":
         parser.error("--full requires leftovers")
     if args.delete and (not args.only or args.step not in ("plan", "copy")):
@@ -108,11 +104,8 @@ def arguments():
             else:
                 parser.error(f"{config}:{n}: expected host or tab-separated row")
     source = args.source or hosts.get("source", "local")
-    if source not in (
-        "local",
-        socket.gethostname(),
-        socket.gethostname().split(".")[0],
-    ):
+    here = socket.gethostname()
+    if source not in ("local", here, here.split(".")[0]):
         parser.error("run bench-migrate on the configured source")
     args.target = args.target or hosts.get("target", "")
     if not re.fullmatch(r"(?:[\w.][\w.-]*@)?[\w][\w.-]*", args.target):
@@ -126,16 +119,12 @@ def arguments():
     only = None
     if args.only:
         only = Path(args.only[0]).expanduser()
-        if (
-            len(args.only) != 1
-            or not only.is_absolute()
-            or ".." in only.parts
-            or only.is_symlink()
-        ):
+        if len(args.only) != 1 or not only.is_absolute() or ".." in only.parts:
             parser.error("--only takes one explicit source path")
+        if not only.is_dir() or only.is_symlink():
+            parser.error("--only requires a physical folder")
         only = only.resolve()
     folders = []
-    args.parent_repo = None
     for src, dst, excludes, mode in rows:
         names = (DEFAULT if excludes == "default" else excludes).split(",")
         if mode not in ("rw", "ro") or any(
@@ -150,19 +139,14 @@ def arguments():
         if path.is_symlink() or path == Path.home() or path in Path.home().parents:
             parser.error(f"use the physical path of a dedicated source: {path}")
         path = path.resolve()
-        if only and only != path and path not in only.parents:
-            continue
         if only:
-            dst = str(Path(dst) / only.relative_to(path))
-            for parent in only.parents:
-                if parent != path and path not in parent.parents:
-                    break
-                if (parent / ".git").exists():
-                    args.parent_repo = parent
-                    break
+            if not only.is_relative_to(path):
+                continue
+            relative = only.relative_to(path)
+            if any((path / p / ".git").exists() for p in relative.parents):
+                parser.error("--only cannot select part of a checkout")
+            dst = str(Path(dst) / target_name(relative))
             path = only
-        if args.delete and not path.is_dir():
-            parser.error(f"check the source path: {path}")
         folders.append(
             (path, dst, set() if excludes == "-" else set(names), mode == "ro")
         )
@@ -171,11 +155,6 @@ def arguments():
     if len({src for src, *_ in folders}) != len(folders):
         parser.error("each source must have a single destination")
     return args, folders
-
-
-def target_command(host, code):
-    cmd = ["python3", "-I", "-c", code]
-    return cmd if host == "local" else ["ssh", "-T", host, shlex.join(cmd)]
 
 
 def git(repo, *args):
@@ -212,18 +191,20 @@ def scan(root, names, readonly, args):
             children = list(entries)
         if any(f.name == ".git" and not f.is_symlink() for f in children):
             try:
-                git(folder, "rev-parse", "--absolute-git-dir")
+                admin = git(folder, "rev-parse", "--absolute-git-dir")
             except sp.CalledProcessError:
                 print(
-                    f"warning: stale checkout {folder}; copying files without Git checks",
+                    f"warning: stale checkout {folder}; copying files only",
                     file=sys.stderr,
                 )
                 repo = None
             else:
                 repo = folder
-                repos[repo] = []
+                repos[repo] = Path(os.fsdecode(admin).rstrip("\n")), []
         for f in children:
-            if f.name == ".git" or (readonly and f.name in ARCHIVE_SKIP):
+            if f.name in (".git", ".bench-migrate-backup") or (
+                readonly and f.name in ARCHIVE_SKIP
+            ):
                 continue
             path = folder / f.name
             if repo and f.name in names and ignored(repo, path):
@@ -242,124 +223,63 @@ def scan(root, names, readonly, args):
             if f.is_dir(follow_symlinks=False):
                 walk(path, repo)
             elif repo in repos and (f.name == ".env" or f.name.startswith(".env.")):
-                repos[repo].append(str(path.relative_to(repo)))
+                repos[repo][1].append(str(path.relative_to(repo)))
 
     if root.is_dir():
-        walk(root, args.parent_repo)
+        walk(root)
     return repos, skips
 
 
-def report(repo, envs, args, seen):
+def report(repo, envs, full, seen):
     print(f"checkout {repo}", flush=True)
-    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if args.step == "plan" or common not in seen:
-        branches = git(
-            repo,
-            "for-each-ref",
-            "--format=%(refname:short)%09%(upstream)",
-            "refs/heads",
-        )
-        for line in os.fsdecode(branches).splitlines():
-            if line.endswith("\t"):
-                print("  no upstream:", line[:-1], flush=True)
-    if args.step == "plan":
-        count = len(git(repo, "status", "--porcelain").splitlines())
-        stashes = len(git(repo, "stash", "list", "--format=%H").splitlines())
-        print(f"  status={count} stashes={stashes} env={sorted(envs)}", flush=True)
-        return
-    if common not in seen:
+    if seen is not None:
+        files = git(repo, "ls-files", "--others", "--exclude-standard").splitlines()
+        print(f"  untracked: {len(files)}")
+        if full:
+            for name in files:
+                print("   ", os.fsdecode(name))
+        common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if common in seen:
+            return
         seen.add(common)
+        trees = git(repo, "worktree", "list", "--porcelain")
         heads = [
-            line[5:]
-            for line in git(repo, "worktree", "list", "--porcelain").splitlines()
-            if line.startswith(b"HEAD ") and line[5:].strip(b"0")
+            sha
+            for sha in re.findall(rb"^HEAD (\w+)", trees, re.MULTILINE)
+            if sha.strip(b"0")
         ]
         revs = ["--branches", *heads, "--not", "--remotes"]
-        if args.full and git(repo, "remote"):
+        if full and git(repo, "remote"):
             for commit in git(repo, "rev-list", *revs).splitlines():
-                print("  unpushed:", os.fsdecode(commit), flush=True)
+                print("  unpushed:", os.fsdecode(commit))
         else:
-            print(
-                "  unpushed:", int(git(repo, "rev-list", "--count", *revs)), flush=True
-            )
+            print("  unpushed:", int(git(repo, "rev-list", "--count", *revs)))
         for stash in git(repo, "stash", "list", "--format=%gd").splitlines():
-            print("  stash:", os.fsdecode(stash), flush=True)
-    files = git(repo, "ls-files", "--others", "--exclude-standard").splitlines()
-    print(f"  untracked: {len(files)}", flush=True)
-    if args.full:
-        for name in files:
-            print("   ", os.fsdecode(name), flush=True)
-
-
-# Sender-only filters: stale locks and operation state on the receiver must
-# still show up as extras in verify and disappear when mirroring .git.
-TRANSIENT = (
-    "MERGE_*",
-    "AUTO_MERGE",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "SQUASH_MSG",
-    "REBASE_HEAD",
-    "BISECT_*",
-    "rebase-merge/",
-    "rebase-apply/",
-    "sequencer/",
-    "bench-migrate-target",
-)
-
-
-def rsync(cmd, data, src, capture=False):
-    result = sp.run(cmd, input=data, stdout=sp.PIPE if capture else None, check=False)
-    if result.returncode == 24:
-        print(
-            f"warning: files vanished during sync of {src} (rsync 24)", file=sys.stderr
-        )
+            print("  stash:", os.fsdecode(stash))
     else:
-        result.check_returncode()
-    return result.stdout
-
-
-def changes(output):
-    # %i is eleven columns. Undo rsync's \#ooo escaping of control bytes.
-    for line in output.split(b"\n"):
-        if re.match(rb"^(?:[<>.hc][fdLDS].{9}|\*deleting  ) ", line):
-            name = re.sub(rb"\\#([0-7]{3})", lambda m: bytes([int(m[1], 8)]), line[12:])
-            yield line[:11], Path(os.fsdecode(name))
-
-
-def guard(remote, output, src, dst, repos, parent):
-    # --update alone compares whole seconds. Check subsecond edits too.
-    candidates = []
-    for code, rel in changes(output):
-        if code.startswith(b"*") or code[1:2] == b"d":
-            continue
-        source = src / rel if src.is_dir() else src
-        target = dst / target_name(rel) if src.is_dir() else dst
-        candidates.append([str(target), source.lstat().st_mtime_ns])
-    roots = [str(dst / target_name(repo.relative_to(src))) for repo in repos]
-    if parent:
-        roots.append(str(dst.parents[len(src.relative_to(parent).parts) - 1]))
-    if not candidates and not roots:
-        return False
-    request = json.dumps(["guard", [roots, candidates], False])
-    reasons = json.loads(sp.check_output(remote, input=request.encode()))
-    for reason in reasons:
-        print(reason, file=sys.stderr)
-    return bool(reasons)
+        count = len(git(repo, "status", "--porcelain").splitlines())
+        stashes = len(git(repo, "stash", "list", "--format=%H").splitlines())
+        print(f"  status={count} stashes={stashes} env={sorted(envs)}")
+    fmt = "--format=%(refname:short)%09%(upstream)"
+    for line in git(repo, "for-each-ref", fmt, "refs/heads").splitlines():
+        if line.endswith(b"\t"):
+            print("  no upstream:", os.fsdecode(line[:-1]))
 
 
 def target_name(path):
     return unicodedata.normalize("NFC", str(path)) if MAC else str(path)
 
 
-def sync(args, src, dst, readonly, skips, repos, first, remote):
+def sync(args, src, dst, readonly, skips, repos):
+    step = args.step
     cmd = [
         "rsync",
-        "-aiHs",
+        "-aicHs",
         "--mkpath",
         "--from0",
-        "--filter=merge -",
         "--out-format=%i %n",
+        "--exclude=.bench-migrate-backup",
+        "--filter=merge -",
     ]
     if MAC:
         cmd.append("--iconv=utf-8-mac,utf-8")
@@ -367,107 +287,77 @@ def sync(args, src, dst, readonly, skips, repos, first, remote):
         cmd.append("--chmod=a-w")
         skips.extend(ARCHIVE_SKIP)
     rules = ["- " + name for name in skips]
-    if args.step == "leftovers":
+    if step == "leftovers":
         cmd.extend(["--exclude=.git", "--omit-dir-times"])
     else:
+        # Hide transient state only on the sender so stale locks get deleted.
         rules.append("H **/.git/**.lock")
         for prefix in ("**/.git/", "**/.git/worktrees/*/", "**/.git/modules/**/"):
             rules.extend("H " + prefix + name for name in TRANSIENT)
         if src.is_dir():
             cmd.append("--delete-after")
-            if not args.delete and args.step != "verify":
-                # Only known Git admin directories are at risk. Protect all
-                # other receiver paths, even when the filter stream is empty.
+            if not args.delete and step != "verify":
+                # Risk only known admin directories. Protect everything else.
                 for repo in repos:
                     admin = repo / ".git"
                     if admin.is_dir():
-                        rel = str(admin.relative_to(src))
-                        rules.append("R " + pattern(target_name(rel)) + "/**")
+                        rel = target_name(admin.relative_to(src))
+                        rules.append("R " + pattern(rel) + "/**")
                 cmd.append("--filter=P *")
-    slash = "/" if src.is_dir() else ""
-    target = "" if args.target == "local" else args.target + ":"
-    paths = [str(src) + slash, target + str(dst) + slash]
-    print(f"{src} -> {target}{dst}", flush=True)
-    data = b"".join(os.fsencode(rule) + b"\0" for rule in rules)
-    if args.step in ("plan", "copy") and not args.overwrite:
-        preview = rsync(
-            [*cmd, "--dry-run", "--existing", "--modify-window=-1", *paths],
-            data,
-            src,
-            True,
-        )
-        if guard(remote, preview, src, dst, repos, args.parent_repo):
-            print(
-                "copy blocked: review the target before using --overwrite",
-                file=sys.stderr,
-            )
-            if args.step == "copy":
-                raise ValueError("refusing to overwrite target work")
-        cmd.extend(["--update", "--info=skip2"])
-    if args.step != "copy":
+    if step == "copy":
+        root = dst if src.is_dir() else dst.parent
+        backup = root / ".bench-migrate-backup" / str(time.time_ns())
+        cmd.extend(["--backup", f"--backup-dir={backup}", "--info=backup"])
+    else:
         cmd.append("--dry-run")
-    if not first:
-        cmd.append("--checksum")
-    capture = args.step in ("verify", "leftovers")
-    output = rsync([*cmd, *paths], data, src, capture)
-    if capture and args.platform == "linux":
+    slash = "/" if src.is_dir() else ""
+    target = str(dst) if args.target == "local" else f"{args.target}:{dst}"
+    print(f"{src} -> {target}", flush=True)
+    data = b"".join(os.fsencode(rule) + b"\0" for rule in rules)
+    cmd.extend([str(src) + slash, target + slash])
+    result = sp.run(cmd, input=data, stdout=sp.PIPE, check=False)
+    output = result.stdout
+    if args.platform == "linux":
         # Linux symlink modes are fixed at 0777. Keep every other difference.
         output = re.sub(rb"(?m)^\.L\.\.\.p\.\.\.\.\. [^\n]*\n", b"", output)
-    if args.step == "verify" and output:
+    if step != "leftovers":
         sys.stdout.buffer.write(output)
+    if step == "copy":
+        count = sum(line.startswith(b"backed up ") for line in output.splitlines())
+        print(f"  files backed up: {count}", flush=True)
+    if result.returncode == 24:
+        print(
+            f"warning: files vanished during sync of {src} (rsync 24)", file=sys.stderr
+        )
+    else:
+        result.check_returncode()
+    if step == "verify" and output:
         raise ValueError(
             "target differs; review the list and repeat copy before repair"
         )
-    if args.step == "leftovers":
-        counts = {}
-        for _, name in changes(output):
-            path = src / name
-            owner = next((p for p in path.parents if p in repos), src)
-            counts[owner] = counts.get(owner, 0) + 1
+    if step == "plan":
+        replaced = rb"(?m)^(?:[<>ch][fLDS][^+].*|\*deleting  .*[^/\n])$"
+        count = len(re.findall(replaced, output))
+        print(f"  files to back up: {count}", flush=True)
+    if step == "leftovers":
+        counts = Counter()
+        for name in re.findall(rb"^[<>.hc][fdLDS].{9} (.+)$", output, re.MULTILINE):
+            path = src / os.fsdecode(name)
+            counts[next((p for p in path.parents if p in repos), src)] += 1
             if args.full:
                 print(f"  changed or missing: {path}")
         for repo, count in counts.items():
-            print(
-                f"  {repo}: {count} changed or missing (including ignored)", flush=True
-            )
+            print(f"  {repo}: {count} changed or missing (including ignored)")
 
 
 def credentials(host):
-    receiver = """
-import json, os, sys, tempfile
-from pathlib import Path
-data = sys.stdin.buffer.read()
-if not data.endswith(b'\\0') or not isinstance(json.loads(data[:-1]), dict):
-    sys.exit(1)
-folder = Path.home() / '.config/gws'
-folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:
-    try:
-        os.fchmod(f.fileno(), 0o600)
-        f.write(data[:-1])
-        f.flush()
-        os.replace(f.name, folder / 'credentials.json')
-    finally:
-        Path(f.name).unlink(missing_ok=True)
-"""
-    # Keep the pipe open until export exits. Only commit a successful stream.
-    with sp.Popen(
-        target_command(host, receiver),
-        stdin=sp.PIPE,
-        stdout=sp.DEVNULL,
-        stderr=sp.DEVNULL,
-    ) as ssh:
-        with ssh.stdin:
-            export = sp.run(
-                ["gws", "auth", "export", "--unmasked"],
-                check=False,
-                stdout=ssh.stdin,
-                stderr=sp.DEVNULL,
-            )
-            if export.returncode == 0:
-                ssh.stdin.write(b"\0")
-        if ssh.wait() or export.returncode:
-            sys.exit("gws transfer failed; check the source sign-in and SSH access")
+    receive = """umask 077; dir="$HOME/.config/gws"
+mkdir -p "$dir" && tmp=$(mktemp "$dir/credentials.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp" && test -s "$tmp" && mv "$tmp" "$dir/credentials.json" """
+    pipe = 'gws auth export --unmasked | ssh -T "$1" "$2"'
+    cmd = ["bash", "-o", "pipefail", "-c", pipe, "gws", host, receive]
+    sp.run(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
 
 
 def main():
@@ -475,18 +365,17 @@ def main():
     if args.step == "gws":
         credentials(args.target)
         return
-    remote = target_command(args.target, (ROOT / "bin/_migrate.py").read_text())
+    remote = ["python3", "-I", "-c", (ROOT / "bin/_migrate.py").read_text()]
+    if args.target != "local":
+        remote = ["ssh", "-T", args.target, shlex.join(remote)]
     iconv = MAC and args.step not in ("repair", "deps")
-    if iconv and b"iconv" not in sp.check_output(["rsync", "--version"]).replace(
-        b"no iconv", b""
-    ):
-        sys.exit("put Homebrew rsync first on PATH: brew install rsync")
-    request = json.dumps(
-        ["paths", [[dst, src.is_dir()] for src, dst, _, _ in folders], iconv]
-    )
-    destinations, args.platform = json.loads(
-        sp.check_output(remote, input=request.encode())
-    )
+    if iconv:
+        version = sp.check_output(["rsync", "--version"])
+        if b"iconv" not in version.replace(b"no iconv", b""):
+            sys.exit("put Homebrew rsync first on PATH: brew install rsync")
+    paths = [[dst, src.is_dir()] for src, dst, _, _ in folders]
+    request = json.dumps(["paths", paths, iconv]).encode()
+    destinations, args.platform = json.loads(sp.check_output(remote, input=request))
     mappings = {row[0]: Path(dst) for row, dst in zip(folders, destinations)}
     if args.target == "local":
         for src in mappings:
@@ -502,14 +391,13 @@ def main():
 
     def run_target(batch):
         if batch:
-            sp.run(
-                remote, input=json.dumps([args.step, batch, False]).encode(), check=True
-            )
+            data = json.dumps([args.step, batch, False], default=str)
+            sp.run(remote, input=data.encode(), check=True)
 
     repair = []
     failed = set()
-    seen = set()
-    for first in [True, False] if args.step == "copy" else [False]:
+    seen = set() if args.step == "leftovers" else None
+    for _ in range(2 if args.step == "copy" else 1):
         for src, _, names, readonly in folders:
             if src in failed:
                 continue
@@ -518,33 +406,25 @@ def main():
                     raise ValueError("missing source; check the mapping")
                 repos, skips = scan(src, names, readonly, args)
                 if args.step in ("plan", "leftovers"):
-                    for repo in sorted(repos):
-                        report(repo, repos[repo], args, seen)
+                    for repo, (_, envs) in sorted(repos.items()):
+                        report(repo, envs, args.full, seen)
                 if args.step not in ("repair", "deps"):
-                    sync(
-                        args, src, mappings[src], readonly, skips, repos, first, remote
-                    )
-                if args.step in ("verify", "repair", "deps") and (
-                    not readonly or args.step == "verify"
-                ):
-                    checkouts = []
-                    for repo in sorted(repos):
-                        admin = Path(
-                            os.fsdecode(
-                                git(repo, "rev-parse", "--absolute-git-dir")
-                            ).rstrip("\n")
-                        )
-                        links = {}
-                        if args.step == "repair" and admin == repo / ".git":
-                            links = {
-                                f.parent.name: f.read_text()
-                                for f in admin.glob("worktrees/*/gitdir")
-                            }
-                        checkouts.append([str(mapped(repo)), str(mapped(admin)), links])
-                    if args.step == "repair":
-                        repair.extend(checkouts)
-                    else:
-                        run_target(checkouts)
+                    sync(args, src, mappings[src], readonly, skips, repos)
+                    if args.step != "verify":
+                        continue
+                elif readonly:
+                    continue
+                checkouts = []
+                for repo, (admin, _) in repos.items():
+                    links = {}
+                    if args.step == "repair" and admin == repo / ".git":
+                        entries = admin.glob("worktrees/*/gitdir")
+                        links = {f.parent.name: f.read_text() for f in entries}
+                    checkouts.append([mapped(repo), mapped(admin), links])
+                if args.step == "repair":
+                    repair.extend(checkouts)
+                else:
+                    run_target(checkouts)
             except (OSError, ValueError, sp.CalledProcessError) as error:
                 failed.add(src)
                 reason = (

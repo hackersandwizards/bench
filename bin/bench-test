@@ -50,6 +50,9 @@ printf 'source local\ntarget local\n%s\t%s\tdefault\trw\n' "$src" "$dst" > "$tdi
 migrate_git() { env -i HOME="$tdir" PATH="$PATH" git -C "$src/project" "$@"; }
 migrate_git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm initial
 migrate_git branch gone
+migrate_git config core.hooksPath .githooks
+mkdir -p "$src/project/.githooks" "$src/project/.git/lfs/objects/ab/cd"
+touch "$src/project/.git/lfs/objects/ab/cd/fixture"
 migrate_status() {
   HOME="$tdir" "$migrate" "$@" --config "$tdir/list" >"$tdir/output" 2>&1
   echo "$?"
@@ -68,6 +71,11 @@ assert_eq "copy reads tab-separated paths with spaces" 0 "$(migrate_status copy)
 assert_eq "skip only ignored paths without tracked files" $'./dist/keep\n./project/dist/tracked\n./project/sub/dist/keep' \
   "$(cd "$dst" && find . -name .git -prune -o -type f ! -name .gitignore -print | sort)"
 
+cp -R "$dst" "$tdir/before"
+assert_eq "verify twice leaves LFS checkout and hooks untouched" "0 0 0" \
+  "$(migrate_status verify) $(migrate_status verify) $(diff -qr "$tdir/before" "$dst" >/dev/null; echo "$?")"
+assert_ok "only rejects folders within a checkout" migrate_reject \
+  "--only cannot select part of a checkout" copy --only "$src/project/dist"
 touch "$dst/extra"
 touch -r "$src" "$dst"
 assert_eq "verify refuses target-only files" "1 extra" \
@@ -85,21 +93,45 @@ migrate_clean() {
 assert_ok "mirror Git refs without locks, operation state or deleting outside .git" migrate_clean
 rm -rf "$src/project/.git/rebase-merge"
 rm "$src/project/.git/index.lock" "$src/project/.git/refs/heads/topic.lock" "$src/project/.git/MERGE_HEAD"
+migrate_git worktree add -q -b second "$src/linked"
 echo changed > "$dst/dist/keep"
 touch -t 202001010000 "$src/dist/keep"
-assert_eq "newer target content survives copy" "1 changed" "$(migrate_status copy) $(<"$dst/dist/keep")"
-assert_eq "explicit overwrite replaces newer content" "0:0" \
-  "$(migrate_status copy --overwrite):$(wc -c < "$dst/dist/keep" | tr -d ' ')"
-assert_eq "repair protects the destination against another copy" "0 1" "$(migrate_status repair) $(migrate_status copy)"
+backup="$dst/.bench-migrate-backup"
+# shellcheck disable=SC2329  # called through assert_ok
+migrate_newer() {
+  [[ $(migrate_status copy) == 0 ]] && cmp "$src/dist/keep" "$dst/dist/keep" &&
+    grep -qx changed "$backup"/*/dist/keep
+}
+assert_ok "copy backs up the newer target file before replacing it" migrate_newer
+# shellcheck disable=SC2329  # called through assert_ok
+migrate_object() {
+  local oid object
+  env -i HOME="$tdir" PATH="$PATH" git -C "$dst/project" -c user.name=Fixture \
+    -c user.email=fixture@example.invalid commit --allow-empty -qm target || return 1
+  oid=$(env -i HOME="$tdir" PATH="$PATH" git -C "$dst/project" rev-parse HEAD)
+  object="project/.git/objects/${oid:0:2}/${oid:2}"
+  cp "$dst/$object" "$tdir/object" && [[ $(migrate_status copy) == 0 && ! -e $dst/$object ]] &&
+    cmp "$tdir/object" "$backup"/*/"$object"
+}
+assert_ok "mirroring keeps a target-only commit object in the backup" migrate_object
+# shellcheck disable=SC2329  # called through assert_ok
+migrate_link() {
+  local link="$dst/linked/.git"
+  [[ $(migrate_status repair) == 0 ]] && grep -Fq "$dst/project/.git/worktrees/" "$link" &&
+    cp "$link" "$tdir/link" && [[ $(migrate_status copy) == 0 ]] &&
+    cmp "$src/linked/.git" "$link" && cmp "$tdir/link" "$backup"/*/linked/.git &&
+    [[ $(migrate_status repair) == 0 ]] && cmp "$tdir/link" "$link"
+}
+assert_ok "copy backs up the repaired link and repair restores it" migrate_link
 mkdir -p "$src/broken/node_modules"
 printf 'gitdir: %s/missing\n' "$tdir" > "$src/broken/.git"
 touch "$src/after"
 # shellcheck disable=SC2329  # called through assert_ok
 migrate_after_stale() {
-  [[ $(migrate_status copy --overwrite) == 0 && -f $dst/after ]] && grep -q 'stale checkout.*broken' "$tdir/output"
+  [[ $(migrate_status copy) == 0 && -f $dst/after ]] && grep -q 'stale checkout.*broken' "$tdir/output"
 }
 assert_ok "report a stale checkout and copy the rest" migrate_after_stale
-unset -f migrate_status migrate_reject migrate_git migrate_clean migrate_after_stale
+unset -f migrate_status migrate_reject migrate_git migrate_clean migrate_after_stale migrate_newer migrate_object migrate_link
 rm -rf "$tdir"
 
 step "have()"
