@@ -89,6 +89,11 @@ def connect(account):
 
 
 def activate(user, home, rule, account, changes):
+    t3 = shutil.which("t3")
+    if t3 is None:
+        sys.exit(
+            "T3 CLI missing from PATH. Re-run install.sh to install it before starting services."
+        )
     env_changed, path_changed, unit_changed = changes
     sudo = ("sudo", "-n")
     manager = ("systemctl", "--user")
@@ -134,7 +139,7 @@ def activate(user, home, rule, account, changes):
     if not status["service"]["installed"] or protect:
         run(
             *sudo,
-            shutil.which("t3"),
+            t3,
             "browser",
             "setup",
             "--base-dir",

@@ -60,8 +60,18 @@ def checkouts(home):
             marker = repo / ".git"
             if marker.is_symlink() or not (marker.is_dir() or ".git" in names):
                 continue
-            if Path(output("git", "-C", repo, "rev-parse", "--show-toplevel")) != repo:
-                sys.exit(f"Repair the checkout at {repo} before granting trust.")
+            top = sp.run(
+                ["git", "-C", repo, "rev-parse", "--show-toplevel"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if top.returncode or Path(top.stdout.rstrip("\n")) != repo:
+                print(
+                    f"Skipping {repo}: check Git ownership and checkout root.",
+                    file=sys.stderr,
+                )
+                continue
             yield repo
 
 
@@ -110,8 +120,16 @@ def trust(home, repos):
     ]:
         if path.exists():
             trust_json(path, paths, "claude")
+    configs = (
+        "mise.toml",
+        ".mise.toml",
+        ".tool-versions",
+        ".config/mise.toml",
+        ".config/mise/config.toml",
+    )
     for repo in paths:
-        run("mise", "trust", repo)
+        if any((Path(repo) / name).is_file() for name in configs):
+            run("mise", "trust", repo)
 
 
 def main():
@@ -121,6 +139,16 @@ def main():
     home = Path.home().resolve()
     hub = home / ".claude"
     clone(hub, url)
+    git = ("git", "-C", hub)
+    if output(*git, "branch", "--show-current") != "main":
+        sys.exit("Switch ~/.claude to main before running the hub sync.")
+    try:
+        run(*git, "fetch", "origin")
+        run(*git, "merge", "--ff-only", "origin/main")
+    except sp.CalledProcessError:
+        sys.exit(
+            "Hub sync stopped. Check Git access and fast-forward ~/.claude to origin/main before retrying."
+        )
     sp.run(["bun", "install", "--frozen-lockfile"], cwd=hub, check=True)
     sp.run(["bash", "scripts/sync-agent-config.sh"], cwd=hub, check=True)
     trust(home, {hub, Path(__file__).resolve().parents[1], *checkouts(home)})

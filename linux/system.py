@@ -21,6 +21,39 @@ def replace_line(text, pattern, value, path):
     return result
 
 
+def limine(menu, entry):
+    # Entry numbers include expanded directories, but not children of closed ones.
+    headers = re.findall(r"^[ \t]*(/+)(\+?)", menu, re.MULTILINE)
+    ancestors = []
+    visible = 0
+    for i, (slashes, expanded) in enumerate(headers):
+        depth = len(slashes)
+        if depth > len(ancestors) + 1:
+            sys.exit("Check the entry nesting in /boot/limine.conf.")
+        ancestors = ancestors[: depth - 1]
+        if all(ancestors):
+            visible += 1
+            if visible == entry:
+                if i + 1 < len(headers) and len(headers[i + 1][0]) > depth:
+                    sys.exit("Choose a boot entry, not a directory, in .bench-linux.")
+                break
+        ancestors.append(bool(expanded))
+    else:
+        sys.exit(
+            "Choose a visible limine_entry from /boot/limine.conf in .bench-linux."
+        )
+    pattern = r"^default_entry:.*$"
+    updated = replace_line(
+        menu, pattern, f"default_entry: {entry}", "/boot/limine.conf"
+    )
+    if updated != menu:
+        print(f"Limine: previous {re.search(pattern, menu, re.MULTILINE).group()}")
+    return updated
+
+
+SSH = "etc/ssh/sshd_config.d/20-publickey-only.conf"
+
+
 def files(settings, user, read):
     etc = "etc/systemd"
     timeout = "[Manager]\nDefaultTimeoutStopSec=30s\n"
@@ -31,7 +64,7 @@ def files(settings, user, read):
         f"{etc}/user.conf.d/90-timeout.conf": timeout
         + "DefaultLimitNOFILE=65536:1048576\n",
         "etc/security/limits.d/90-nofile.conf": f"{user} soft nofile 65536\n{user} hard nofile 1048576\n",
-        "etc/ssh/sshd_config.d/20-publickey-only.conf": (
+        SSH: (
             "PasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\n"
         ),
     }
@@ -78,9 +111,7 @@ def files(settings, user, read):
     entry = settings.get("limine_entry")
     if entry:
         boot = "boot/limine.conf"
-        result[boot] = replace_line(
-            read(boot), r"^default_entry:.*$", f"default_entry: {entry}", boot
-        )
+        result[boot] = limine(read(boot), entry)
     return result
 
 
@@ -112,7 +143,9 @@ def install(path, content, mode=None):
     if mode is None:
         mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=".tmp", mode="w", delete=False
+    ) as tmp:
         tmp.write(content)
     try:
         os.chmod(tmp.name, 0o440 if sudo else mode)
@@ -122,6 +155,28 @@ def install(path, content, mode=None):
     finally:
         Path(tmp.name).unlink(missing_ok=True)
     return True
+
+
+def install_ssh(path, content):
+    previous = path.read_text() if path.exists() else None
+    changed = install(path, content)
+    try:
+        active = output("sshd", "-T").lower().splitlines()
+        if (
+            "authenticationmethods publickey" in active
+            and "pubkeyauthentication yes" in active
+        ):
+            return changed
+    except (OSError, sp.CalledProcessError) as error:
+        print(error, file=sys.stderr)
+    if changed:
+        if previous is None:
+            path.unlink()
+        else:
+            install(path, previous)
+    sys.exit(
+        "SSH validation failed. Kept the previous policy; check sshd_config and earlier drop-ins."
+    )
 
 
 def activate(settings, changed):
@@ -134,17 +189,7 @@ def activate(settings, changed):
         run("ufw", "--force", "enable")
     elif "etc/ufw/before.rules" in changed:
         run("ufw", "reload")
-    active = output("sshd", "-T").lower().splitlines()
-    if (
-        "authenticationmethods publickey" not in active
-        or "pubkeyauthentication yes" not in active
-    ):
-        sys.exit(
-            "Check sshd_config and earlier drop-ins: key-only SSH is not effective."
-        )
-    if "etc/ssh/sshd_config.d/20-publickey-only.conf" in changed and not sp.call(
-        ["systemctl", "is-active", "--quiet", "sshd"]
-    ):
+    if SSH in changed and not sp.call(["systemctl", "is-active", "--quiet", "sshd"]):
         run("systemctl", "reload", "sshd")
     units = ["sshd", "ufw", "smartd"]
     if output("findmnt", "-n", "-o", "FSTYPE", "/") == "btrfs":
@@ -204,9 +249,11 @@ def main():
                     "Unexpected firewall rule. Review ufw show added before installing."
                 )
     paths = files(settings, user, lambda name: Path("/", name).read_text())
-    changed = {
-        name for name, content in paths.items() if install(Path("/", name), content)
-    }
+    changed = set()
+    for name, content in paths.items():
+        write = install_ssh if online and name == SSH else install
+        if write(Path("/", name), content):
+            changed.add(name)
     if pwd.getpwnam(user).pw_shell != "/usr/bin/zsh":
         run("usermod", "-s", "/usr/bin/zsh", user)
     if online:

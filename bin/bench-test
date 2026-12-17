@@ -411,7 +411,9 @@ assert_eq "Linux selects the agent installer" linux "$(fixture_install Linux)"
 assert_fail "unknown systems refuse installation" fixture_install Unknown
 rm -rf "$tdir"
 
-assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
+if [[ $OSTYPE == linux* ]]; then
+  assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
+fi
 
 step "install.sh istep self-count"
 # STEP_TOTAL greps for '^istep ': an indented call would increment STEP_N
@@ -1518,7 +1520,7 @@ assert_ok "the path-store guide lists the Markdown schedules store" \
 tdir=$(mktemp -d); H="$tdir/home"; bp="$REPO_ROOT/bin/bench-paths"
 export _ZO_DATA_DIR="$H/zoxide"
 mkdir -p "$tdir/bin" "$H/opt/repo/home" "$H/opt/repo-old" "$H/opt/repo/.git" "$H/.codex" "$H/.claude/scheduled-tasks/t" \
-  "$H/.claude/schedules" \
+  "$H/.claude/schedules" "$H/.pi/agent" \
   "$H/Library/Application Support/Zed/db/0-stable"
 # shellcheck disable=SC2016  # literal $ in shim and fixture text
 printf '#!/bin/sh\n/bin/ps -axo pid=,comm= | grep "bash$"\nfor p in $CLAUDE_PIDS; do echo "$p /x/Application Support/bin/claude"; done\nfor n in $RUNNING; do echo "7 /x/$n.app/Contents/MacOS/$n"; done\n' > "$tdir/bin/ps"
@@ -1527,6 +1529,7 @@ printf '#!/bin/sh\nprintf "%%s" "$LSOF_OUT"\n' > "$tdir/bin/lsof"
 printf '#!/bin/sh\nexit 1\n' > "$tdir/bin/docker"
 chmod +x "$tdir/bin/"*
 printf '{"projects":{"%s/opt/repo":{},"%s/opt/repo-old":{},"%s/opt/repo/sub":{}}}\n' "$H" "$H" "$H" > "$H/.claude.json"
+printf '{"%s/opt/repo":true,"%s/opt/repo-old":false}\n' "$H" "$H" > "$H/.pi/agent/trust.json"
 printf 'Work in %s/opt/repo.\nKeep %s/opt/repo.bak\n' "$H" "$H" > "$H/.claude/scheduled-tasks/t/SKILL.md"
 printf 'Work in %s/opt/repo/sub\nKeep %s/opt/repo-old\n' "$H" "$H" > "$H/.claude/schedules/review.md"
 printf 'source ~/opt/repo/init.zsh\n' > "$H/opt/repo/home/.zshrc"
@@ -1589,6 +1592,8 @@ assert_eq "and named as a manual step" "1" "$(grep -c 'Zed/db.*quit every zed pr
 assert_eq "a database it cannot read is a manual step after --apply" "1" "$(grep -c 'state_\*.sqlite.*not rewritten' <<< "$out")"
 assert_ok "a live session also holds ~/.claude.json" grep -q "\.claude\.json.*quit every claude process" <<< "$out"
 assert_ok "containers left unchecked are a manual step" grep -q "start Docker and rerun" <<< "$out"
+assert_eq "Pi trust follows the checkout and leaves the sibling alone" \
+  "{\"$H/opt/new\":true,\"$H/opt/repo-old\":false}" "$(cat "$H/.pi/agent/trust.json")"
 assert_eq "a sentence's dot ends the path, a .bak suffix does not" "Work in $H/opt/new.
 Keep $H/opt/repo.bak" "$(cat "$H/.claude/scheduled-tasks/t/SKILL.md")"
 assert_eq "apply rewrites a Claude schedule and keeps the same-prefix neighbour" "Work in $H/opt/new/sub

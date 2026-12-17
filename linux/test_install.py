@@ -1,7 +1,9 @@
+import io
 import json
 import os
 import socket
 import subprocess as sp
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -15,6 +17,51 @@ import system
 
 
 class InstallTest(unittest.TestCase):
+    def test_diverged_hub_stops_before_sync(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve()
+            source = home / "source"
+            local = home / ".claude"
+            env = {"HOME": str(home), "PATH": f"{home}:{os.environ['PATH']}"}
+            git = ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture"]
+
+            def commit(repo, message):
+                sp.run(
+                    [*git, "commit", "-qm", message, "--allow-empty"],
+                    cwd=repo,
+                    env=env,
+                    check=True,
+                )
+
+            sp.run([*git, "init", "-qb", "main", source], env=env, check=True)
+            (source / "scripts").mkdir()
+            (source / "scripts/sync-agent-config.sh").write_text(
+                "touch ../synced\nexit 1\n"
+            )
+            sp.run(
+                [*git, "add", "scripts/sync-agent-config.sh"],
+                cwd=source,
+                env=env,
+                check=True,
+            )
+            commit(source, "base")
+            sp.run([*git, "clone", "-q", source, local], env=env, check=True)
+            commit(local, "local")
+            commit(source, "remote")
+            (home / "bun").symlink_to("/usr/bin/true")
+            result = sp.run(
+                [sys.executable, "-B", hub.__file__],
+                env=env,
+                cwd=home,
+                text=True,
+                input=json.dumps({"hub": str(source)}),
+                capture_output=True,
+                check=False,
+            )
+            self.assertFalse((home / "synced").exists(), "sync ran with a diverged hub")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("fast-forward", result.stderr)
+
     def test_discovery_and_trust_after_copy(self):
         with tempfile.TemporaryDirectory() as folder, patch("hub.run") as mise:
             home = Path(folder).resolve()
@@ -30,10 +77,14 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(list(hub.checkouts(home)), [project])
             hub.trust(home, set(hub.checkouts(home)))
             sp.run(["git", "init", "-q", new], check=True, env=env)
-            repos = set(hub.checkouts(home))
+            (new / "mise.toml").touch()
+            (new / "broken/.git").mkdir(parents=True)
+            with patch("sys.stderr", new_callable=io.StringIO) as warning:
+                repos = set(hub.checkouts(home))
+                self.assertIn("broken", warning.getvalue())
             self.assertEqual(repos, {new, project})
             hub.trust(home, repos)
-            mise.assert_any_call("mise", "trust", str(new))
+            mise.assert_called_once_with("mise", "trust", str(new))
             claude = home / ".claude.json"
             pi = home / ".pi/agent/trust.json"
             agy = home / ".gemini/antigravity-cli/settings.json"
@@ -85,6 +136,27 @@ class InstallTest(unittest.TestCase):
             path = (home / ".config/environment.d/90-bench.conf").read_text()
             self.assertIn(str(home / ".local/share/mise/shims"), path)
             self.assertIn(str(services.HERE.parent / "bin"), path)
+
+    def test_limine_visible_entries(self):
+        menu = "default_entry: 3\n/+Expanded\n  //Linux\n/Closed\n  //Hidden\n/Other\n"
+        with patch("sys.stdout", new_callable=io.StringIO) as notice:
+            self.assertTrue(system.limine(menu, 2).startswith("default_entry: 2\n"))
+            self.assertIn("3", notice.getvalue())
+        for entry in (1, 3, 5):
+            with self.assertRaises(SystemExit):
+                system.limine(menu, entry)
+
+    def test_bad_sshd_config_rolls_back(self):
+        with tempfile.TemporaryDirectory() as folder, patch("system.output") as check:
+            path = Path(folder) / "key.conf"
+            check.side_effect = sp.CalledProcessError(1, ["sshd", "-T"])
+            with self.assertRaises(SystemExit):
+                system.install_ssh(path, "new")
+            self.assertFalse(path.exists())
+            path.write_text("original")
+            with self.assertRaises(SystemExit):
+                system.install_ssh(path, "new")
+            self.assertEqual(path.read_text(), "original")
 
     def test_system(self):
         before = "etc/ufw/before.rules"

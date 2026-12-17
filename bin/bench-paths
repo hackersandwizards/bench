@@ -168,6 +168,7 @@ text|codex,Codex|$HOME/.codex|{config.toml,.codex-global-state.json,external_age
 sqlite|codex,Codex|$HOME/.codex|state_*.sqlite threads.cwd project_roots.path
 sqlite|codex,Codex|$HOME/.codex/sqlite|codex-dev.db local_thread_catalog.cwd
 sqlite|zed|$AS/Zed/db|*/db.sqlite workspaces.paths workspaces.identity_paths trusted_worktrees.absolute_path sidebar_threads.folder_paths sidebar_threads.main_worktree_paths editors.buffer_path kv_store.value
+text|pi|$HOME/.pi/agent/trust.json|
 text|Antigravity|$HOME/.gemini/projects.json|
 text|Antigravity|$HOME/.gemini/trustedFolders.json|
 text|Antigravity|$HOME/.gemini/antigravity-cli/settings.json|

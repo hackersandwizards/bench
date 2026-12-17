@@ -162,11 +162,6 @@ ok 'Linux tool setup complete'
 
 settings="$REPO_ROOT/.bench-linux"
 if [[ -f $settings ]]; then
-  case "$(hooks_path)" in
-    '<unset>') git -C "$REPO_ROOT" config core.hooksPath .githooks ;;
-    .githooks) ;;
-    *) abort 'Review the custom Git hooks in the bench checkout before switching to .githooks.' ;;
-  esac
   system=$(jaq -r '.system' "$settings")
   if [[ $system == true ]]; then
     step 'System policy'
