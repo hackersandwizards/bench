@@ -212,14 +212,64 @@ else
 fi
 
 echo
-echo "=== Git auth ==="
-for tool in gh glab; do
-  if "$tool" auth status >/dev/null 2>&1; then
-    ok "$tool auth ok"
+echo "=== Logins ==="
+login_status() {
+  local label=$1 remedy=$2
+  shift 2
+  if "$@" </dev/null >/dev/null 2>&1; then
+    ok "$label signed in"
   else
-    warn "$tool auth not configured"
+    warn "$label not signed in — run: $remedy"
   fi
+}
+
+checkout_ssh_hosts() {
+  local marker url slug
+  [[ -d $HOME/dev ]] || return 0
+  while IFS= read -r -d '' marker; do
+    while read -r _ url; do
+      slug=$(repo_slug "$url")
+      case ${slug%%/*} in github.com|gitlab.com) printf '%s\n' "${slug%%/*}" ;; esac
+    done < <(git -C "${marker%/.git}" config --local --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null)
+  done < <(find "$HOME/dev" \( -name .git -print0 -o -name node_modules \) -prune 2>/dev/null)
+}
+
+ssh_login_status() {
+  local host=$1 out rc=0
+  out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=5 -o ConnectionAttempts=1 \
+    -o StrictHostKeyChecking=yes -o ControlPath=none -o AddKeysToAgent=no \
+    -o UpdateHostKeys=no "git@$host" </dev/null 2>&1) || rc=$?
+  # GitHub authenticates but deliberately returns 1 because it does not offer a shell.
+  if [[ $rc == 0 || ( $host == github.com && $rc == 1 && $out == *'successfully authenticated'* ) ]]; then
+    ok "SSH $host signed in"
+  elif [[ $out == *'Permission denied (publickey)'* && -s $HOME/.ssh/id_ed25519.pub ]]; then
+    local tool=gh
+    [[ $host != gitlab.com ]] || tool=glab
+    warn "SSH $host key not accepted — run: $tool ssh-key add ~/.ssh/id_ed25519.pub --title bench"
+  else
+    warn "SSH $host not verified — run: ssh -T git@$host"
+  fi
+}
+
+t3_connect_status() {
+  local state
+  state=$(t3 connect status --json) || return 1
+  jaq -e '.authenticated == true and .linked == true' <<< "$state"
+}
+
+login_status gh 'gh auth login --web' gh auth status --hostname github.com
+login_status glab 'glab auth login --hostname gitlab.com' glab auth status --hostname gitlab.com
+if [[ -d $HOME/dev ]]; then
+  while IFS= read -r host; do ssh_login_status "$host"; done < <(checkout_ssh_hosts | sort -u)
+fi
+login_status Claude 'claude auth login' claude auth status
+login_status Codex 'codex login --device-auth' codex login status
+for provider in anthropic openai-codex; do
+  login_status "pi ($provider)" "pi auth login $provider" pi auth check --no-refresh --provider "$provider"
 done
+login_status agy 'agy login --no-browser' agy login --status
+login_status gws 'gws auth login' gws auth status
+login_status 'T3 Connect' 't3 connect --headless' t3_connect_status
 
 echo
 echo "=== Startup ==="

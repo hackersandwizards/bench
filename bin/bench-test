@@ -1227,6 +1227,21 @@ out=$(doctor_caches)
 assert_ok "doctor warns on unparsable TOML" grep -q '⚠.*/config.toml .*cannot be read or parsed' <<<"$out"
 assert_fail "parse errors never display the original input" grep -qE 'DOCTOR_TEST_SECRET|SENTINEL_VALUE' <<<"$out"
 unset -f doctor_caches
+
+step "bench-doctor login status"
+tdir=$(mktemp -d)
+mkdir -p "$tdir/bin" "$tdir/home"
+printf '#!/bin/sh\n[ "$*" = "auth status --hostname github.com" ] && echo STATUS_SENTINEL\n' > "$tdir/bin/gh"
+printf '#!/bin/sh\nexit 1\n' > "$tdir/bin/glab"
+chmod +x "$tdir/bin/gh" "$tdir/bin/glab"
+out=$(HOME="$tdir/home" bash -c "
+  . '$REPO_ROOT/bin/_lib.sh'
+  export PATH='$tdir/bin'
+  $(awk '/^echo "=== (Git auth|Logins) ==="/ { show=1 } show && /^echo "=== Startup ==="/ { exit } show' "$REPO_ROOT/bin/bench-doctor")")
+assert_eq "doctor reports a standing login without showing status output" $'\033[32m✓\033[0m gh signed in' \
+  "$(grep -E ' gh |STATUS_SENTINEL' <<<"$out" || :)"
+assert_ok "doctor gives the login command for a missing login" grep -qF 'glab not signed in — run: glab auth login --hostname gitlab.com' <<<"$out"
+rm -rf "$tdir"
 rm -rf "$tdir"
 
 if [[ $OSTYPE == linux* ]]; then

@@ -47,7 +47,7 @@ If no standard SSH identity exists, it makes an Ed25519 key with no passphrase. 
 
 ## Daily use
 
-- `bench-doctor`: verify the machine setup.
+- `bench-doctor`: verify the machine setup and see the sign-in command for any missing login. It checks SSH only for GitHub or GitLab remotes it finds under `~/dev`.
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow.
 - `bench-clean` (`cleanup`) on macOS clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.
 - `bench-export`: on macOS, check the Brewfile, update `docs/` snapshots and sync `home/` from `$HOME`. On Linux, print the package, mise and Bun inventories without writing snapshots.
