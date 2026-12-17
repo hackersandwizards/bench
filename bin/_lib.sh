@@ -121,9 +121,21 @@ hooks_path() {
   git -C "$REPO_ROOT" config core.hooksPath 2>/dev/null || echo "<unset>"
 }
 
-# Every file tracked under home/ but Stow's own ignore list, relative to $HOME,
-# one per line. Empty outside a git clone.
-stow_files() { git -C "$REPO_ROOT" ls-files -- home ':!home/.stow-local-ignore' 2>/dev/null | sed 's|^home/||'; }
+stow_platform() {
+  if [[ $OSTYPE == darwin* ]]; then echo macos; else echo linux; fi
+}
+
+# One target-relative path per tracked file; omit Stow's ignore list.
+stow_files() {
+  local package="${1:-home}"
+  git -C "$REPO_ROOT" ls-files -- "$package" ":!$package/.stow-local-ignore" | cut -c "$((${#package} + 2))-"
+}
+
+stow_home() {
+  # A folded ~/.config would let tools write local files into the public repo.
+  stow --dir="$REPO_ROOT" --target="$HOME" --no-folding --restow home &&
+    stow --dir="$REPO_ROOT/$(stow_platform)" --target="$HOME" --no-folding --restow home
+}
 
 # docs/ snapshot parsers: each reads a snapshot file ($1) and emits one package
 # per line; the output feeds install.sh's replay_globals. Sourced from here so

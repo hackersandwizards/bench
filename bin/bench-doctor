@@ -106,22 +106,29 @@ done
 
 echo
 echo "=== Stow symlinks ==="
-[[ -n $(stow_files) ]] || warn "no files tracked under home/ — is $REPO_ROOT a git clone?"
-while IFS= read -r rel; do
-  if [[ -L "$HOME/$rel" && "$HOME/$rel" -ef "$REPO_ROOT/home/$rel" ]]; then
-    ok "$rel -> $(readlink "$HOME/$rel")"
-  elif [[ "$HOME/$rel" -ef "$REPO_ROOT/home/$rel" ]]; then
-    warn "$rel: its folder is a link into the repo — unfold it: stow --dir='$REPO_ROOT' --target='$HOME' --no-folding --restow home"
-  elif [[ -L "$HOME/$rel" ]]; then
-    warn "$rel: a link to $(readlink "$HOME/$rel"), not to this repo's file — re-run install.sh's Stow step"
-  elif [[ -e "$HOME/$rel" ]]; then
-    warn "$rel: real file (not Stow-managed)"
-  else
-    warn "$rel: missing"
+for package in home "$(stow_platform)/home"; do
+  rels=$(stow_files "$package")
+  if [[ -z "$rels" ]]; then
+    warn "no files tracked under $package/ — run bench-doctor from the Git checkout"
+    continue
   fi
-done < <(stow_files)
-untracked=$(git -C "$REPO_ROOT" ls-files -o -- home)
-[[ -z $untracked ]] || { warn "untracked files under home/ — move them out of the public repo:"; printf '%s\n' "$untracked" | indent; }
+  while IFS= read -r rel; do
+    if [[ -L "$HOME/$rel" && "$HOME/$rel" -ef "$REPO_ROOT/$package/$rel" ]]; then
+      ok "$rel -> $(readlink "$HOME/$rel")"
+    elif [[ "$HOME/$rel" -ef "$REPO_ROOT/$package/$rel" ]]; then
+      stow_dir="$REPO_ROOT/${package%home}"
+      warn "$rel: its folder is a link into the repo — unfold it: stow --dir='${stow_dir%/}' --target='$HOME' --no-folding --restow home"
+    elif [[ -L "$HOME/$rel" ]]; then
+      warn "$rel: a link to $(readlink "$HOME/$rel"), not to this repo's file — resolve the conflict before running bench-update"
+    elif [[ -e "$HOME/$rel" ]]; then
+      warn "$rel: real file (not Stow-managed) — move it aside before running bench-update"
+    else
+      warn "$rel: missing — run bench-update to link it"
+    fi
+  done <<<"$rels"
+done
+untracked=$(git -C "$REPO_ROOT" ls-files -o -- home "$(stow_platform)/home")
+[[ -z $untracked ]] || { warn "untracked Stow files — move them out of the public repo:"; printf '%s\n' "$untracked" | indent; }
 
 if [[ $OSTYPE == darwin* ]]; then
   # shellcheck source=macos/doctor.sh

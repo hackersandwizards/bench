@@ -43,7 +43,8 @@ docs/                 # Package + machine-state snapshots, replayed by install.s
 - Modern CLI tools: `eza` (ls), `bat` (cat), `fd` (find), `rg` (grep), `xh` (curl)
 - Internal paths use `$ZSH_SETTINGS_DIR` (set by `init.zsh` self-discovery, no hardcoded install location)
 - Global npm/bun packages preferred over system installs
-- Global mise tools live under `home/.config/mise/`; use project configs for Java, Go, and Rust. Homebrew supplies Python where a kept formula depends on it.
+- Shared global mise tools live in `home/.config/mise/config.toml`; platform additions live in each Stow overlay's `.config/mise/conf.d/`. Use project configs for Java, Go, and Rust. Homebrew supplies Python where a kept formula depends on it.
+- When editing the live Mac's Stow packages, restow `home/` and `macos/home/`, then verify the GitHub helper's origin with `git config --show-origin --get-all credential.https://github.com.helper`, the loaded files with `mise config ls`, and the CLI with `cd ~ && yt-dlp --version`. A fixture alone does not check the live links.
 - Keep Apple Silicon Homebrew paths in `macos/` and Mac snapshots in `docs/` (review). Intel Macs are not supported.
 
 ## Defaults ownership

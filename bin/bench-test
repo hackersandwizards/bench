@@ -324,10 +324,12 @@ step "install.sh Stow step"
 # Stow folds a target folder that does not exist yet into one link to home/,
 # and every tool then writes its config, tokens included, into this public repo.
 tdir=$(mktemp -d)
-stow_cmd=$(grep -oE '^ *if stow --dir=.* home;' "$REPO_ROOT/macos/install.sh" | sed 's/^ *if stow /stow -n -v /; s/;$//')
+mkdir -p "$tdir/home"
+overlay="$(stow_platform)/home"
+HOME="$tdir/home" stow_home
 assert_eq "an empty home gets one link per tracked file, never a folder link" \
-  "$( { stow_files; echo .gitconfig.platform; } | sort)" \
-  "$(HOME="$tdir/home" REPO_ROOT="$REPO_ROOT" bash -c "mkdir -p \"\$HOME\"; $stow_cmd" 2>&1 | sed -n 's/^LINK: \([^ ]*\) =>.*/\1/p' | sort)"
+  "$( { stow_files; stow_files "$overlay"; } | sort)" \
+  "$(cd "$tdir/home" && find . -type l | cut -c 3- | sort)"
 mkdir -p "$tdir/repo/home/.config/x" "$tdir/home/.config"
 echo keep > "$tdir/repo/home/.config/x/f"; echo foreign > "$tdir/home/.y"; echo keep > "$tdir/repo/home/.z"
 ln -s "$tdir/repo/home/.config/x" "$tdir/home/.config/x"
@@ -367,16 +369,57 @@ assert_fail "does not seed a config through a linked profile directory" test -e 
 unset -f pi_web_search_step
 rm -rf "$tdir"
 
-step "bench-doctor prints the command that unfolds a folded Stow folder"
+step "bench-doctor checks both Stow packages"
 tdir=$(mktemp -d)
 git init -q "$tdir/repo" && mkdir -p "$tdir/repo/home/.config/x" "$tdir/home/.config"
 echo keep > "$tdir/repo/home/.config/x/f" && git -C "$tdir/repo" add home
 ln -s ../../repo/home/.config/x "$tdir/home/.config/x"
+overlay=linux
+[[ $OSTYPE != darwin* ]] || overlay=macos
+mkdir -p "$tdir/repo/$overlay/home"
+echo platform > "$tdir/repo/$overlay/home/.gitconfig.platform"
+git -C "$tdir/repo" add -- "$overlay/home/.gitconfig.platform"
 out=$(HOME="$tdir/home" bash -c ". '$REPO_ROOT/bin/_lib.sh'; REPO_ROOT='$tdir/repo'
-  $(sed -n '/^echo "=== Stow symlinks ===/,/^done < <(stow_files)/p' "$REPO_ROOT/bin/bench-doctor")" 2>&1)
+  $(awk '/^echo "=== Stow symlinks ==="/ { show=1 } show && /^if \[\[ \$OSTYPE/ { exit } show' "$REPO_ROOT/bin/bench-doctor")" 2>&1)
+assert_ok "doctor names a missing platform Git config" grep -qF '.gitconfig.platform: missing' <<<"$out"
 bash -c "$(sed -n 's/.*unfold it: //p' <<<"$out")" >/dev/null 2>&1
 assert_ok "running it leaves a real folder holding a link per file" \
   test -d "$tdir/home/.config/x" -a ! -L "$tdir/home/.config/x" -a -L "$tdir/home/.config/x/f"
+rm -rf "$tdir"
+
+step "bench-update refreshes Stow before mise"
+tdir=$(mktemp -d)
+fixture_lib "$tdir/repo"
+cp "$REPO_ROOT/bin/bench-update" "$tdir/repo/bin/"
+mkdir -p "$tdir/repo/home" "$tdir/repo/$overlay/home" "$tdir/home" "$tdir/stub"
+git init -q "$tdir/repo"
+echo shared > "$tdir/repo/home/.shared"
+echo platform > "$tdir/repo/$overlay/home/.gitconfig.platform"
+git -C "$tdir/repo" add -- home "$overlay/home"
+cat > "$tdir/stub/mise" <<'SH'
+#!/bin/sh
+[ -L "$HOME/.shared" ] && [ -L "$HOME/.gitconfig.platform" ] || exit 1
+printf '%s\n' "$*" >> "$HOME/mise-calls"
+SH
+printf '#!/bin/sh\nexit 1\n' > "$tdir/stub/tool"
+chmod +x "$tdir/stub/"{mise,tool}
+for tool in brew pip pi npm; do ln -s tool "$tdir/stub/$tool"; done
+update_fixture() {
+  HOME="$tdir/home" PATH="$tdir/stub:$PATH" BENCH_OUTPUT=stream "$tdir/repo/bin/bench-update" 2>&1
+}
+update_fixture >/dev/null
+update_fixture >/dev/null
+assert_eq "mise runs only after both Stow packages are linked, even on a rerun" \
+  $'upgrade --prune\nprune --yes\nupgrade --prune\nprune --yes' "$(cat "$tdir/home/mise-calls" 2>/dev/null)"
+: > "$tdir/home/mise-calls"
+echo tracked > "$tdir/repo/$overlay/home/.conflict"
+git -C "$tdir/repo" add -- "$overlay/home/.conflict"
+echo local > "$tdir/home/.conflict"
+out=$(update_fixture)
+assert_ok "update names the Stow conflict, keeps the file and skips mise" \
+  bash -c 'grep -qF .conflict <<<"$1" && grep -qF "mise tools skipped" <<<"$1" && test ! -s "$2" && test "$(cat "$3")" = local' \
+  _ "$out" "$tdir/home/mise-calls" "$tdir/home/.conflict"
+unset -f update_fixture
 rm -rf "$tdir"
 
 if [[ $OSTYPE == darwin* ]]; then

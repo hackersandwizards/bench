@@ -18,7 +18,7 @@ The wizard can set Pi web searches to run without the Curator. It creates a priv
 
 static.adguard.com drops TLS handshakes on some routes, so the adguard cask download hangs. The wizard's `brew bundle` step works around it and pre-seeds brew's cache from AdGuard's adtidy.org mirror. A manual `brew bundle` run skips that workaround.
 
-The Stow step links the shared `home/` package and the Mac overlay `macos/home/`. On an existing Mac, rerun that step after updating bench to pick up the platform Git helpers and mise configs. When setting up Linux manually, Stow `home/` and `linux/home/` instead.
+The Stow step links the shared `home/` package and the Mac overlay `macos/home/`. On an existing machine, `bench-update` refreshes those links before updating mise. If Stow reports a conflict, move the named file aside yourself and rerun `bench-update`. When setting up Linux manually, Stow `home/` and `linux/home/` instead.
 
 ## Claude Code temp directory
 

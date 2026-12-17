@@ -149,17 +149,13 @@ elif ask "Symlink dotfiles in home/ to \$HOME via stow?"; then
   while IFS= read -r rel; do
     backup "$HOME/$rel"
   done <<<"$rels"
-  backup "$HOME/.gitconfig.platform" "$REPO_ROOT/macos/home"
+  while IFS= read -r rel; do
+    backup "$HOME/$rel" "$REPO_ROOT/macos/home"
+  done < <(stow_files macos/home)
   mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
   mkdir -p "$HOME/.ssh/control" && chmod 700 "$HOME/.ssh/control"
-  # --no-folding: a folded ~/.config would make every tool write its config,
-  # tokens included, into this public checkout.
-  if stow --dir="$REPO_ROOT" --target="$HOME" --no-folding --restow home; then
-    if stow --dir="$REPO_ROOT/macos" --target="$HOME" --no-folding --restow home; then
-      ok "Stow symlinks applied"
-    else
-      warn "Mac Stow package failed — resolve the conflict it names, then re-run this step"
-    fi
+  if stow_home; then
+    ok "Stow symlinks applied"
   else
     warn "stow failed — resolve the conflict it names, then re-run this step"
   fi

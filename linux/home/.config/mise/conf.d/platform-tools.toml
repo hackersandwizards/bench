@@ -1,4 +1,5 @@
 [tools]
+"pypi:claude-swap" = "latest"
 jaq = "latest"
 xh = "latest"
 pandoc = "latest"

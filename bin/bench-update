@@ -23,7 +23,15 @@ fi
 # versions an upgrade replaced; mise prune removes the ones a project pin installed
 # that no tracked config selects any more. A project that pins one again reinstalls it.
 _mise_upgrade() ( cd "$HOME" && mise upgrade --prune && mise prune --yes )
-have mise && run "mise tools" _mise_upgrade
+step "Stow dotfiles"
+if ! have stow; then
+  warn "stow is not installed — install it with the package manager; mise tools skipped"
+elif stow_home; then
+  ok "Shared and platform dotfiles linked"
+  have mise && run "mise tools" _mise_upgrade
+else
+  warn "Stow could not refresh dotfiles — resolve the conflict above and re-run bench-update; mise tools skipped"
+fi
 
 # No uv cache prune: same lock, same reason as bin/bench-clean gives for no uv cache clean.
 
