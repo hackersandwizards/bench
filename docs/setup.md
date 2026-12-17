@@ -1,6 +1,6 @@
 # Setup
 
-What `install.sh` does, and what it leaves to you. The install commands are in the [README](../README.md#install).
+What the Mac wizard does, and what it leaves to you. The install commands, and what `install.sh` does on Arch and CachyOS, are in the [README](../README.md#install).
 
 ## What the wizard does
 
@@ -18,13 +18,13 @@ The wizard can set Pi web searches to run without the Curator. It creates a priv
 
 static.adguard.com drops TLS handshakes on some routes, so the adguard cask download hangs. The wizard's `brew bundle` step works around it and pre-seeds brew's cache from AdGuard's adtidy.org mirror. A manual `brew bundle` run skips that workaround.
 
-The Stow step links the shared `home/` package and the Mac overlay `macos/home/`. On an existing machine, `bench-update` refreshes those links before updating mise. If Stow reports a conflict, move the named file aside yourself and rerun `bench-update`. When setting up Linux manually, Stow `home/` and `linux/home/` instead.
+The Stow step links the shared `home/` package and the Mac overlay `macos/home/`. On an existing machine, `bench-update` refreshes those links before updating mise. If Stow reports a conflict, move the named file aside yourself and rerun `bench-update`. On Linux, `install.sh` links `home/` and `linux/home/` instead.
 
 ## Claude Code temp directory
 
 Bench exports `CLAUDE_CODE_TMPDIR` to `$HOME/Library/Caches/claude-code-tmp` on macOS and to `${XDG_CACHE_HOME:-$HOME/.cache}/claude-code-tmp` on Linux. Create the directory with `mkdir -p "$CLAUDE_CODE_TMPDIR"` from a new bench shell.
 
-The T3 service does not read `exports.zsh`. Run `printenv CLAUDE_CODE_TMPDIR` and set `CLAUDE_CODE_TMPDIR=<absolute path>` in `~/.t3/service.env` to that value before starting the service. Write the full path, not a variable reference. Do not set a second value in Claude Code's `settings.json`: it overrides the process environment.
+The T3 service does not read `exports.zsh`. With services enabled in `.bench-linux`, the Linux `install.sh` writes this value. Otherwise run `printenv CLAUDE_CODE_TMPDIR` and set `CLAUDE_CODE_TMPDIR=<absolute path>` in `~/.t3/service.env` to that value before starting the service. Write the full path, not a variable reference. Do not set a second value in Claude Code's `settings.json`: it overrides the process environment.
 
 ## After the wizard
 

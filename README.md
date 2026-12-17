@@ -1,6 +1,6 @@
 # bench
 
-The machine setup of hackers&wizards for Apple Silicon Macs: an install wizard that installs our Brewfile and links our zsh, Ghostty, Starship and fzf configuration, and the `bench-*` commands that keep a machine current. It is our own setup, published as it is, not a general dotfiles framework. Intel Macs are not supported.
+The machine setup of hackers&wizards, in three parts: the shared core at the root (zsh, Stow dotfiles, mise and the `bench-*` commands that keep a machine current), the install wizard for Apple Silicon Macs in `macos/`, and the installer for Arch and CachyOS in `linux/`. It is our own setup, published as it is, not a general dotfiles framework. Intel Macs and Debian are not supported.
 
 > [!CAUTION]
 > **Highly opinionated. Don't install blindly.** The wizard installs CLI packages, apps (Ghostty, browsers, editors, Office, Slack) and Mac App Store apps from the [Brewfile](Brewfile), symlinks `home/` into `$HOME`, appends a line to `~/.zshrc` and links the Ghostty config. Walk through the files, with an AI agent if you like, before you run `install.sh`.
@@ -9,6 +9,8 @@ The machine setup of hackers&wizards for Apple Silicon Macs: an install wizard t
 | --- | --- |
 | See what gets installed | [Brewfile](Brewfile), [docs/setup.md](docs/setup.md) |
 | Set up a new Mac | [Before you start](#before-you-start), then [Install](#install) |
+| Set up an Arch or CachyOS machine | [Linux tools](#linux-tools-arch-and-cachyos) |
+| Move your checkouts to another machine | [Move to another machine](#move-to-another-machine) |
 | Finish what the wizard leaves to you | [docs/setup.md](docs/setup.md#after-the-wizard) |
 | Keep a machine current, move a folder, capture a setting | [Daily use](#daily-use) |
 | Transcribe a recording with T3 Code's Parakeet Ultra | [docs/transcription.md](docs/transcription.md) |
@@ -39,7 +41,13 @@ The Dock, Finder sidebar and Moom steps replace your own layout with the snapsho
 
 ### Linux tools (Arch and CachyOS)
 
-Run `./install.sh --git-name 'Your Name' --git-email 'you@example.com'` from the checkout as your regular user. Omit the arguments if `~/.gitconfig.local` already has `user.name` and `user.email`. Debian setup is not implemented.
+Clone as above, then run as your regular user:
+
+```bash
+./install.sh --git-name 'Your Name' --git-email 'you@example.com'
+```
+
+Omit the arguments if `~/.gitconfig.local` already has `user.name` and `user.email`.
 
 The tools step needs passwordless `sudo` only for `pacman`. If a package is missing, it runs a full system upgrade with the install to avoid a partial Arch upgrade. It links the shared dotfiles and Linux overlay, installs mise tools and selected Bun globals from `docs/buns.txt`, and uses the official [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) and [T3 Code](https://t3.codes/docs/install) installers. It adds PATH entries to `~/.profile` and sources bench from `~/.zshrc`.
 
@@ -58,7 +66,6 @@ On both systems the final install step checks T3 maintenance schedules. If eithe
 ## Daily use
 
 - `bench-doctor`: verify the machine setup, see the sign-in command for any missing login, and check whether T3 maintenance tasks are present, missing or disabled. It checks SSH only for GitHub or GitLab remotes it finds under `~/dev`.
-- `bench-migrate plan`: preview a move from this machine using `.bench-migrate`. Run `bench-migrate --help` for the file format and steps.
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow.
 - `bench-clean` (`cleanup`) on macOS clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.
 - `bench-export`: on macOS, check the Brewfile, update `docs/` snapshots and sync `home/` from `$HOME`. On Linux, print the package, mise and Bun inventories without writing snapshots.
@@ -73,6 +80,16 @@ On both systems the final install step checks T3 maintenance schedules. If eithe
 In a terminal, `bench-update` and `bench-clean` show each step's result and duration, the tail of failed tool output, and the cleanup reports. They print the path to the full step log at the end, one file per command in `.bench-logs/` that its next run overwrites. With redirected stdout, tool output streams as it runs. Set `BENCH_OUTPUT=stream` or `BENCH_OUTPUT=quiet` to choose the mode explicitly. Use stream mode if an installer writes its prompt to stdout or stderr.
 
 The `update-bench` skill (`.claude/skills/update-bench/`) runs the daily loop of these commands and commits the refreshed snapshots. The `update-bench-daily` scheduled task fires it at 05:30, which is why `docs/` changes most days. On Linux the skill also runs `sudo pacman -Syu` and restarts the machine when the update needs it and no other T3 thread is running.
+
+### Move to another machine
+
+`bench-migrate` runs on the machine you move from and copies folders to an SSH alias from `~/.ssh/config`, here `my-linux-host`. Preview first; it writes nothing:
+
+```bash
+bench-migrate plan --target my-linux-host --folder '~/dev' '~/dev' default rw
+```
+
+For a standing list, write `target my-linux-host` and one tab-separated row per folder into `.bench-migrate` (ignored by Git) and run `bench-migrate plan` without flags. `bench-migrate --help` gives the file format and the steps after `plan`.
 
 ## Documentation
 

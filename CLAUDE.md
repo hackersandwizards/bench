@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Purpose
 
-Shared zsh, Stow dotfiles, mise, hooks and diagnostics for Apple Silicon Macs and Linux hosts. The Linux installer sets up tools on Arch and CachyOS.
+Machine setup in three parts: the shared core at the root (zsh, Stow dotfiles, mise, hooks, the `bench-*` commands), `macos/` for Apple Silicon Macs and `linux/` for Arch and CachyOS. `install.sh` picks the platform part; README describes what each does.
 
 ## Structure
 
@@ -27,7 +27,15 @@ macos/                # Mac wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.s
 macos/home/           # Mac Stow overlay: .gitconfig.platform uses absolute tool paths for launchd
 macos/calcopy/        # Swift EventKit helper; the signed bundle stays in .calcopy/
 macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
-linux/                # env.sh locates the Antidote clone; install.sh sets up tools via pacman
+linux/                # env.sh locates the Antidote clone; install.sh sets up tools via pacman, then runs the
+                      # three steps below when .bench-linux exists; packages-arch.txt (packages-debian.txt unused)
+linux/system.py       # Opt-in Arch policy from .bench-linux (SSH, ufw, boot, power, logging), run as root
+linux/services.py     # T3 and cswap user services, T3 Connect, LAN rule; writes ~/.t3/service.env from service.env.example
+linux/hub.py          # Clones the agent configuration hub into ~/.claude, syncs it, grants checkout trust
+linux/test_install.py # Python tests for the three steps above, run by bench-test
+linux/bin/bench-system-update  # Arch news gate, pacman -Syu and restart decision for update-bench
+.bench-linux.example  # Template for .bench-linux (untracked, per machine); keys in README
+.bench-migrate        # Untracked bench-migrate config: target host and tab-separated folder rows
 linux/home/           # Linux Stow overlay: .gitconfig.platform finds gh, glab, fd and zsh on PATH
 assets/               # Desktop wallpapers copied from the brand repository; origin and version in assets/SOURCE.txt
 fonts/                # Only fonts with verified redistribution rights (repo is public); free families come as Brewfile font casks
