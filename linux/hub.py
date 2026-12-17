@@ -1,0 +1,130 @@
+"""Install the configured agent hub and register physical checkout paths."""
+
+import json
+import os
+import subprocess as sp
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+from system import install, output, run
+
+
+def clone(hub, url):
+    if hub.is_symlink() or (hub / ".git").is_symlink():
+        sys.exit("Use a physical checkout for ~/.claude.")
+    if not (hub / ".git").exists():
+        # Claude can create runtime files before the first clone. A one-tree
+        # merge with an empty index refuses to overwrite an untracked file.
+        hub.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=hub.parent) as tmp:
+            run("git", "clone", "--no-checkout", "--", url, tmp)
+            admin = Path(tmp) / ".git"
+            run(
+                "git",
+                f"--git-dir={admin}",
+                f"--work-tree={hub}",
+                "read-tree",
+                "-m",
+                "-u",
+                "HEAD",
+            )
+            admin.rename(hub / ".git")
+    git = ("git", "-C", hub)
+    if output(*git, "config", "--local", "--get", "remote.origin.url") != url:
+        sys.exit(
+            "The ~/.claude origin differs from hub in .bench-linux. Check both before syncing."
+        )
+    hooks = sp.run(
+        [*git, "config", "--local", "--get", "core.hooksPath"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if hooks.stdout.strip() != ".githooks":
+        run(*git, "config", "--local", "core.hooksPath", ".githooks")
+
+
+def checkouts(home):
+    for root in (home / "dev", home / "opt"):
+        if not root.is_dir() or root.is_symlink():
+            continue
+        for folder, dirs, names in os.walk(root):
+            dirs[:] = [
+                d
+                for d in dirs
+                if d not in (".git", ".bench-migrate-backup", "node_modules")
+            ]
+            repo = Path(folder)
+            marker = repo / ".git"
+            if marker.is_symlink() or not (marker.is_dir() or ".git" in names):
+                continue
+            if Path(output("git", "-C", repo, "rev-parse", "--show-toplevel")) != repo:
+                sys.exit(f"Repair the checkout at {repo} before granting trust.")
+            yield repo
+
+
+def trust_codex(path, paths):
+    text = path.read_text() if path.exists() else ""
+    projects = tomllib.loads(text).get("projects", {})
+    for repo in paths:
+        if repo in projects:
+            if projects[repo].get("trust_level") != "trusted":
+                sys.exit(f"Review existing Codex trust for {repo} in {path}.")
+            continue
+        text += f'\n[projects.{json.dumps(repo, ensure_ascii=False)}]\ntrust_level = "trusted"\n'
+    tomllib.loads(text)
+    install(path, text, 0o600)
+
+
+def trust_json(path, paths, tool):
+    content = path.read_text() if path.exists() else "{}"
+    data = json.loads(content)
+    if tool == "agy":
+        trusted = data.setdefault("trustedWorkspaces", [])
+        trusted.extend(repo for repo in paths if repo not in trusted)
+    else:
+        for repo in paths:
+            if tool == "pi":
+                entry, key = data, repo
+            else:
+                entry = data.setdefault("projects", {}).setdefault(repo, {})
+                key = "hasTrustDialogAccepted"
+            if entry.get(key) is False:
+                sys.exit(f"Review existing {tool} trust for {repo} in {path}.")
+            entry[key] = True
+    if data != json.loads(content):
+        install(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", 0o600)
+
+
+def trust(home, repos):
+    paths = sorted(map(str, repos))
+    trust_codex(home / ".codex/config.toml", paths)
+    trust_json(home / ".pi/agent/trust.json", paths, "pi")
+    trust_json(home / ".gemini/antigravity-cli/settings.json", paths, "agy")
+    trust_json(home / ".claude.json", paths, "claude")
+    for path in [
+        home / ".claude/.claude.json",
+        *(home / ".claude-swap-backup/configs").glob("*.json"),
+    ]:
+        if path.exists():
+            trust_json(path, paths, "claude")
+    for repo in paths:
+        run("mise", "trust", repo)
+
+
+def main():
+    url = json.load(sys.stdin).get("hub")
+    if not url:
+        return
+    home = Path.home().resolve()
+    hub = home / ".claude"
+    clone(hub, url)
+    sp.run(["bun", "install", "--frozen-lockfile"], cwd=hub, check=True)
+    sp.run(["bash", "scripts/sync-agent-config.sh"], cwd=hub, check=True)
+    trust(home, {hub, Path(__file__).resolve().parents[1], *checkouts(home)})
+
+
+if __name__ == "__main__":
+    main()

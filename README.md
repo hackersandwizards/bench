@@ -51,6 +51,8 @@ Set `no_sleep` to block suspend or `headless` to boot without a desktop. Set `wi
 
 To enable services, set both `t3_account` (verified email) and `lan` (private IPv4 subnet in CIDR notation). This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. The LAN gets TCP port 3773. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
 
+After signing in to Git, set `hub` to the URL of your trusted agent configuration repository. The installer clones it into `~/.claude`, installs its locked Bun dependencies and Git hooks, then runs its `scripts/sync-agent-config.sh`. That script can commit and push changes. Run with agents idle. Only enable this if you trust every checkout under `~/dev` and `~/opt`: the installer grants project trust to those checkouts, bench and the hub. Run `./install.sh` again after copying repositories.
+
 ## Daily use
 
 - `bench-doctor`: verify the machine setup and see the sign-in command for any missing login. It checks SSH only for GitHub or GitLab remotes it finds under `~/dev`.

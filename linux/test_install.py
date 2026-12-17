@@ -1,16 +1,62 @@
+import json
 import os
 import socket
+import subprocess as sp
 import tempfile
+import tomllib
 import unittest
 from ipaddress import IPv4Address
 from pathlib import Path
 from unittest.mock import patch
 
+import hub
 import services
 import system
 
 
 class InstallTest(unittest.TestCase):
+    def test_discovery_and_trust_after_copy(self):
+        with tempfile.TemporaryDirectory() as folder, patch("hub.run") as mise:
+            home = Path(folder).resolve()
+            project = home / 'dev/a "project"'
+            new = home / "opt/second"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            for repo in (project, project / "node_modules/ignored"):
+                sp.run(["git", "init", "-q", repo], check=True, env=env)
+            (home / "dev/link").symlink_to(project)
+            code = home / ".codex/config.toml"
+            code.parent.mkdir()
+            code.write_text("# custom\nmodel = 'existing'\n")
+            self.assertEqual(list(hub.checkouts(home)), [project])
+            hub.trust(home, set(hub.checkouts(home)))
+            sp.run(["git", "init", "-q", new], check=True, env=env)
+            repos = set(hub.checkouts(home))
+            self.assertEqual(repos, {new, project})
+            hub.trust(home, repos)
+            mise.assert_any_call("mise", "trust", str(new))
+            claude = home / ".claude.json"
+            pi = home / ".pi/agent/trust.json"
+            agy = home / ".gemini/antigravity-cli/settings.json"
+            files = [code, claude, pi, agy]
+            stamps = [p.stat().st_mtime_ns for p in files]
+            hub.trust(home, repos)
+            self.assertEqual(stamps, [p.stat().st_mtime_ns for p in files])
+            self.assertTrue(code.read_text().startswith("# custom\n"))
+            for key in map(str, repos):
+                self.assertEqual(
+                    tomllib.loads(code.read_text())["projects"][key]["trust_level"],
+                    "trusted",
+                )
+                self.assertTrue(
+                    json.loads(claude.read_text())["projects"][key][
+                        "hasTrustDialogAccepted"
+                    ]
+                )
+                self.assertTrue(json.loads(pi.read_text())[key])
+                self.assertEqual(
+                    json.loads(agy.read_text())["trustedWorkspaces"].count(key), 1
+                )
+
     def test_pending_link_is_not_replaced(self):
         with patch("services.sp.run") as run:
             run.return_value.returncode = 0

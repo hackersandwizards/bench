@@ -162,6 +162,11 @@ ok 'Linux tool setup complete'
 
 settings="$REPO_ROOT/.bench-linux"
 if [[ -f $settings ]]; then
+  case "$(hooks_path)" in
+    '<unset>') git -C "$REPO_ROOT" config core.hooksPath .githooks ;;
+    .githooks) ;;
+    *) abort 'Review the custom Git hooks in the bench checkout before switching to .githooks.' ;;
+  esac
   system=$(jaq -r '.system' "$settings")
   if [[ $system == true ]]; then
     step 'System policy'
@@ -170,4 +175,5 @@ if [[ -f $settings ]]; then
     jaq '.' "$settings" | sudo -n /usr/bin/python -I "$REPO_ROOT/linux/system.py"
   fi
   /usr/bin/python -B "$REPO_ROOT/linux/services.py" < "$settings"
+  /usr/bin/python -B "$REPO_ROOT/linux/hub.py" < "$settings"
 fi
