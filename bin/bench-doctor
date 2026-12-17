@@ -79,6 +79,14 @@ else
   fi
 fi
 
+if [[ -z "${CLAUDE_CODE_TMPDIR:-}" ]]; then
+  warn 'CLAUDE_CODE_TMPDIR is unset — open a new shell that sources bench init.zsh'
+elif [[ ! -d "$CLAUDE_CODE_TMPDIR" ]]; then
+  warn "CLAUDE_CODE_TMPDIR folder is missing — run mkdir -p \"\$CLAUDE_CODE_TMPDIR\""
+else
+  ok "CLAUDE_CODE_TMPDIR is set and exists"
+fi
+
 check_runtime_caches
 
 echo

@@ -20,6 +20,12 @@ static.adguard.com drops TLS handshakes on some routes, so the adguard cask down
 
 The Stow step links the shared `home/` package and the Mac overlay `macos/home/`. On an existing Mac, rerun that step after updating bench to pick up the platform Git helpers and mise configs. When setting up Linux manually, Stow `home/` and `linux/home/` instead.
 
+## Claude Code temp directory
+
+Bench exports `CLAUDE_CODE_TMPDIR` to `$HOME/Library/Caches/claude-code-tmp` on macOS and to `${XDG_CACHE_HOME:-$HOME/.cache}/claude-code-tmp` on Linux. Create the directory with `mkdir -p "$CLAUDE_CODE_TMPDIR"` from a new bench shell.
+
+The T3 service does not read `exports.zsh`. Run `printenv CLAUDE_CODE_TMPDIR` and set `CLAUDE_CODE_TMPDIR=<absolute path>` in `~/.t3/service.env` to that value before starting the service. Write the full path, not a variable reference. Do not set a second value in Claude Code's `settings.json`: it overrides the process environment.
+
 ## After the wizard
 
 `install.sh` replays everything scriptable. These need a human: interactive logins and UI state macOS exposes no API for. Work through them once after the wizard:

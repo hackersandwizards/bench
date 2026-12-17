@@ -12,7 +12,12 @@ set -u
 # signal says finished; a process, record or open-file signal it cannot read stops the whole run
 # with a warn, and an entry whose age it cannot read is kept. Other top-level entries are left alone.
 sweep_cc_tmp() {  # sweep_cc_tmp [--dry-run]
-  local dry="${1:-}" days=14 root base="$HOME/Library/Caches/claude-code-tmp"
+  local dry="${1:-}" days=14 root base
+  if [[ $OSTYPE == darwin* ]]; then
+    base="${CLAUDE_CODE_TMPDIR:-$HOME/Library/Caches/claude-code-tmp}"
+  else
+    base="${CLAUDE_CODE_TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-code-tmp}"
+  fi
   local rec line pid start sid ver now running live="|" pids="|" versions="|" open
   local uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
   root="$base/claude-$UID"

@@ -594,6 +594,24 @@ assert_eq "entries left as they were" $'dev/here https://example.invalid/here.gi
 unset -f repos_block
 rm -rf "$tdir"
 
+step "Claude temp location"
+tdir=$(mktemp -d)
+for entry in exports.zsh macos linux; do ln -s "$REPO_ROOT/$entry" "$tdir/$entry"; done
+for os in darwin linux; do
+  case "$os" in
+    darwin) expected='/fixture/Library/Caches/claude-code-tmp' ;;
+    linux) expected='/fixture/cache/claude-code-tmp' ;;
+  esac
+  assert_eq "shell exports Claude temp location on $os" "$expected" \
+    "$(env -u CLAUDE_CODE_TMPDIR HOME=/fixture XDG_CACHE_HOME=/fixture/cache \
+      ZSH_SETTINGS_DIR="$tdir" zsh -fc 'OSTYPE=$1; source "$ZSH_SETTINGS_DIR/exports.zsh"; printenv CLAUDE_CODE_TMPDIR' _ "$os")"
+done
+assert_eq "Linux uses the default cache directory without XDG_CACHE_HOME" '/fixture/.cache/claude-code-tmp' \
+  "$(env -u XDG_CACHE_HOME -u CLAUDE_CODE_TMPDIR HOME=/fixture \
+    ZSH_SETTINGS_DIR="$tdir" zsh -fc 'OSTYPE=linux; source "$ZSH_SETTINGS_DIR/exports.zsh"; printenv CLAUDE_CODE_TMPDIR')"
+rm -rf "$tdir"
+unset CLAUDE_CODE_TMPDIR XDG_CACHE_HOME
+
 step "Claude temp sweep removes only finished sessions"
 tdir=$(mktemp -d)
 home="$tdir/home" root="$home/Library/Caches/claude-code-tmp/claude-$(id -u)" stub="$tdir/stub"

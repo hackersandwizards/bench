@@ -2,8 +2,10 @@
 # `mise activate` from init.zsh on top.
 if [[ $OSTYPE == darwin* ]]; then
   source "$ZSH_SETTINGS_DIR/macos/exports.zsh"
+  export CLAUDE_CODE_TMPDIR="$HOME/Library/Caches/claude-code-tmp"
 else
   source "$ZSH_SETTINGS_DIR/linux/env.sh"
+  export CLAUDE_CODE_TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-code-tmp"
   path=("$HOME/.t3/bin" "${path[@]}")
 fi
 path=("$ZSH_SETTINGS_DIR/bin" "$HOME/.local/bin" "$HOME/.local/share/mise/shims" "${path[@]}")
