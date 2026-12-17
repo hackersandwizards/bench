@@ -1346,6 +1346,43 @@ assert_ok "doctor gives the login command for a missing login" grep -qF 'glab no
 assert_ok "doctor rejects a successful gws probe with no token" grep -qF 'gws not signed in — run: gws auth login' <<<"$out"
 assert_ok "doctor accepts a JSON probe that reports a login" grep -qF 'T3 Connect signed in' <<<"$out"
 assert_ok "doctor names a missing CLI instead of its login" grep -qF 'Codex not installed' <<<"$out"
+
+step "T3 maintenance schedule checks and setup handoff"
+t3_home="$tdir/t3 home"
+mkdir -p "$t3_home/userdata" "$tdir/home/.claude/schedules" "$tdir/home/.claude/skills/schedules"
+printf 'fixture\n' > "$tdir/home/.claude/skills/schedules/SKILL.md"
+schedule_db="$t3_home/userdata/statev2.sqlite"
+sqlite3 "$schedule_db" "CREATE TABLE scheduled_tasks(prompt TEXT, enabled INTEGER);
+  INSERT INTO scheduled_tasks VALUES ('Scheduled run update-bench-daily: Read the file.', 1),
+    ('Scheduled run cleanup-bench-weekly: Read the file.', 1);"
+for name in update-bench-daily cleanup-bench-weekly; do
+  printf 'fixture\n' > "$tdir/home/.claude/schedules/$name.md"
+done
+printf '#!/bin/sh\nprintf "%%s\\n" "$@"; /bin/cat\n' > "$tdir/bin/t3"
+ln -s "$(command -v sqlite3)" "$tdir/bin/sqlite3"
+schedule_fixture() {
+  local -x HOME="$tdir/home" T3CODE_HOME="$t3_home" PATH="$tdir/bin"
+  check_bench_schedules "$@"
+}
+out=$(schedule_fixture)
+assert_eq "doctor marks both enabled tasks present" 2 "$(grep -c '✓.* present$' <<<"$out")"
+assert_fail "installer need not start a thread when both tasks exist" grep -qF 'thread started' <<<"$(schedule_fixture install)"
+sqlite3 "$schedule_db" "DELETE FROM scheduled_tasks WHERE prompt GLOB 'Scheduled run cleanup-bench-weekly:*';
+  INSERT INTO scheduled_tasks VALUES ('Scheduled run cleanup-bench-weekly-extra: Not the task.', 1);"
+out=$(schedule_fixture)
+assert_ok "doctor still sees the daily task" grep -qF 'update-bench-daily present' <<<"$out"
+assert_ok "doctor reports the missing weekly task despite a similar prompt" grep -qF 'cleanup-bench-weekly missing' <<<"$out"
+out=$(schedule_fixture install)
+assert_ok "installer starts a T3 thread for the missing weekly task" grep -qF 'thread started' <<<"$out"
+assert_ok "setup thread receives only the missing task" grep -qxF 'Missing: cleanup-bench-weekly' <<<"$out"
+sqlite3 "$schedule_db" "INSERT INTO scheduled_tasks VALUES ('Scheduled run cleanup-bench-weekly: Read the file.', 0);"
+out=$(schedule_fixture install)
+assert_ok "installer reports a disabled task" grep -qF 'cleanup-bench-weekly disabled' <<<"$out"
+assert_fail "installer leaves a disabled task alone" grep -qF 'thread started' <<<"$out"
+sqlite3 "$schedule_db" 'DROP TABLE scheduled_tasks;'
+out=$(schedule_fixture install)
+assert_ok "installer distinguishes an unreadable schedule schema" grep -qF 'Cannot check T3 maintenance schedules' <<<"$out"
+assert_fail "an unreadable schedule schema never triggers setup" grep -qF 'thread started' <<<"$out"
 rm -rf "$tdir"
 
 if [[ $OSTYPE == linux* ]]; then

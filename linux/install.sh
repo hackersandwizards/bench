@@ -177,3 +177,6 @@ if [[ -f $settings ]]; then
   /usr/bin/python -B "$REPO_ROOT/linux/services.py" < "$settings"
   /usr/bin/python -B "$REPO_ROOT/linux/hub.py" < "$settings"
 fi
+
+step 'Set up T3 maintenance schedules'
+check_bench_schedules install

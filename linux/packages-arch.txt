@@ -4,6 +4,7 @@ git-lfs
 curl
 openssh
 python
+sqlite
 jq
 ufw
 smartmontools

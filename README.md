@@ -31,7 +31,7 @@ cd ~/dev/hackersandwizards/internal/bench
 ./install.sh
 ```
 
-`install.sh` selects the installer with `uname`. On a Mac the wizard asks before every step and can be re-run. It ends on `Done` with a recap of any warnings. Open a new terminal, then run `bench-doctor`: it checks that everything is wired up. Then work through [After the wizard](docs/setup.md#after-the-wizard).
+`install.sh` selects the installer with `uname`. On a Mac the wizard asks before changing your settings and can be re-run. It ends on `Done` with a recap of any warnings. Open a new terminal, then run `bench-doctor`: it checks that everything is wired up. Then work through [After the wizard](docs/setup.md#after-the-wizard).
 
 `./macos.sh` sets about 60 macOS system defaults and the default apps; the wizard offers it as one of its steps. Its trackpad and keyboard defaults apply after a logout.
 
@@ -53,9 +53,11 @@ To enable services, set both `t3_account` (verified email) and `lan` (private IP
 
 After signing in to Git, set `hub` to the URL of your trusted agent configuration repository. The installer clones it into `~/.claude`, installs its locked Bun dependencies and Git hooks, then runs its `scripts/sync-agent-config.sh`. That script can commit and push changes. Run with agents idle. Only enable this if you trust every checkout under `~/dev` and `~/opt`: the installer grants project trust to those checkouts, bench and the hub. Run `./install.sh` again after copying repositories.
 
+On both systems the final install step checks T3 maintenance schedules. If either task is missing, it starts a setup thread in the running T3 Code environment. That requires the bench project, an authenticated Claude provider, and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched.
+
 ## Daily use
 
-- `bench-doctor`: verify the machine setup and see the sign-in command for any missing login. It checks SSH only for GitHub or GitLab remotes it finds under `~/dev`.
+- `bench-doctor`: verify the machine setup, see the sign-in command for any missing login, and check whether T3 maintenance tasks are present, missing or disabled. It checks SSH only for GitHub or GitLab remotes it finds under `~/dev`.
 - `bench-migrate plan`: preview a move from this machine using `.bench-migrate`. Run `bench-migrate --help` for the file format and steps.
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow.
 - `bench-clean` (`cleanup`) on macOS clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.

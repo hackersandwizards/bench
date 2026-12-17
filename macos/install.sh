@@ -606,6 +606,9 @@ else
   skip "Skipped CalCopy — run 'calcopy ask' later"
 fi
 
+istep "Set up T3 maintenance schedules"
+check_bench_schedules install
+
 step "Optional next steps"
 echo "  • Run 'bench-doctor' to verify the install"
 echo "  • Run 'bench-export' to check the Brewfile and refresh the docs/ snapshots"

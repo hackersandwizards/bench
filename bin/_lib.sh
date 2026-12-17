@@ -103,6 +103,66 @@ maintenance_report() {
   "$@"
 }
 
+check_bench_schedules() {
+  local mode=${1:-report} t3_home=${T3CODE_HOME:-$HOME/.t3}
+  local db rows name status missing_schedules=() thread prompt
+  db="$t3_home/userdata/statev2.sqlite"
+  local remedy='check Settings > Scheduled tasks in T3 Code, then re-run install.sh'
+  # T3 has no scheduled-task CLI. Read only the two statuses from the local server's WAL-aware store.
+  if [[ ! -r $db ]] || ! rows=$(sqlite3 -batch -readonly -init /dev/null -list -separator '|' "$db" "
+    WITH expected(name) AS (VALUES ('update-bench-daily'), ('cleanup-bench-weekly'))
+    SELECT name, CASE MAX(enabled) WHEN 1 THEN 'present' WHEN 0 THEN 'disabled' ELSE 'missing' END
+    FROM expected LEFT JOIN scheduled_tasks ON prompt GLOB ('Scheduled run ' || name || ':*')
+    GROUP BY name ORDER BY name;" 2>/dev/null); then
+    warn "Cannot check T3 maintenance schedules — $remedy"
+    return
+  fi
+  while IFS='|' read -r name status; do
+    case "$status" in
+      present) ok "$name present" ;;
+      disabled) warn "$name disabled — review it in T3 Code Settings > Scheduled tasks" ;;
+      missing)
+        if [[ $mode == install ]]; then skip "$name missing"
+        else warn "$name missing — run install.sh to start schedule setup"; fi
+        missing_schedules+=("$name") ;;
+    esac
+  done <<< "$rows"
+  if [[ $mode != install ]] || (( ${#missing_schedules[@]} == 0 )); then return 0; fi
+
+  local PATH="$PATH:$HOME/.t3/bin"
+  if ! have t3; then
+    warn "T3 CLI not installed — install T3 Code, then re-run install.sh"
+    return
+  fi
+  if [[ ! -r $HOME/.claude/skills/schedules/SKILL.md ]]; then
+    warn "Missing the schedules skill — sync the agent configuration, then re-run install.sh"
+    return
+  fi
+  for name in "${missing_schedules[@]}"; do
+    if [[ ! -r $HOME/.claude/schedules/$name.md ]]; then
+      warn "Missing ~/.claude/schedules/$name.md — sync the agent configuration, then re-run install.sh"
+      return
+    fi
+  done
+  prompt="Register the missing bench maintenance tasks on this T3 environment.
+Missing: ${missing_schedules[*]}
+
+Read ~/.claude/skills/schedules/SKILL.md and the named files under
+~/.claude/schedules/. Use their cron in local time and the skill's exact
+Scheduled run prompt format. Recheck the prompt prefixes before creating
+anything. Use schedule_task only for listed tasks that are still absent.
+Follow the skill's project checkout, fresh session and next-run checks.
+Leave existing tasks (including disabled ones) unchanged. Do not run
+either maintenance job. If setup is blocked, report why in this thread."
+  if thread=$(t3 thread start "$REPO_ROOT" - --base-dir "$t3_home" \
+      --provider claudeAgent --model claude-opus-5-5 --option effort=medium \
+      --title 'Set up bench maintenance schedules' <<< "$prompt" 2>/dev/null); then
+    ok "T3 schedule setup thread started: $thread"
+  else
+    warn "Could not start T3 schedule setup — open this checkout in running T3 Code, check Claude access, then re-run install.sh"
+  fi
+}
+
 # Guards the docs/secret-keys.txt trust boundary: key names land unquoted in
 # `export KEY=` lines that exports.zsh sources on every shell start.
 valid_key_name() { [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }

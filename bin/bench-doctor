@@ -90,6 +90,10 @@ fi
 check_runtime_caches
 
 echo
+echo "=== T3 maintenance schedules ==="
+check_bench_schedules
+
+echo
 echo "=== Required tools ==="
 # Antidote is a sourced zsh function, not a PATH binary.
 check "antidote" test -f "$ANTIDOTE_SH"
