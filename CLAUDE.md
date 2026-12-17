@@ -43,7 +43,7 @@ docs/                 # Package + machine-state snapshots, replayed by install.s
 - Modern CLI tools: `eza` (ls), `bat` (cat), `fd` (find), `rg` (grep), `xh` (curl)
 - Internal paths use `$ZSH_SETTINGS_DIR` (set by `init.zsh` self-discovery, no hardcoded install location)
 - Global npm/bun packages preferred over system installs
-- Runtimes and CLI tools via mise (`home/.config/mise/config.toml`), except where a kept brew formula depends on the brew runtime (python@3.14), and Rust, which rustup from the Brewfile owns
+- Global mise tools live under `home/.config/mise/`; use project configs for Java, Go, and Rust. Homebrew supplies Python where a kept formula depends on it.
 - Keep Apple Silicon Homebrew paths in `macos/` and Mac snapshots in `docs/` (review). Intel Macs are not supported.
 
 ## Defaults ownership

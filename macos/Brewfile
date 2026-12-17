@@ -25,7 +25,6 @@ brew "coreutils"
 # File comparison utilities
 brew "diffutils"
 # Load/unload environment variables based on $PWD
-brew "direnv"
 # Tool for managing dock items (replayed from docs/dock.txt)
 brew "dockutil"
 # Select default apps for documents and URL schemes on macOS
@@ -75,7 +74,6 @@ brew "jq"
 # Handy way to save and run project-specific commands
 brew "just"
 # Fast and powerful Git hooks manager for any type of projects
-brew "lefthook"
 # Pager program similar to more
 brew "less"
 # Mac App Store command-line interface
@@ -103,7 +101,6 @@ brew "rsync"
 # Extremely fast Python linter, written in Rust
 brew "ruff"
 # Rust toolchain installer
-brew "rustup"
 # Static analysis and lint tool, for (ba)sh scripts
 brew "shellcheck"
 # Cross-shell prompt for astronauts

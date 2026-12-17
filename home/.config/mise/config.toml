@@ -1,15 +1,11 @@
 [tools]
 ruby = "4"
-java = "temurin-27"
-go = "latest"
 bun = "latest"
 node = "latest"
 "npm:npm" = "latest"
 uv = "latest"
-"pypi:claude-swap" = { version = "latest", with = ["rumps"] }
-"pypi:mtplx" = { version = "latest", extras = "server" }
+"pypi:claude-swap" = "latest"
 "pypi:scrapling" = { version = "latest", extras = "shell" }
-"pypi:yt-dlp" = "latest"
 
 [settings]
 idiomatic_version_file_enable_tools = ["ruby", "node", "java"]

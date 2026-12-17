@@ -1,7 +1,6 @@
 source "$ZSH_SETTINGS_DIR/macos/env.sh"
 path=(
-  "$BENCH_BREW/opt/rustup/bin"
-  "$HOME/.cargo/bin" "$HOME/go/bin" "$HOME/.t3/bin"
+  "$HOME/.t3/bin"
   "$BENCH_BREW/opt/python@3.14/libexec/bin"
   "$BENCH_BREW/opt/unzip/bin"
   "$BENCH_BREW/share/google-cloud-sdk/bin"

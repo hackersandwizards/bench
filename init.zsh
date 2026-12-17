@@ -123,8 +123,6 @@ zstyle ':fzf-tab:complete:kill:*' fzf-preview 'ps -p $word -o pid,user,%cpu,%mem
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
 
-# direnv adds a chpwd hook: it must be registered eagerly to fire on every cd.
-_init_cache direnv hook zsh
 # mise switches tool versions per directory through a precmd hook. Never
 # _init_cache it: the output embeds the PATH of the shell that generated it.
 eval "$(mise activate zsh)"

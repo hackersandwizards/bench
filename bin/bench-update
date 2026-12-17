@@ -25,10 +25,6 @@ fi
 _mise_upgrade() ( cd "$HOME" && mise upgrade --prune && mise prune --yes )
 have mise && run "mise tools" _mise_upgrade
 
-# Rust belongs to rustup (Brewfile), not mise: mise wraps rustup but never moves its
-# default toolchain. `rustup update` updates the stable channel in place.
-have rustup && run "Rust toolchains" rustup update
-
 # No uv cache prune: same lock, same reason as bin/bench-clean gives for no uv cache clean.
 
 # pipefail in a subshell: a failed pip list must fail the step, not reach xargs
