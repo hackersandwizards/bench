@@ -169,4 +169,5 @@ if [[ -f $settings ]]; then
       abort 'Test an SSH login with a key in ~/.ssh/authorized_keys before enabling system policy.'
     jaq '.' "$settings" | sudo -n /usr/bin/python -I "$REPO_ROOT/linux/system.py"
   fi
+  /usr/bin/python -B "$REPO_ROOT/linux/services.py" < "$settings"
 fi

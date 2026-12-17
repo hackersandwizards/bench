@@ -8,7 +8,7 @@ import socket
 import subprocess as sp
 import sys
 import tempfile
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 
 
@@ -92,15 +92,25 @@ def output(*args):
     return sp.check_output(args, text=True).strip()
 
 
-def install(path, content):
+def lan_rule(settings):
+    network = IPv4Network(settings["lan"])
+    if not network.is_private or network.is_loopback or network.prefixlen == 32:
+        sys.exit("Set lan to the private IPv4 subnet in CIDR notation in .bench-linux.")
+    return f"ufw allow from {network} to any port 3773 proto tcp"
+
+
+def install(path, content, mode=None):
     if path.is_symlink():
         sys.exit(
             f"Refusing to overwrite {path}; replace the symlink with a regular file."
         )
     if path.exists() and path.read_text() == content:
+        if mode is not None and path.stat().st_mode & 0o777 != mode:
+            path.chmod(mode)
         return False
     sudo = path.parent.name == "sudoers.d"
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    if mode is None:
+        mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
         tmp.write(content)
@@ -185,8 +195,11 @@ def main():
     if online:
         if "port 22" not in output("sshd", "-T").lower().splitlines():
             sys.exit("System policy requires SSH on port 22. Check sshd_config.")
+        allowed = {"ufw allow 22"}
+        if settings.get("t3_account"):
+            allowed.add(lan_rule(settings))
         for rule in output("ufw", "show", "added").splitlines():
-            if rule.startswith("ufw ") and rule != "ufw allow 22":
+            if rule.startswith("ufw ") and rule not in allowed:
                 sys.exit(
                     "Unexpected firewall rule. Review ufw show added before installing."
                 )

@@ -1,0 +1,170 @@
+"""Install user services after the tools and optional system policy."""
+
+import json
+import os
+import re
+import shutil
+import subprocess as sp
+import sys
+from pathlib import Path
+
+from system import install, lan_rule, output, run
+
+HERE = Path(__file__).resolve().parent
+CSWAP = """[Unit]
+Description=Automatic Claude account switching
+
+[Service]
+ExecStart=/usr/bin/env cswap auto
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def configure(home):
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")
+    path = ":".join(
+        map(
+            str,
+            [
+                HERE.parent / "bin",
+                home / ".local/bin",
+                home / ".t3/bin",
+                home / ".bun/bin",
+                home / ".local/share/mise/shims",
+                "/usr/local/bin",
+                "/usr/bin",
+                "/bin",
+            ],
+        )
+    )
+    if not cache.is_absolute() or re.search(r'[\r\n"\\$]', path + str(cache)):
+        sys.exit(
+            "Use absolute paths without quotes, backslashes, newlines or $ for bench and caches."
+        )
+    (cache / "claude-code-tmp").mkdir(parents=True, exist_ok=True)
+    env = home / ".t3/service.env"
+    template = (HERE / "service.env.example").read_text().replace("@CACHE@", str(cache))
+    content = env.read_text() if env.exists() else ""
+    for entry in template.splitlines():
+        key = entry.partition("=")[0]
+        pattern = rf"^[ \t]*(?:export[ \t]+)?{key}[ \t]*=.*$"
+        if re.search(pattern, content, re.MULTILINE):
+            content = re.sub(pattern, entry, content, flags=re.MULTILINE)
+        else:
+            if content and not content.endswith("\n"):
+                content += "\n"
+            content += entry + "\n"
+    env_changed = install(env, content, 0o600)
+    config = home / ".config"
+    path_changed = install(config / "environment.d/90-bench.conf", f'PATH="{path}"\n')
+    unit_changed = install(config / "systemd/user/cswap.service", CSWAP)
+    return env_changed, path_changed, unit_changed
+
+
+def connect(account):
+    request = sp.run(
+        ["t3", "connect", "request", "status", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if request.returncode:
+        if "No T3 Connect request" not in request.stderr + request.stdout:
+            sys.exit("Run t3 connect request status to diagnose the request failure.")
+        # Keep the pairing code out of installer logs.
+        sp.run(
+            ["t3", "connect", "--for", account, "--json"], stdout=sp.DEVNULL, check=True
+        )
+    elif json.loads(request.stdout)["status"] not in ("pending", "approved", "linked"):
+        sys.exit(
+            "Review t3 connect request status and request a new link with t3 connect --for EMAIL."
+        )
+    print(
+        "Check t3 connect request status and approve the matching code on a signed-in device."
+    )
+
+
+def activate(user, home, rule, account, changes):
+    env_changed, path_changed, unit_changed = changes
+    sudo = ("sudo", "-n")
+    manager = ("systemctl", "--user")
+    ufw = output(*sudo, "ufw", "status", "verbose")
+    if "Status: active" not in ufw or "Default: deny (incoming)" not in ufw:
+        sys.exit(
+            "Enable system policy or configure ufw to deny incoming traffic before LAN access."
+        )
+    if rule not in output(*sudo, "ufw", "show", "added").splitlines():
+        run(*sudo, *rule.split())
+    if output("loginctl", "show-user", user, "-p", "Linger", "--value") != "yes":
+        run(*sudo, "loginctl", "enable-linger", user)
+    if sp.call(["systemctl", "is-enabled", "--quiet", "docker"]) or sp.call(
+        ["systemctl", "is-active", "--quiet", "docker"]
+    ):
+        run(*sudo, "systemctl", "enable", "--now", "docker")
+    if path_changed or unit_changed:
+        run(*manager, "daemon-reload")
+    if unit_changed and not sp.call(
+        [*manager, "is-active", "--quiet", "cswap.service"]
+    ):
+        run(*manager, "restart", "cswap.service")
+    if sp.call([*manager, "is-enabled", "--quiet", "cswap.service"]) or sp.call(
+        [*manager, "is-active", "--quiet", "cswap.service"]
+    ):
+        run(*manager, "enable", "--now", "cswap.service")
+    status = json.loads(output("t3", "status", "--json"))
+    if status["lan"]["hostOverride"] or status["service"]["otherBaseDir"]:
+        sys.exit(
+            "Remove T3CODE_HOST and check the installed T3 service home before enabling LAN."
+        )
+    protected = home / ".config/systemd/user/t3code.service.d/90-t3code-protect.conf"
+    protect = not protected.exists()
+    if protect:
+        sp.run(
+            ["t3", "service", "protect", "--yes"], start_new_session=True, check=True
+        )
+    run("t3", "service", "install")
+    if not status["lan"]["enabled"] or status["lan"]["inheritedDefault"]:
+        run("t3", "up", "--lan")
+    elif status["service"]["installed"] and (env_changed or path_changed or protect):
+        run("t3", "service", "restart")
+    if not status["service"]["installed"] or protect:
+        run(
+            *sudo,
+            shutil.which("t3"),
+            "browser",
+            "setup",
+            "--base-dir",
+            str(home / ".t3"),
+        )
+    if not (status["connect"] or {}).get("enabled"):
+        connect(account)
+
+
+def main():
+    settings = json.load(sys.stdin)
+    account = settings.get("t3_account")
+    if not account and not settings.get("lan"):
+        return
+    if (
+        not account
+        or not re.fullmatch(r"[^@\s-][^@\s]*@[^@\s]+", account)
+        or not settings.get("lan")
+    ):
+        sys.exit("Set t3_account and lan together in .bench-linux.")
+    rule = lan_rule(settings)
+    os.environ["LC_ALL"] = "C"
+    home = Path.home()
+    user = output("id", "-un")
+    if "docker" not in output("id", "-nG", user).split():
+        run("sudo", "-n", "usermod", "-aG", "docker", user)
+    changes = configure(home)
+    if Path("/run/systemd/system").is_dir():
+        activate(user, home, rule, account, changes)
+
+
+if __name__ == "__main__":
+    main()

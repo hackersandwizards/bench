@@ -43,11 +43,13 @@ Run `./install.sh --git-name 'Your Name' --git-email 'you@example.com'` from the
 
 The tools step needs passwordless `sudo` only for `pacman`. If a package is missing, it runs a full system upgrade with the install to avoid a partial Arch upgrade. It links the shared dotfiles and Linux overlay, installs mise tools and selected Bun globals from `docs/buns.txt`, and uses the official [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) and [T3 Code](https://t3.codes/docs/install) installers. It adds PATH entries to `~/.profile` and sources bench from `~/.zshrc`.
 
-If no standard SSH identity exists, it makes an Ed25519 key with no passphrase. It registers the public key for each already signed-in `gh` and `glab` account, skipping keys already registered. Re-run after signing in to register any skipped key. Services, Docker permissions and T3 Connect are separate setup steps.
+If no standard SSH identity exists, it makes an Ed25519 key with no passphrase. It registers the public key for each already signed-in `gh` and `glab` account, skipping keys already registered. Re-run after signing in to register any skipped key.
 
 For a dedicated Linux machine, copy `.bench-linux.example` to `.bench-linux` (ignored by Git). Test SSH key login on port 22 first. Setting `system` to `true` requires full non-interactive sudo and keeps it passwordless for your user. It switches SSH to keys only, enables ufw with port 22 open, drops IGMP queries from `router` (required IPv4 address), sets zsh as your shell and configures logging, limits, disk checks and monitoring.
 
 Set `no_sleep` to block suspend or `headless` to boot without a desktop. Set `wifi_interface` to an existing interface to disable Wi-Fi power saving across NetworkManager, `zram_max_mib` to cap half of RAM in MiB, or `limine_entry` to an existing boot entry number. Leave unused settings as shown. Turning a switch off skips it, it doesn't undo an earlier run.
+
+To enable services, set both `t3_account` (verified email) and `lan` (private IPv4 subnet in CIDR notation). This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. The LAN gets TCP port 3773. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
 
 ## Daily use
 
