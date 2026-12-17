@@ -4,7 +4,7 @@
 # NUL-delimited read so filenames with spaces or shell metacharacters can't
 # trip the linter calls. while-read, not mapfile: the hook must survive
 # /bin/bash 3.2 when it fires before the Brewfile installed bash 5.
-set -e
+set -eo pipefail
 
 # shellcheck source-path=SCRIPTDIR/../bin
 # shellcheck source=../bin/_lib.sh
@@ -39,7 +39,8 @@ done
 
 if have betterleaks; then
   # An inline allow marker is a human's call, not something a commit can add.
-  betterleaks git --staged --redact --no-banner --ignore-gitleaks-allow
+  git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ |
+    betterleaks stdin --git-diff --redact --no-banner --no-allow-signatures
 else
   echo "pre-commit: betterleaks not installed — refusing to commit unscanned" >&2
   echo "  install: brew install betterleaks" >&2

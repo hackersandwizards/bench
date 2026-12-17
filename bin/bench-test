@@ -265,9 +265,16 @@ assert_fail "and exits non-zero" bash -c "cd '$REPO_ROOT' && env PATH=/usr/bin:/
 tdir=$(mktemp -d)
 git init -q "$tdir" && mkdir -p "$tdir/.githooks" "$tdir/bin"
 cp "$REPO_ROOT/.githooks/pre-commit" "$tdir/.githooks/" && cp "$REPO_ROOT/bin/_lib.sh" "$tdir/bin/"
-printf 'token = "ghp_%s" # gitleaks:allow\n' "$(openssl rand -hex 18)" > "$tdir/a.txt" && git -C "$tdir" add a.txt
+printf '%s\n' 'No credentials here.' > "$tdir/a.txt" && git -C "$tdir" add a.txt
+assert_ok "a clean staged file passes the secret scan" bash -c "cd '$tdir' && .githooks/pre-commit"
+printf 'token = "ghp_%s" # gitleaks:allow\n' "$(openssl rand -hex 18)" > "$tdir/a.txt"
+assert_ok "an unstaged token does not change the result" bash -c "cd '$tdir' && .githooks/pre-commit"
+git -C "$tdir" add a.txt
+printf '%s\n' 'No credentials here.' > "$tdir/a.txt"
 assert_fail "an inline gitleaks:allow marker does not pass the scan" \
   bash -c "cd '$tdir' && .githooks/pre-commit"
+assert_ok "the refusal is a detected GitHub token, not a scanner error" \
+  bash -o pipefail -c "cd '$tdir' && { .githooks/pre-commit 2>&1 || :; } | grep 'github-pat' >/dev/null"
 rm -rf "$tdir"
 
 step "install.sh istep self-count"
