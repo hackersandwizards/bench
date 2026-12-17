@@ -156,7 +156,7 @@ Follow the skill's project checkout, fresh session and next-run checks.
 Leave existing tasks (including disabled ones) unchanged. Do not run
 either maintenance job. If setup is blocked, report why in this thread."
   if thread=$(t3 thread start "$REPO_ROOT" - --base-dir "$t3_home" \
-      --provider claudeAgent --model claude-opus-5-5 --option effort=medium \
+      --provider pi --model openai-codex/gpt-6.2-sol --option thinking=medium \
       --title 'Set up bench maintenance schedules' <<< "$prompt"); then
     ok "T3 schedule setup thread started: $thread"
   else
