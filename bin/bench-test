@@ -47,17 +47,59 @@ printf 'node_modules/\n/dist/\n' > "$src/project/.gitignore"
 touch "$src/project/node_modules/drop" "$src/project/dist/tracked" "$src/project/sub/dist/keep" "$src/dist/keep"
 env -i HOME="$tdir" PATH="$PATH" git -C "$src/project" add -f dist/tracked
 printf 'source local\ntarget local\n%s\t%s\tdefault\trw\n' "$src" "$dst" > "$tdir/list"
+migrate_git() { env -i HOME="$tdir" PATH="$PATH" git -C "$src/project" "$@"; }
+migrate_git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm initial
+migrate_git branch gone
 migrate_status() {
-  HOME="$tdir" "$migrate" "$@" --config "$tdir/list" >/dev/null 2>&1
+  HOME="$tdir" "$migrate" "$@" --config "$tdir/list" >"$tdir/output" 2>&1
   echo "$?"
 }
-assert_eq "delete requires an explicit source folder" 2 "$(migrate_status copy --delete)"
-assert_eq "delete rejects a folder outside the list" 2 "$(migrate_status copy --delete --only "$tdir")"
-assert_eq "reject an unknown migration step" 2 "$(migrate_status typo)"
+# shellcheck disable=SC2329  # called through assert_ok
+migrate_reject() {
+  local reason=$1; shift
+  [[ $(migrate_status "$@") == 2 ]] && grep -Fq -- "$reason" "$tdir/output"
+}
+assert_ok "delete requires an explicit source folder" migrate_reject \
+  "--delete needs --only SRC with plan or copy" copy --delete
+assert_ok "delete rejects a folder outside the list" migrate_reject \
+  "--only needs a path inside one listed source" copy --delete --only "$tdir"
+assert_ok "reject an unknown migration step" migrate_reject "unknown migration step: typo" typo
 assert_eq "copy reads tab-separated paths with spaces" 0 "$(migrate_status copy)"
 assert_eq "skip only ignored paths without tracked files" $'./dist/keep\n./project/dist/tracked\n./project/sub/dist/keep' \
   "$(cd "$dst" && find . -name .git -prune -o -type f ! -name .gitignore -print | sort)"
-unset -f migrate_status
+
+touch "$dst/extra"
+touch -r "$src" "$dst"
+assert_eq "verify refuses target-only files" "1 extra" \
+  "$(migrate_status verify) $(awk '/^\*deleting +extra$/ {print $2}' "$tdir/output")"
+migrate_git branch -D gone >/dev/null
+mkdir -p "$src/project/.git/rebase-merge"
+touch "$src/project/.git/index.lock" "$src/project/.git/refs/heads/topic.lock" "$src/project/.git/MERGE_HEAD"
+touch "$dst/project/.git/index.lock"
+# shellcheck disable=SC2329  # called through assert_ok
+migrate_clean() {
+  [[ $(migrate_status copy) == 0 && -f $dst/extra && ! -e $dst/project/.git/refs/heads/gone && ! -e $dst/project/.git/index.lock &&
+    ! -e $dst/project/.git/refs/heads/topic.lock && ! -e $dst/project/.git/MERGE_HEAD &&
+    ! -e $dst/project/.git/rebase-merge ]]
+}
+assert_ok "mirror Git refs without locks, operation state or deleting outside .git" migrate_clean
+rm -rf "$src/project/.git/rebase-merge"
+rm "$src/project/.git/index.lock" "$src/project/.git/refs/heads/topic.lock" "$src/project/.git/MERGE_HEAD"
+echo changed > "$dst/dist/keep"
+touch -t 202001010000 "$src/dist/keep"
+assert_eq "newer target content survives copy" "1 changed" "$(migrate_status copy) $(<"$dst/dist/keep")"
+assert_eq "explicit overwrite replaces newer content" "0:0" \
+  "$(migrate_status copy --overwrite):$(wc -c < "$dst/dist/keep" | tr -d ' ')"
+assert_eq "repair protects the destination against another copy" "0 1" "$(migrate_status repair) $(migrate_status copy)"
+mkdir -p "$src/broken/node_modules"
+printf 'gitdir: %s/missing\n' "$tdir" > "$src/broken/.git"
+touch "$src/after"
+# shellcheck disable=SC2329  # called through assert_ok
+migrate_after_stale() {
+  [[ $(migrate_status copy --overwrite) == 0 && -f $dst/after ]] && grep -q 'stale checkout.*broken' "$tdir/output"
+}
+assert_ok "report a stale checkout and copy the rest" migrate_after_stale
+unset -f migrate_status migrate_reject migrate_git migrate_clean migrate_after_stale
 rm -rf "$tdir"
 
 step "have()"
