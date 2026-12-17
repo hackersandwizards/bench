@@ -23,11 +23,11 @@ install.sh            # Selects macos/install.sh or linux/install.sh by uname
 bin/                  # Shared _lib.sh and bench-doctor, plus bench-update/export/paths/clean/test
                       # Mac commands: bench-prefs-diff, safari-favorites, transcribe and calcopy
 macos/                # Mac wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
-macos/gitconfig       # Target of home/.gitconfig; launchd needs absolute tool paths
+macos/home/           # Mac Stow overlay: .gitconfig.platform uses absolute tool paths for launchd
 macos/calcopy/        # Swift EventKit helper; the signed bundle stays in .calcopy/
 macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
 linux/                # env.sh locates the Antidote clone; install.sh stops before making changes
-linux/home/           # Also stow this package on Linux: .gitconfig.linux selects gh, glab, fd and zsh on PATH
+linux/home/           # Linux Stow overlay: .gitconfig.platform finds gh, glab, fd and zsh on PATH
 assets/               # Desktop wallpapers copied from the brand repository; origin and version in assets/SOURCE.txt
 fonts/                # Only fonts with verified redistribution rights (repo is public); free families come as Brewfile font casks
 .githooks/pre-commit  # betterleaks + shellcheck + zsh -n on staged files

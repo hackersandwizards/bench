@@ -1,0 +1,11 @@
+[alias]
+	all = "!/bin/zsh -fc 'emulate -L zsh; /opt/homebrew/bin/fd -H -0 \"^\\.git$\" . --prune | while IFS= read -r -d \"\" gitpath; do repo=${gitpath:h}; print -r -- \"${repo:a}\"; git -C \"$repo\" \"$@\"; done' --"
+[credential "https://github.com"]
+	helper =
+	helper = !/opt/homebrew/bin/gh auth git-credential
+[credential "https://gist.github.com"]
+	helper =
+	helper = !/opt/homebrew/bin/gh auth git-credential
+[credential "https://gitlab.com"]
+	helper =
+	helper = !/opt/homebrew/bin/glab auth git-credential

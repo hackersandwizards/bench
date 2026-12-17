@@ -20,13 +20,13 @@ STEP_N=0
 istep() { step "Step $((++STEP_N))/$STEP_TOTAL: $1"; }
 
 backup() {
-  local target="$1" bak up="$1"
+  local target="$1" bak up="$1" package="${2:-$REPO_ROOT/home}"
   # A dangling link on a parent folder, such as a folded Stow folder after a repo move, stops Stow too.
   while up=${up%/*}; [[ $up == "$HOME"/* ]]; do [[ -L $up && ! -e $up ]] && backup "$up"; done
   [[ -e "$target" || -L "$target" ]] || return 0
   # Already the repository's own file: a Stow link, or a file under a folded Stow directory.
   # Any other link, a dangling one included, is moved aside: Stow aborts the whole run on it.
-  [[ "$target" -ef "$REPO_ROOT/home/${target#"$HOME"/}" ]] && return 0
+  [[ "$target" -ef "$package/${target#"$HOME"/}" ]] && return 0
   bak="${target}.backup-$(date +%s)"
   mv "$target" "$bak"
   warn "backed up $target → $bak"
@@ -149,12 +149,17 @@ elif ask "Symlink dotfiles in home/ to \$HOME via stow?"; then
   while IFS= read -r rel; do
     backup "$HOME/$rel"
   done <<<"$rels"
+  backup "$HOME/.gitconfig.platform" "$REPO_ROOT/macos/home"
   mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
   mkdir -p "$HOME/.ssh/control" && chmod 700 "$HOME/.ssh/control"
   # --no-folding: a folded ~/.config would make every tool write its config,
   # tokens included, into this public checkout.
   if stow --dir="$REPO_ROOT" --target="$HOME" --no-folding --restow home; then
-    ok "Stow symlinks applied"
+    if stow --dir="$REPO_ROOT/macos" --target="$HOME" --no-folding --restow home; then
+      ok "Stow symlinks applied"
+    else
+      warn "Mac Stow package failed — resolve the conflict it names, then re-run this step"
+    fi
   else
     warn "stow failed — resolve the conflict it names, then re-run this step"
   fi
