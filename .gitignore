@@ -28,4 +28,5 @@ __pycache__/
 *.bench-paths-bak
 /.bench-logs/
 /.bench-migrate
+/.bench-linux
 /.calcopy/

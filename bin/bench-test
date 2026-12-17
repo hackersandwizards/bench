@@ -411,6 +411,8 @@ assert_eq "Linux selects the agent installer" linux "$(fixture_install Linux)"
 assert_fail "unknown systems refuse installation" fixture_install Unknown
 rm -rf "$tdir"
 
+assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
+
 step "install.sh istep self-count"
 # STEP_TOTAL greps for '^istep ': an indented call would increment STEP_N
 # without being counted, printing "Step 14/13". Fails here first instead.

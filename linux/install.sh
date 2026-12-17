@@ -159,3 +159,14 @@ fi
 (cd "$HOME"; GITLAB_HOST=gitlab.com register_ssh_key glab gitlab.com user/keys)
 
 ok 'Linux tool setup complete'
+
+settings="$REPO_ROOT/.bench-linux"
+if [[ -f $settings ]]; then
+  system=$(jaq -r '.system' "$settings")
+  if [[ $system == true ]]; then
+    step 'System policy'
+    ssh-keygen -l -f "$HOME/.ssh/authorized_keys" >/dev/null ||
+      abort 'Test an SSH login with a key in ~/.ssh/authorized_keys before enabling system policy.'
+    jaq '.' "$settings" | sudo -n /usr/bin/python -I "$REPO_ROOT/linux/system.py"
+  fi
+fi

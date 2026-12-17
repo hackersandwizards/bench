@@ -3,6 +3,10 @@ git
 git-lfs
 curl
 openssh
+python
+ufw
+smartmontools
+btrfs-progs
 github-cli
 glab
 lsof

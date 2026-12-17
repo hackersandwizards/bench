@@ -1,0 +1,204 @@
+"""Opt-in Arch policy, run through non-interactive sudo by install.sh."""
+
+import json
+import os
+import pwd
+import re
+import socket
+import subprocess as sp
+import sys
+import tempfile
+from ipaddress import IPv4Address
+from pathlib import Path
+
+
+def replace_line(text, pattern, value, path):
+    result, count = re.subn(pattern, value, text, flags=re.MULTILINE)
+    if count != 1:
+        sys.exit(
+            f"Expected one {value.split(':')[0]} setting in {path}; check the file."
+        )
+    return result
+
+
+def files(settings, user, read):
+    etc = "etc/systemd"
+    timeout = "[Manager]\nDefaultTimeoutStopSec=30s\n"
+    result = {
+        f"etc/sudoers.d/99-{user}-nopasswd": f"{user} ALL=(ALL:ALL) NOPASSWD: ALL\n",
+        f"{etc}/journald.conf.d/90-size.conf": "[Journal]\nSystemMaxUse=1G\n",
+        f"{etc}/system.conf.d/90-timeout.conf": timeout,
+        f"{etc}/user.conf.d/90-timeout.conf": timeout
+        + "DefaultLimitNOFILE=65536:1048576\n",
+        "etc/security/limits.d/90-nofile.conf": f"{user} soft nofile 65536\n{user} hard nofile 1048576\n",
+        "etc/ssh/sshd_config.d/20-publickey-only.conf": (
+            "PasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\n"
+        ),
+    }
+    pac = "etc/pacman.conf"
+    result[pac] = replace_line(
+        read(pac), r"^#?[ \t]*CheckSpace[ \t]*$", "CheckSpace", pac
+    )
+    before = "etc/ufw/before.rules"
+    router = IPv4Address(settings["router"])
+    group = IPv4Address(socket.INADDR_ALLHOSTS_GROUP)
+    marker = "# quiet drop: router IGMP membership queries (no log)\n"
+    block = f"{marker}-A ufw-before-input -p igmp -s {router} -d {group} -j DROP\n\n"
+    rules = read(before)
+    if marker in rules:
+        result[before] = replace_line(
+            rules,
+            re.escape(marker) + r"-A ufw-before-input -p igmp .*\n\n",
+            block,
+            before,
+        )
+    else:
+        anchor = "# don't delete the 'COMMIT'"
+        pattern = rf"^(?={anchor})" if anchor in rules else r"^(?=COMMIT$)"
+        result[before] = replace_line(rules, pattern, block, before)
+
+    if settings.get("no_sleep") is True:
+        result[f"{etc}/sleep.conf.d/90-no-sleep.conf"] = (
+            "[Sleep]\nAllowSuspend=no\nAllowHibernation=no\nAllowHybridSleep=no\nAllowSuspendThenHibernate=no\n"
+        )
+    if settings.get("wifi_interface"):
+        result["etc/NetworkManager/conf.d/90-wifi-powersave-off.conf"] = (
+            "[connection]\nwifi.powersave = 2\n"
+        )
+    for key in ("zram_max_mib", "limine_entry"):
+        value = settings.get(key)
+        if value is not None and (type(value) is not int or value < 1):
+            sys.exit(f"Set {key} to a positive integer or null in .bench-linux.")
+    size = settings.get("zram_max_mib")
+    if size:
+        result[f"{etc}/zram-generator.conf"] = (
+            f"[zram0]\ncompression-algorithm = zstd\nzram-size = min(ram / 2, {size})\n"
+            "swap-priority = 100\nfs-type = swap\n"
+        )
+    entry = settings.get("limine_entry")
+    if entry:
+        boot = "boot/limine.conf"
+        result[boot] = replace_line(
+            read(boot), r"^default_entry:.*$", f"default_entry: {entry}", boot
+        )
+    return result
+
+
+def run(*args):
+    sp.run(args, check=True)
+
+
+def output(*args):
+    return sp.check_output(args, text=True).strip()
+
+
+def install(path, content):
+    if path.is_symlink():
+        sys.exit(
+            f"Refusing to overwrite {path}; replace the symlink with a regular file."
+        )
+    if path.exists() and path.read_text() == content:
+        return False
+    sudo = path.parent.name == "sudoers.d"
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
+        tmp.write(content)
+    try:
+        os.chmod(tmp.name, 0o440 if sudo else mode)
+        if sudo:
+            run("visudo", "-cf", tmp.name)
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    return True
+
+
+def activate(settings, changed):
+    status = output("ufw", "status", "verbose")
+    if "ufw allow 22" not in output("ufw", "show", "added").splitlines():
+        run("ufw", "allow", "22")
+    if "Default: deny (incoming)" not in status:
+        run("ufw", "default", "deny", "incoming")
+    if "Status: active" not in status:
+        run("ufw", "--force", "enable")
+    elif "etc/ufw/before.rules" in changed:
+        run("ufw", "reload")
+    active = output("sshd", "-T").lower().splitlines()
+    if (
+        "authenticationmethods publickey" not in active
+        or "pubkeyauthentication yes" not in active
+    ):
+        sys.exit(
+            "Check sshd_config and earlier drop-ins: key-only SSH is not effective."
+        )
+    if "etc/ssh/sshd_config.d/20-publickey-only.conf" in changed and not sp.call(
+        ["systemctl", "is-active", "--quiet", "sshd"]
+    ):
+        run("systemctl", "reload", "sshd")
+    units = ["sshd", "ufw", "smartd"]
+    if output("findmnt", "-n", "-o", "FSTYPE", "/") == "btrfs":
+        units.append("btrfs-scrub@-.timer")
+    for unit in units:
+        if (
+            output("systemctl", "show", "-p", "UnitFileState", "--value", unit)
+            != "enabled"
+        ):
+            run("systemctl", "enable", "--now", unit)
+        elif sp.call(["systemctl", "is-active", "--quiet", unit]):
+            run("systemctl", "start", unit)
+    if (
+        settings.get("headless") is True
+        and output("systemctl", "get-default") != "multi-user.target"
+    ):
+        run("systemctl", "set-default", "multi-user.target")
+    if settings.get("no_sleep") is True:
+        for target in (
+            "sleep",
+            "suspend",
+            "hibernate",
+            "hybrid-sleep",
+            "suspend-then-hibernate",
+        ):
+            if Path(f"/etc/systemd/system/{target}.target").resolve() != Path(
+                "/dev/null"
+            ):
+                run("systemctl", "mask", f"{target}.target")
+
+
+def main():
+    os.environ["LC_ALL"] = "C"
+    settings = json.load(sys.stdin)
+    user = os.environ["SUDO_USER"]
+    if (
+        settings.get("system") is not True
+        or not re.fullmatch("[a-z_][a-z0-9_-]*", user)
+        or user == "root"
+    ):
+        sys.exit(
+            "Enable system policy explicitly and run install.sh as a regular user."
+        )
+    wifi = settings.get("wifi_interface")
+    if wifi and wifi not in os.listdir("/sys/class/net"):
+        sys.exit("Check wifi_interface in .bench-linux against /sys/class/net.")
+    online = Path("/run/systemd/system").is_dir()
+    if online:
+        if "port 22" not in output("sshd", "-T").lower().splitlines():
+            sys.exit("System policy requires SSH on port 22. Check sshd_config.")
+        for rule in output("ufw", "show", "added").splitlines():
+            if rule.startswith("ufw ") and rule != "ufw allow 22":
+                sys.exit(
+                    "Unexpected firewall rule. Review ufw show added before installing."
+                )
+    paths = files(settings, user, lambda name: Path("/", name).read_text())
+    changed = {
+        name for name, content in paths.items() if install(Path("/", name), content)
+    }
+    if pwd.getpwnam(user).pw_shell != "/usr/bin/zsh":
+        run("usermod", "-s", "/usr/bin/zsh", user)
+    if online:
+        activate(settings, changed)
+
+
+if __name__ == "__main__":
+    main()

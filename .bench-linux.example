@@ -1,0 +1,12 @@
+{
+  "system": false,
+  "router": "",
+  "no_sleep": false,
+  "wifi_interface": "",
+  "zram_max_mib": null,
+  "headless": false,
+  "limine_entry": null,
+  "t3_account": "",
+  "lan": "",
+  "hub": ""
+}
