@@ -5,7 +5,7 @@
 	co = checkout
 	pu = pull --rebase --all
 	ps = push
-	all = "!/bin/zsh -fc 'emulate -L zsh; /opt/homebrew/bin/fd -H -0 \"^\\.git$\" . --prune | while IFS= read -r -d \"\" gitpath; do repo=${gitpath:h}; print -r -- \"${repo:a}\"; git -C \"$repo\" \"$@\"; done' --"
+	all = "!zsh -fc 'emulate -L zsh; fd -H -0 \"^\\.git$\" . --prune | while IFS= read -r -d \"\" gitpath; do repo=${gitpath:h}; print -r -- \"${repo:a}\"; git -C \"$repo\" \"$@\"; done' --"
 	integrate = "!f() { test -n \"$1\" || { echo >&2 \"usage: git integrate <branch>\"; exit 2; }; test \"$(git merge-base HEAD \"$1\")\" = \"$(git rev-parse HEAD)\" || { echo >&2 \"Not up-to-date; refusing to merge, rebase first!\"; exit 1; }; git merge --no-ff --edit \"$1\"; }; f"
 	unstage = reset HEAD
 	undo-commit = reset --soft
@@ -42,10 +42,10 @@
 	clean = git-lfs clean -- %f
 [credential "https://github.com"]
 	helper =
-	helper = !/opt/homebrew/bin/gh auth git-credential
+	helper = !gh auth git-credential
 [credential "https://gist.github.com"]
 	helper =
-	helper = !/opt/homebrew/bin/gh auth git-credential
+	helper = !gh auth git-credential
 [credential "https://gitlab.com"]
 	helper =
-	helper = !/opt/homebrew/bin/glab auth git-credential
+	helper = !glab auth git-credential

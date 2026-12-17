@@ -50,7 +50,6 @@
   "model": "opus",
   "effortLevel": "medium",
   "claudeMdExcludes": [
-    "/Users/*/.claude/rules/**",
-    "/home/*/.claude/rules/**"
+    "/{Users,home}/*/.claude/rules/**"
   ]
 }

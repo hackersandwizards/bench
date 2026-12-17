@@ -53,7 +53,7 @@ _antidote_bundle() {
   if [[ ! -f "$out" || "$txt" -nt "$out" ]]; then
     # tmp + mv as in _init_cache: a failed bundle must not leave an empty file
     # newer than the .txt, which every later shell would source as valid.
-    source /opt/homebrew/opt/antidote/share/antidote/antidote.zsh
+    source "$ANTIDOTE_SH" || return 1
     if antidote bundle < "$txt" > "$out.$$"; then mv "$out.$$" "$out"; else rm -f "$out.$$"; fi
   fi
   [[ -f "$out" ]] && source "$out"
@@ -63,8 +63,11 @@ _antidote_bundle plugins
 _init_cache zoxide init zsh
 _init_cache atuin init zsh
 
-# Completions fpath must be set before compinit.
-fpath=(/opt/homebrew/share/zsh/site-functions ${fpath:#/usr/local/share/zsh/site-functions})
+if [[ $OSTYPE == darwin* ]]; then
+  source "$ZSH_SETTINGS_DIR/macos/init.zsh"
+elif [[ -o interactive ]]; then
+  _init_cache fzf --zsh
+fi
 
 source "$ZSH_SETTINGS_DIR/fzf.zsh"
 source "$ZSH_SETTINGS_DIR/functions.zsh"
@@ -120,19 +123,6 @@ zstyle ':fzf-tab:complete:kill:*' fzf-preview 'ps -p $word -o pid,user,%cpu,%mem
 # Bun: binary from mise; `bun add -g` still targets $BUN_INSTALL/bin.
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
-
-# Deferred completions: lazy-loaded, ~10ms saved at startup.
-# Trade-off: tab-complete on gcloud is silent until the command is run once per
-# session, direct invocations always work.
-# Stub only when the SDK exists: on a fresh machine the stub's `source` would
-# error where the shell's own "command not found" is the honest answer.
-if [[ -f /opt/homebrew/share/google-cloud-sdk/completion.zsh.inc ]]; then
-  function gcloud() {
-    unfunction gcloud
-    source "/opt/homebrew/share/google-cloud-sdk/completion.zsh.inc"
-    gcloud "$@"
-  }
-fi
 
 # direnv adds a chpwd hook: it must be registered eagerly to fire on every cd.
 _init_cache direnv hook zsh

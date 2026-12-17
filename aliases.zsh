@@ -17,7 +17,6 @@ alias e="exit"
 alias c="clear"
 
 # --- Tools ---
-alias b="brew"
 alias g="git"
 alias t=terraform
 alias j=just
@@ -43,13 +42,6 @@ alias gl=gitlog
 
 # --- System ---
 alias ports="lsof -iTCP -sTCP:LISTEN -P -n"
-alias localip="ipconfig getifaddr en0"
-
-# --- GNU gap tools (macOS ships no equivalent, so no BSD/GNU ambiguity) ---
-alias timeout=gtimeout
-alias nproc=gnproc
-alias shuf=gshuf
-alias sha256sum=gsha256sum
 
 alias cleanup=bench-clean
 

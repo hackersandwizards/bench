@@ -1,25 +1,12 @@
 # mise shims serve non-interactive shells and apps; interactive shells get
 # `mise activate` from init.zsh on top.
-export PATH="\
-$ZSH_SETTINGS_DIR/bin:\
-$HOME/.local/bin:\
-$HOME/.local/share/mise/shims:\
-/opt/homebrew/opt/rustup/bin:\
-$HOME/.cargo/bin:\
-$HOME/go/bin:\
-$HOME/.t3/bin:\
-/opt/homebrew/opt/python@3.14/libexec/bin:\
-/opt/homebrew/opt/unzip/bin:\
-/opt/homebrew/share/google-cloud-sdk/bin:\
-/opt/homebrew/bin:\
-/opt/homebrew/sbin:\
-$PATH"
-
-# Ask mode (plan-then-confirm prompt before install/upgrade/reinstall) became the
-# default in recent Homebrew; HOMEBREW_NO_ASK is the documented opt-out so update
-# runs (`ua`) and manual upgrades proceed unattended. A bare `--ask` still overrides.
-export HOMEBREW_NO_ASK=1
-export HOMEBREW_NO_ENV_HINTS=1
+if [[ $OSTYPE == darwin* ]]; then
+  source "$ZSH_SETTINGS_DIR/macos/exports.zsh"
+else
+  source "$ZSH_SETTINGS_DIR/linux/env.sh"
+  path=("$HOME/.t3/bin" "${path[@]}")
+fi
+path=("$ZSH_SETTINGS_DIR/bin" "$HOME/.local/bin" "$HOME/.local/share/mise/shims" "${path[@]}")
 
 export LANG="en_US.UTF-8"
 
@@ -39,16 +26,6 @@ fi
 export BAT_THEME="ansi"
 
 export RIPGREP_CONFIG_PATH="$ZSH_SETTINGS_DIR/ripgreprc"
-
-# Homebrew's Python is externally-managed (PEP 668), so pip refuses to install
-# without this. Tracked here instead of untracked ~/.config/pip so fresh
-# machines work. bin/_lib.sh sets the same for the bash scripts.
-export PIP_BREAK_SYSTEM_PACKAGES=1
-
-# npm comes from mise ("npm:npm" in the mise config) so it stays at its latest
-# release. Without this, that npm derives its global prefix from its own mise
-# install folder. bin/_lib.sh sets the same.
-export NPM_CONFIG_PREFIX=/opt/homebrew
 
 # astro and vite call module.enableCompileCache(). Bun keys each entry by file path and never
 # evicts, so every build's content-hashed chunks add entries to $TMPDIR/node-compile-cache without

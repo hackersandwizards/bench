@@ -12,4 +12,6 @@ endfunction
 
 command! ClearRegisters call ClearRegisters()
 
-set rtp+=/opt/homebrew/opt/fzf
+if executable('brew')
+    execute 'set rtp+=' . fnameescape(fnamemodify(exepath('brew'), ':h:h') . '/opt/fzf')
+endif

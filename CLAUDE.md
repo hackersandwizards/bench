@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Purpose
 
-Terminal and machine setup for hackers&wizards on Apple Silicon macOS: zsh configuration and dotfiles (Ghostty, Starship, fzf), the install wizard with its Brewfile and `docs/` snapshots, and the `bench-*` maintenance commands.
+Shared zsh, Stow dotfiles, mise, hooks and diagnostics for Apple Silicon Macs and Linux hosts. Only the Mac installer is ready.
 
 ## Structure
 
@@ -19,11 +19,13 @@ plugins-post.txt      # Antidote post-compinit plugins (fzf-tab)
 starship.toml         # Starship prompt config
 ripgreprc             # rg defaults, wired via RIPGREP_CONFIG_PATH in exports.zsh
 secrets.zsh           # Untracked, gitignored - API keys go here
-install.sh            # Fresh-machine bootstrap (sources bin/_lib.sh)
-macos.sh              # Opt-in macOS system defaults
-Brewfile              # Executable source of truth for brew packages
-bin/                  # Maintenance commands (bench-doctor/update/export/paths/clean/test/prefs-diff, safari-favorites, _lib.sh) plus transcribe (speech to text) and calcopy (iCloud calendar corrections)
-calcopy/              # Swift EventKit helper and app metadata; bin/calcopy builds the signed bundle in .calcopy/
+install.sh            # Selects macos/install.sh or linux/install.sh by uname
+bin/                  # Shared _lib.sh and bench-doctor, plus bench-update/export/paths/clean/test
+macos/                # Mac wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh and init.zsh
+macos/bin/            # bench-prefs-diff, safari-favorites, transcribe and calcopy
+macos/calcopy/        # Swift EventKit helper; the signed bundle stays in .calcopy/
+macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
+linux/                # env.sh locates the Antidote clone; install.sh stops before making changes
 assets/               # Desktop wallpapers copied from the brand repository; origin and version in assets/SOURCE.txt
 fonts/                # Only fonts with verified redistribution rights (repo is public); free families come as Brewfile font casks
 .githooks/pre-commit  # betterleaks + shellcheck + zsh -n on staged files
@@ -40,7 +42,7 @@ docs/                 # Package + machine-state snapshots, replayed by install.s
 - Internal paths use `$ZSH_SETTINGS_DIR` (set by `init.zsh` self-discovery, no hardcoded install location)
 - Global npm/bun packages preferred over system installs
 - Runtimes and CLI tools via mise (`home/.config/mise/config.toml`), except where a kept brew formula depends on the brew runtime (python@3.14), and Rust, which rustup from the Brewfile owns
-- `/opt/homebrew` hardcoded, Apple Silicon only (Intel Macs not supported)
+- Keep Apple Silicon Homebrew paths in `macos/` and Mac snapshots in `docs/` (review). Intel Macs are not supported.
 
 ## Defaults ownership
 

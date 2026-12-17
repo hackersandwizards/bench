@@ -20,7 +20,7 @@ case $mode in
      if [[ $1 == /* ]]; then input=("$1"); else input=("$PWD/$1"); fi ;;
 esac
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 state="$root/.calcopy"
 app="$state/CalCopy.app"
 stamp="$app/Contents/Resources/source.sha256"
@@ -56,15 +56,15 @@ else
     exit 1
   fi
   locked=1
-  hash=$(cd "$root/calcopy" && shasum -a 256 main.swift Info.plist | shasum -a 256)
+  hash=$(cd "$root/macos/calcopy" && shasum -a 256 main.swift Info.plist | shasum -a 256)
   hash=${hash%% *}
   if [[ ! -f $stamp || $(<"$stamp") != "$hash" ]]; then
     build=$(mktemp -d "$state/build.XXXXXX")
     new_app="$build/CalCopy.app"
     mkdir -p "$new_app/Contents/MacOS" "$new_app/Contents/Resources"
-    cp "$root/calcopy/Info.plist" "$new_app/Contents/"
+    cp "$root/macos/calcopy/Info.plist" "$new_app/Contents/"
     printf '%s\n' "$hash" > "$new_app/Contents/Resources/source.sha256"
-    if ! swiftc -module-cache-path "$state/module-cache" "$root/calcopy/main.swift" \
+    if ! swiftc -module-cache-path "$state/module-cache" "$root/macos/calcopy/main.swift" \
       -o "$new_app/Contents/MacOS/CalCopy" || ! codesign --force --sign - "$new_app"; then
       echo 'ERROR CalCopy build failed. The previous app was left in place.' >&2
       exit 1

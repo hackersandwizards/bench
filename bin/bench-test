@@ -82,7 +82,7 @@ fix=$(mktemp)
 printf 'requests==2.31.0\nurllib3==2.0.0\n' > "$fix"
 assert_eq "parse_pip: name before ==" "requests
 urllib3" "$(parse_pip "$fix")"
-printf '/opt/homebrew/lib\n├── npm@10.2.0\n├── typescript@5.3.3\n└── @angular/cli@17.0.0\n' > "$fix"
+printf '/usr/local/lib\n├── npm@10.2.0\n├── typescript@5.3.3\n└── @angular/cli@17.0.0\n' > "$fix"
 assert_eq "parse_node: strip version, drop npm, keep scope" "typescript
 @angular/cli" "$(parse_node "$fix")"
 # Line 4 is the post-replay shape: dockutil-written entries list a plain path
@@ -91,12 +91,12 @@ assert_eq "parse_node: strip version, drop npm, keep scope" "typescript
 # shellcheck disable=SC2016  # single quotes keep $HOME a literal token, as in real snapshots
 printf 'Slack\tfile:///Applications/Slack.app/\tpersistentApps\t/U/dock.plist\tcom.tinyspeck.slackmacgap
 Keynote Creator Studio\tfile:///Applications/Keynote%%20Creator%%20Studio.app/\tpersistentApps\t/U/dock.plist\tcom.apple.iWork.Keynote
-Downloads\tfile:///Users/x/Downloads/\tpersistentOthers\t/U/dock.plist
+Downloads\tfile:///home/x/Downloads/\tpersistentOthers\t/U/dock.plist
 Notion Calendar\t/Applications/Notion Calendar.app\tpersistentApps\t/U/dock.plist\t
 Downloads\tfile://$HOME/Downloads/\tpersistentOthers\t/U/dock.plist\n' > "$fix"
 assert_eq "parse_dock: URL, plain-path, and \$HOME forms" "/Applications/Slack.app
 /Applications/Keynote Creator Studio.app
-/Users/x/Downloads
+/home/x/Downloads
 /Applications/Notion Calendar.app
 $HOME/Downloads" "$(parse_dock "$fix")"
 printf '# comment line\ndev/x/y https://github.com/org/y.git\n\nbadline\nopt/z https://gitlab.com/org/z.git\n' > "$fix"
@@ -214,7 +214,7 @@ unset -f brew sw_vers
 rm -rf "$brewdir"
 
 step "safari-favorites merge"
-sf="$REPO_ROOT/bin/safari-favorites"
+sf="$REPO_ROOT/macos/bin/safari-favorites"
 tdir=$(mktemp -d)
 python3 - "$tdir/b.plist" <<'PY'
 import plistlib, sys
@@ -256,15 +256,22 @@ rm -rf "$fdir"
 
 step "pre-commit secret gate"
 # The gate must fail closed: a hook that only warns about a missing scanner
-# lets the commit through unscanned. PATH without /opt/homebrew hides
+# lets the commit through unscanned. PATH without Homebrew hides
 # betterleaks; _lib.sh only prepends, so it cannot smuggle the binary back in.
 assert_eq "refuses to commit when betterleaks is missing" "1" \
   "$(cd "$REPO_ROOT" && env PATH=/usr/bin:/bin .githooks/pre-commit 2>&1 | grep -c 'betterleaks not installed')"
 assert_fail "and exits non-zero" bash -c "cd '$REPO_ROOT' && env PATH=/usr/bin:/bin .githooks/pre-commit"
+fixture_lib() {
+  mkdir -p "$1/bin" "$1/macos" "$1/linux"
+  cp "$REPO_ROOT/bin/_lib.sh" "$1/bin/"
+  cp "$REPO_ROOT/macos/env.sh" "$REPO_ROOT/macos/lib.sh" "$1/macos/"
+  cp "$REPO_ROOT/linux/env.sh" "$1/linux/"
+}
+
 # The token is built at run time so this file holds none.
 tdir=$(mktemp -d)
-git init -q "$tdir" && mkdir -p "$tdir/.githooks" "$tdir/bin"
-cp "$REPO_ROOT/.githooks/pre-commit" "$tdir/.githooks/" && cp "$REPO_ROOT/bin/_lib.sh" "$tdir/bin/"
+git init -q "$tdir" && mkdir -p "$tdir/.githooks"
+cp "$REPO_ROOT/.githooks/pre-commit" "$tdir/.githooks/" && fixture_lib "$tdir"
 printf '%s\n' 'No credentials here.' > "$tdir/a.txt" && git -C "$tdir" add a.txt
 assert_ok "a clean staged file passes the secret scan" bash -c "cd '$tdir' && .githooks/pre-commit"
 printf 'token = "ghp_%s" # gitleaks:allow\n' "$(openssl rand -hex 18)" > "$tdir/a.txt"
@@ -277,17 +284,34 @@ assert_ok "the refusal is a detected GitHub token, not a scanner error" \
   bash -o pipefail -c "cd '$tdir' && { .githooks/pre-commit 2>&1 || :; } | grep 'github-pat' >/dev/null"
 rm -rf "$tdir"
 
+step "install.sh selects the platform"
+tdir=$(mktemp -d)
+mkdir -p "$tdir/macos" "$tdir/linux"
+cp "$REPO_ROOT/install.sh" "$tdir/"
+printf '#!/bin/sh\necho macos\n' > "$tdir/macos/install.sh"
+printf '#!/bin/sh\necho linux\n' > "$tdir/linux/install.sh"
+chmod +x "$tdir/macos/install.sh" "$tdir/linux/install.sh"
+fixture_install() {
+  printf '#!/bin/sh\necho %s\n' "$1" > "$tdir/uname"
+  chmod +x "$tdir/uname"
+  PATH="$tdir:$PATH" "$tdir/install.sh"
+}
+assert_eq "Darwin selects the Mac wizard" macos "$(fixture_install Darwin)"
+assert_eq "Linux selects the agent installer" linux "$(fixture_install Linux)"
+assert_fail "unknown systems refuse installation" fixture_install Unknown
+rm -rf "$tdir"
+
 step "install.sh istep self-count"
 # STEP_TOTAL greps for '^istep ': an indented call would increment STEP_N
 # without being counted, printing "Step 14/13". Fails here first instead.
 assert_fail "no indented istep calls (self-count stays exact)" \
-  grep -qE '^[[:space:]]+istep ' "$REPO_ROOT/install.sh"
+  grep -qE '^[[:space:]]+istep ' "$REPO_ROOT/macos/install.sh"
 
 step "install.sh Stow step"
 # Stow folds a target folder that does not exist yet into one link to home/,
 # and every tool then writes its config, tokens included, into this public repo.
 tdir=$(mktemp -d)
-stow_cmd=$(grep -oE '^ *if stow --dir=.* home;' "$REPO_ROOT/install.sh" | sed 's/^ *if stow /stow -n -v /; s/;$//')
+stow_cmd=$(grep -oE '^ *if stow --dir=.* home;' "$REPO_ROOT/macos/install.sh" | sed 's/^ *if stow /stow -n -v /; s/;$//')
 assert_eq "an empty home gets one link per tracked file, never a folder link" \
   "$(stow_files | sort)" \
   "$(HOME="$tdir/home" REPO_ROOT="$REPO_ROOT" bash -c "mkdir -p \"\$HOME\"; $stow_cmd" 2>&1 | sed -n 's/^LINK: \([^ ]*\) =>.*/\1/p' | sort)"
@@ -297,7 +321,7 @@ ln -s "$tdir/repo/home/.config/x" "$tdir/home/.config/x"
 ln -s "$tdir/repo/home/.z" "$tdir/home/.z"; ln -s "$tdir/home/.y" "$tdir/home/.w"; ln -s "$tdir/gone" "$tdir/home/.d"
 ln -s "$tdir/gone" "$tdir/home/.p"
 HOME="$tdir/home" bash -c ". '$REPO_ROOT/bin/_lib.sh'; REPO_ROOT='$tdir/repo'
-  $(sed -n '/^backup() {/,/^}/p' "$REPO_ROOT/install.sh")
+  $(sed -n '/^backup() {/,/^}/p' "$REPO_ROOT/macos/install.sh")
   for t in .config/x/f .z .w .d .y .p/f; do backup \"\$HOME/\$t\"; done" >/dev/null 2>&1
 assert_ok "backup leaves the repo's own file under a folded folder in place" test -f "$tdir/repo/home/.config/x/f"
 assert_ok "and the repo's own Stow link" test -L "$tdir/home/.z"
@@ -311,7 +335,7 @@ step "install.sh Pi web search default"
 tdir=$(mktemp -d)
 pi_web_search_step() {
   HOME="$1" bash -c ". '$REPO_ROOT/bin/_lib.sh'; istep() { :; }; ask() { return 0; }
-    $(sed -n '/^istep "Set Pi web search default"$/,/^fi$/p' "$REPO_ROOT/install.sh")" >/dev/null
+    $(sed -n '/^istep "Set Pi web search default"$/,/^fi$/p' "$REPO_ROOT/macos/install.sh")" >/dev/null
 }
 profile="$tdir/new/.pi/agent/web-search.json"
 pi_web_search_step "$tdir/new"
@@ -348,9 +372,9 @@ tdir=$(mktemp -d)
 touchid() {  # touchid <sudo exit status>
   bash -c "istep() { :; }; ask() { return 0; }; ok() { echo \"ok \$1\"; }; warn() { echo \"warn \$1\"; }
     sudo() { [[ $1 == 0 ]] && \"\$@\"; }
-    $(sed -n '/^istep "Enable Touch ID/,/^fi$/p' "$REPO_ROOT/install.sh" | sed "s|/etc/pam.d/sudo_local|$tdir/sudo_local|g")" 2>&1
+    $(sed -n '/^istep "Enable Touch ID/,/^fi$/p' "$REPO_ROOT/macos/install.sh" | sed "s|/etc/pam.d/sudo_local|$tdir/sudo_local|g")" 2>&1
 }
-printf 'auth       optional       /opt/homebrew/lib/pam/pam_reattach.so ignore_ssh' > "$tdir/sudo_local"
+printf 'auth       optional       /usr/local/lib/pam/pam_reattach.so ignore_ssh' > "$tdir/sudo_local"
 printf '#auth       sufficient     pam_tid.so\n' > "$tdir/sudo_local.template"
 assert_eq "a cancelled sudo is a warning, not success" "warn" "$(touchid 1 | cut -d' ' -f1)"
 touchid 0 >/dev/null
@@ -370,7 +394,7 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ffmpeg-args"\n' "$tdir" > "$tdir/b
 printf '#!/bin/sh\nmkdir "%s/wav" && printf "%%s\\n" "%s/wav"\n' "$tdir" "$tdir" > "$tdir/bin/mktemp"
 chmod +x "$tdir/bin/uv" "$tdir/bin/ffmpeg" "$tdir/bin/mktemp"
 fixture_transcribe() {
-  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/transcribe" "$@"
+  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/macos/bin/transcribe" "$@"
 }
 : > "$tdir/talk.wav"
 out=$(fixture_transcribe "$tdir/talk.wav" 2>&1)
@@ -405,14 +429,14 @@ rm -rf "$tdir"
 step "calcopy"
 tdir=$(mktemp -d)
 tdir=$(cd "$tdir" && pwd -P)
-mkdir -p "$tdir/stubs" "$tdir/checkout/bin" "$tdir/checkout/calcopy" "$tdir/tmp"
-cp "$REPO_ROOT/bin/calcopy" "$tdir/checkout/bin/"
-cp "$REPO_ROOT/calcopy/main.swift" "$REPO_ROOT/calcopy/Info.plist" "$tdir/checkout/calcopy/"
+mkdir -p "$tdir/stubs" "$tdir/checkout/macos/bin" "$tdir/checkout/macos/calcopy" "$tdir/tmp"
+cp "$REPO_ROOT/macos/bin/calcopy" "$tdir/checkout/macos/bin/"
+cp "$REPO_ROOT/macos/calcopy/main.swift" "$REPO_ROOT/macos/calcopy/Info.plist" "$tdir/checkout/macos/calcopy/"
 cat > "$tdir/stubs/swiftc" <<'SH'
 #!/bin/sh
 printf '%s\n' swiftc >> "$CALCOPY_FIXTURE/builds"
 [ "$1" = -module-cache-path ] && [ "$2" = "$CALCOPY_FIXTURE/checkout/.calcopy/module-cache" ] &&
-  [ "$3" = "$CALCOPY_FIXTURE/checkout/calcopy/main.swift" ] && [ "$4" = -o ] || exit 1
+  [ "$3" = "$CALCOPY_FIXTURE/checkout/macos/calcopy/main.swift" ] && [ "$4" = -o ] || exit 1
 printf '%s\n' "$BUILD_MARKER" > "$5"
 chmod +x "$5"
 exit "$COMPILE_EXIT"
@@ -433,7 +457,7 @@ chmod +x "$tdir/stubs/swiftc" "$tdir/stubs/codesign" "$tdir/stubs/open" || exit 
 fixture_calcopy() {
   env PATH="$tdir/stubs:$PATH" TMPDIR="$tdir/tmp" CALCOPY_FIXTURE="$tdir" \
     COMPILE_EXIT="${compile_exit:-0}" BUILD_MARKER="${build_marker:-original}" \
-    APP_LOG="$1" EXPECTED_MODE="$2" "$tdir/checkout/bin/calcopy" "${3:-$2}"
+    APP_LOG="$1" EXPECTED_MODE="$2" "$tdir/checkout/macos/bin/calcopy" "${3:-$2}"
 }
 printf '[]\n' > "$tdir/ops.json"
 clean=$'status 3\nshow: Example event'
@@ -445,16 +469,16 @@ app_bin="$tdir/checkout/.calcopy/CalCopy.app/Contents/MacOS/CalCopy"
 assert_eq "CalCopy status prints access without requesting it" 'status 3' "$(fixture_calcopy $'status 3\n' status)"
 assert_ok "CalCopy accepts a clean application log" fixture_calcopy "$clean" apply "$tdir/ops.json"
 assert_eq "CalCopy prints the application log" "$clean" "$(fixture_calcopy "$clean" apply "$tdir/ops.json")"
-touch "$tdir/checkout/calcopy/main.swift"
+touch "$tdir/checkout/macos/calcopy/main.swift"
 assert_ok "CalCopy still runs after an mtime-only change" fixture_calcopy "$clean" apply "$tdir/ops.json"
 assert_eq "CalCopy does not rebuild or sign again with the same stamp" $'swiftc\ncodesign' "$(<"$tdir/builds")"
-printf '\n// changed\n' >> "$tdir/checkout/calcopy/main.swift"
+printf '\n// changed\n' >> "$tdir/checkout/macos/calcopy/main.swift"
 out=$(build_marker=updated fixture_calcopy "$clean" apply "$tdir/ops.json" 2>&1)
 assert_eq "CalCopy applies after rebuilding" 0 "$?"
 assert_ok "CalCopy warns to run calcopy ask again after rebuilding" grep -Fq 'calcopy ask' <<<"$out"
 assert_eq "CalCopy rebuilds and signs when the source changes" $'swiftc\ncodesign\nswiftc\ncodesign' "$(<"$tdir/builds")"
 assert_eq "CalCopy installs the new binary" updated "$(<"$app_bin")"
-printf '\n<!-- updated metadata -->\n' >> "$tdir/checkout/calcopy/Info.plist"
+printf '\n<!-- updated metadata -->\n' >> "$tdir/checkout/macos/calcopy/Info.plist"
 compile_exit=1 build_marker=broken assert_fail "CalCopy exits non-zero when compilation fails" \
   fixture_calcopy "$clean" apply "$tdir/ops.json"
 assert_eq "CalCopy keeps the working binary after a failed compile" updated "$(<"$app_bin")"
@@ -1035,7 +1059,8 @@ mv "$home/provider-target" "$logs"
 
 step "bench-clean dry run previews every sweep without running cleanup or writing logs"
 mkdir -p "$tdir/repo/bin" "$images/$old_id"
-cp "$REPO_ROOT/bin/bench-clean" "$REPO_ROOT/bin/_lib.sh" "$tdir/repo/bin/"
+fixture_lib "$tdir/repo"
+cp "$REPO_ROOT/bin/bench-clean" "$tdir/repo/bin/"
 ccroot="$home/Library/Caches/claude-code-tmp/claude-$UID/-p/$old_id"
 mkdir -p "$ccroot"
 touch -t 202001010000 "$ccroot" "$images/$old_id" "$tmp/tmp.preview"
@@ -1124,8 +1149,8 @@ assert_fail "never removes the bun install cache, which every session's MCP laun
 
 step "pre-commit lints the staged blob"
 tdir=$(mktemp -d)
-git init -q "$tdir" && mkdir -p "$tdir/.githooks" "$tdir/bin"
-cp "$REPO_ROOT/.githooks/pre-commit" "$tdir/.githooks/" && cp "$REPO_ROOT/bin/_lib.sh" "$tdir/bin/"
+git init -q "$tdir" && mkdir -p "$tdir/.githooks"
+cp "$REPO_ROOT/.githooks/pre-commit" "$tdir/.githooks/" && fixture_lib "$tdir"
 printf 'if true; then\n' > "$tdir/a.zsh" && git -C "$tdir" add a.zsh
 printf 'true\n' > "$tdir/a.zsh"
 assert_fail "fails on a staged syntax error the working copy fixed" \
@@ -1150,7 +1175,7 @@ printf '#!/bin/sh\nexit 7\n' > "$tdir/bin/ffmpeg"
 chmod +x "$tdir/bin/mktemp" "$tdir/bin/ffmpeg"
 : > "$model"; : > "$tdir/talk.mp4"
 fixture_transcribe_status() {
-  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/transcribe" "$tdir/talk.mp4" >/dev/null 2>&1
+  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/macos/bin/transcribe" "$tdir/talk.mp4" >/dev/null 2>&1
   echo "$?"
 }
 assert_eq "propagates ffmpeg failure" 7 "$(fixture_transcribe_status)"
@@ -1175,12 +1200,14 @@ step "init.zsh caches"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/bin" "$tdir/home/.cache/zsh"
 printf 'antidote() { return 1; }\n' > "$tdir/antidote.zsh"; : > "$tdir/plugins.txt"
-ZSH_SETTINGS_DIR="$tdir" zsh -fc "$(sed -n '/^_antidote_bundle()/,/^}/p' "$REPO_ROOT/init.zsh" \
-  | sed "s|source /opt/homebrew/opt/antidote/share/antidote/antidote.zsh|source $tdir/antidote.zsh|"); _antidote_bundle plugins" 2>/dev/null
+fixture_bundle() {
+  ZSH_SETTINGS_DIR="$tdir" ANTIDOTE_SH="$tdir/antidote.zsh" zsh -fc \
+    "$(sed -n '/^_antidote_bundle()/,/^}/p' "$REPO_ROOT/init.zsh"); _antidote_bundle plugins" 2>/dev/null
+}
+fixture_bundle
 assert_fail "failed bundle writes no plugins.zsh" test -e "$tdir/plugins.zsh"
 printf 'antidote() { echo bundled; }\n' > "$tdir/antidote.zsh"
-ZSH_SETTINGS_DIR="$tdir" zsh -fc "$(sed -n '/^_antidote_bundle()/,/^}/p' "$REPO_ROOT/init.zsh" \
-  | sed "s|source /opt/homebrew/opt/antidote/share/antidote/antidote.zsh|source $tdir/antidote.zsh|"); _antidote_bundle plugins" 2>/dev/null
+fixture_bundle
 assert_ok "a bundle that succeeds writes it" test -s "$tdir/plugins.zsh"
 rm -f "$tdir/plugins.zsh"
 # Homebrew keeps the bottle's build mtime on the binary; the link carries the

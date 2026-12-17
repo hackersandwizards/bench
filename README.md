@@ -31,7 +31,7 @@ cd ~/dev/hackersandwizards/internal/bench
 ./install.sh
 ```
 
-The wizard asks before every step and can be re-run. It ends on `Done` with a recap of any warnings. Open a new terminal, then run `bench-doctor`: it checks that everything is wired up. Then work through [After the wizard](docs/setup.md#after-the-wizard).
+`install.sh` selects the installer with `uname`. On Linux it stops without making changes. On a Mac the wizard asks before every step and can be re-run. It ends on `Done` with a recap of any warnings. Open a new terminal, then run `bench-doctor`: it checks that everything is wired up. Then work through [After the wizard](docs/setup.md#after-the-wizard).
 
 `./macos.sh` sets about 60 macOS system defaults and the default apps; the wizard offers it as one of its steps. Its trackpad and keyboard defaults apply after a logout.
 

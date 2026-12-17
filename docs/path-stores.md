@@ -14,7 +14,7 @@ A store whose app is running is left alone and named under "Manual steps": quit 
 
 ## How a match works
 
-A store may spell the same folder four ways: absolute (`/Users/…/opt/x`), `~/opt/x`, `$HOME/opt/x` and `${HOME}/opt/x`. A match ends where the path ends, so `/opt/x` never hits `/opt/x-old` or `/opt/x.bak`, while a sentence's closing dot still ends it. Claude Code names a project folder after its path with every character other than a letter or digit turned into `-`. That encoding is lossy (`/opt/x-y` and `/opt/x/y` encode alike), so `bench-paths` reads the `cwd` field in a project's transcripts before it renames the project.
+A store may spell the same folder four ways: absolute (`/home/user/opt/x`), `~/opt/x`, `$HOME/opt/x` and `${HOME}/opt/x`. A match ends where the path ends, so `/opt/x` never hits `/opt/x-old` or `/opt/x.bak`, while a sentence's closing dot still ends it. Claude Code names a project folder after its path with every character other than a letter or digit turned into `-`. That encoding is lossy (`/opt/x-y` and `/opt/x/y` encode alike), so `bench-paths` reads the `cwd` field in a project's transcripts before it renames the project.
 
 ## Stores bench-paths rewrites
 
