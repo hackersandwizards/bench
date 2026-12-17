@@ -23,7 +23,7 @@ done
 have pacman || abort 'Linux setup currently requires pacman (Arch or CachyOS). No changes made.'
 cd "$HOME"
 export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never BUN_INSTALL="$HOME/.bun"
-export PATH="$REPO_ROOT/bin:$HOME/.local/bin:$HOME/.t3/bin:$BUN_INSTALL/bin:$PATH"
+export PATH="$REPO_ROOT/bin:$HOME/.local/bin:$BUN_INSTALL/bin:$PATH"
 exec </dev/null
 
 step 'System packages'
@@ -101,7 +101,7 @@ fi
 step 'Shell startup'
 quoted_repo=${REPO_ROOT//\'/\'\\\'\'}
 # shellcheck disable=SC2016
-profile_line='export PATH='"'$quoted_repo/bin'"':"$HOME/.local/bin:$HOME/.t3/bin:$HOME/.bun/bin:$HOME/.local/share/mise/shims:$PATH"'
+profile_line='export PATH='"'$quoted_repo/bin'"':"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/mise/shims:$PATH"'
 if ! grep -qxF -- "$profile_line" "$HOME/.profile" 2>/dev/null; then
   printf '\n%s\n' "$profile_line" >> "$HOME/.profile"
 else
