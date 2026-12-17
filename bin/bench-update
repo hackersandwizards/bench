@@ -24,8 +24,14 @@ fi
 # that no tracked config selects any more. A project that pins one again reinstalls it.
 _mise_upgrade() ( cd "$HOME" && mise upgrade --prune && mise prune --yes )
 step "Stow dotfiles"
+# A restow links every file in a package, untracked ones too (a token a tool wrote
+# through a folded folder): those wait for a human, as bench-doctor reports.
+untracked=$(git -C "$REPO_ROOT" ls-files -o -- home "$(stow_platform)/home")
 if ! have stow; then
   warn "stow is not installed — install it with the package manager; mise tools skipped"
+elif [[ -n $untracked ]]; then
+  warn "untracked Stow files — move them out of the public repo, then re-run bench-update; mise tools skipped:"
+  printf '%s\n' "$untracked" | indent
 elif stow_home; then
   ok "Shared and platform dotfiles linked"
   have mise && run "mise tools" _mise_upgrade

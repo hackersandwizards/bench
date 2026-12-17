@@ -419,6 +419,13 @@ out=$(update_fixture)
 assert_ok "update names the Stow conflict, keeps the file and skips mise" \
   bash -c 'grep -qF .conflict <<<"$1" && grep -qF "mise tools skipped" <<<"$1" && test ! -s "$2" && test "$(cat "$3")" = local' \
   _ "$out" "$tdir/home/mise-calls" "$tdir/home/.conflict"
+git -C "$tdir/repo" rm -q --cached -- "$overlay/home/.conflict" && rm -f "$tdir/repo/$overlay/home/.conflict"
+: > "$tdir/home/mise-calls"
+echo secret > "$tdir/repo/home/.token"
+out=$(update_fixture)
+assert_ok "update links no untracked package file and skips mise" \
+  bash -c 'grep -qF .token <<<"$1" && grep -qF "mise tools skipped" <<<"$1" && test ! -s "$2" && test ! -e "$3"' \
+  _ "$out" "$tdir/home/mise-calls" "$tdir/home/.token"
 unset -f update_fixture
 rm -rf "$tdir"
 
