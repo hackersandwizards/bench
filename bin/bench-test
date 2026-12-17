@@ -1657,5 +1657,111 @@ assert_eq "a failed move: no path" "" "$(launch)"
 assert_eq "and no private install folder left" "" "$(find "$tdir/cache" -maxdepth 1 -name '.install-*')"
 chmod 755 "$tdir/cache/chrome"; rm -rf "$tdir"
 
+step "bench-system-update: news gate, update and restart decision"
+tdir=$(mktemp -d); sr="$tdir/root"; stub="$tdir/stub"; sysu="$REPO_ROOT/linux/bin/bench-system-update"
+now=$(date +%s)
+at() {  # at <epoch> <date format>, in UTC
+  if [[ $OSTYPE == darwin* ]]; then LC_ALL=C date -u -r "$1" "$2"; else LC_ALL=C date -u -d "@$1" "$2"; fi
+}
+stamp() { TZ=UTC touch -t "$(at "$1" +%Y%m%d%H%M.%S)" "${@:2}"; }
+logline() { echo "[$(at "$1" +%FT%T)+0000] $2"; }
+item() { printf '<item><title>%s</title><pubDate>%s</pubDate></item>\n' "$2" "$(at "$1" '+%a, %d %b %Y %H:%M:%S +0000')"; }
+mkdir -p "$stub"
+printf '#!/bin/sh\ncat "%s/uname"\n' "$tdir" > "$stub/uname"
+printf '#!/bin/sh\ncat "%s/feed"\n' "$tdir" > "$stub/curl"
+cat > "$stub/sudo" <<'EOF'
+#!/bin/sh
+[ "$1" = -n ] && shift
+exec "$@"
+EOF
+cat > "$stub/pacman" <<EOF
+#!/usr/bin/env bash
+T="$tdir"
+case \$1 in
+  -Qq) shift; [[ -f \$T/qerr ]] && { cat "\$T/qerr" >&2; exit 1; }
+       rc=0; for p; do if grep -qx "\$p" "\$T/installed"; then echo "\$p"; else echo "error: package '\$p' was not found" >&2; rc=1; fi; done; exit \$rc ;;
+  -Syu) : > "\$T/syu.ran"; cat "\$T/syu.out"; exit "\$(cat "\$T/syu.rc")" ;;
+esac
+EOF
+chmod +x "$stub"/*
+sys_reset() {
+  chmod -R u+rwX "$tdir" 2>/dev/null; rm -rf "$sr" "$tdir/state" "$tdir/qerr" "$tdir/syu.ran"
+  local m="$sr/usr/lib/modules" b="$sr/boot/mid/linux-cachyos"
+  mkdir -p "$m/6.1-c" "$m/6.2-c" "$sr/var/log" "$sr/proc" "$b"
+  echo linux-cachyos > "$m/6.1-c/pkgbase"; echo linux-cachyos > "$m/6.2-c/pkgbase"
+  echo old > "$m/6.1-c/vmlinuz"; echo new > "$m/6.2-c/vmlinuz"
+  stamp $((now - 86400)) "$m/6.1-c/vmlinuz"; stamp $((now - 1800)) "$m/6.2-c/vmlinuz"
+  cp "$m/6.2-c/vmlinuz" "$b/vmlinuz-linux-cachyos"; stamp $((now - 1700)) "$b/vmlinuz-linux-cachyos"
+  touch "$b/initramfs-linux-cachyos" "$b/initramfs-linux-cachyos-fallback"
+  stamp $((now - 1600)) "$b/initramfs-linux-cachyos" "$b/initramfs-linux-cachyos-fallback"
+  printf '%s\n' 'timeout: 5' 'default_entry: 2' '/+CachyOS' '    comment: machine-id=mid' '//linux-cachyos' \
+    '    protocol: linux' '    kernel_path: boot():/mid/linux-cachyos/vmlinuz-linux-cachyos' \
+    '    module_path: boot():/mid/linux-cachyos/initramfs-linux-cachyos' '//linux-cachyos-fallback' \
+    '    protocol: linux' '    kernel_path: boot():/mid/linux-cachyos/vmlinuz-linux-cachyos' \
+    '    module_path: boot():/mid/linux-cachyos/initramfs-linux-cachyos-fallback' > "$sr/boot/limine.conf"
+  echo "btime $((now - 3600))" > "$sr/proc/stat"
+  { logline $((now - 7300)) "[PACMAN] Running 'pacman -Syu --noconfirm'"
+    logline $((now - 7300)) "[PACMAN] starting full system upgrade"
+    logline $((now - 7250)) "[ALPM] upgraded libgpg-error (1.55-1 -> 1.56-1)"
+    logline $((now - 7200)) "[ALPM] transaction completed"; } > "$sr/var/log/pacman.log"
+  item $((now - 90000)) "Old news" > "$tdir/feed"
+  printf 'linux-cachyos\nglibc\n' > "$tdir/installed"
+  printf ':: Starting full system upgrade...\n(1/1) upgrading libgpg-error\nwarning: /etc/pacman.conf installed as /etc/pacman.conf.pacnew\n' > "$tdir/syu.out"
+  echo 0 > "$tdir/syu.rc"; echo 6.1-c > "$tdir/uname"
+}
+sysu_run() {
+  env BENCH_SYSROOT="$sr" XDG_STATE_HOME="$tdir/state" PATH="$stub:$PATH" "$sysu" "$@" > "$tdir/out" 2>&1
+  echo "$? $(tail -1 "$tdir/out")"
+}
+
+sys_reset
+assert_eq "a newer kernel that Limine boots: restart" "0 restart:kernel 6.2-c" "$(sysu_run)"
+assert_eq "a .pacnew path from the whole output" "pacnew: /etc/pacman.conf.pacnew" "$(grep '^pacnew:' "$tdir/out")"
+assert_eq "no state before record-restart, as after a failed shutdown" "absent" "$([[ -e $tdir/state/bench-restart ]] && echo present || echo absent)"
+assert_eq "record-restart writes the date and the kernel" "$(date +%F) 6.2-c" "$(sysu_run record-restart >/dev/null; cat "$tdir/state/bench-restart")"
+assert_eq "a second restart the same day is held" "0 no-restart:restarted today already" "$(sysu_run)"
+echo "2026-01-01 6.2-c" > "$tdir/state/bench-restart"
+assert_eq "a restart that did not boot the kernel is not repeated" "0 no-restart:the last restart did not boot 6.2-c" "$(sysu_run)"
+chmod 000 "$tdir/state/bench-restart"
+assert_eq "an unreadable state file: unknown" "0 unknown:restart state unreadable" "$(sysu_run)"
+
+sys_reset; echo 6.2-c > "$tdir/uname"
+assert_eq "the running kernel is current: no restart" "0 no-restart:running kernel 6.2-c is current" "$(sysu_run)"
+logline $((now - 600)) "[ALPM] upgraded glibc (2.41-1 -> 2.42-1)" >> "$sr/var/log/pacman.log"
+assert_eq "glibc changed since boot: restart" "0 restart:glibc changed since boot" "$(sysu_run)"
+
+sys_reset; item $((now - 3000)) "Delays in onboarding" > "$tdir/feed"
+assert_eq "a feed that does not reach back to the last upgrade stops the update" "1 unknown:Arch news feed does not reach back to the last upgrade" "$(sysu_run)"
+assert_eq "and pacman -Syu did not run" "absent" "$([[ -e $tdir/syu.ran ]] && echo present || echo absent)"
+{ item $((now - 3000)) "Update to linux-cachyos ≥ 9 first"; item $((now - 90000)) "Old news"; } > "$tdir/feed"
+assert_eq "news naming an installed package stops the update" "1 no-restart:news: Update to linux-cachyos ≥ 9 first" "$(sysu_run)"
+{ item $((now - 3000)) "Delays in onboarding"; item $((now - 90000)) "Old news"; } > "$tdir/feed"
+echo "error: could not open database" > "$tdir/qerr"
+assert_eq "an inconclusive package query stops the update" "1 unknown:pacman query failed for news: Delays in onboarding" "$(sysu_run)"
+rm "$tdir/qerr"
+{ logline $((now - 5000)) "[PACMAN] Running 'pacman -Syu --noconfirm'"
+  logline $((now - 5000)) "[PACMAN] starting full system upgrade"
+  logline $((now - 4990)) "[ALPM-SCRIPTLET] ==> ERROR: module not found"
+  logline $((now - 4980)) "[ALPM] transaction completed"; } >> "$sr/var/log/pacman.log"
+{ item $((now - 6000)) "Update to linux-cachyos ≥ 9 first"; item $((now - 90000)) "Old news"; } > "$tdir/feed"
+assert_eq "a -Syu with an error line does not move the news window" "1 no-restart:news: Update to linux-cachyos ≥ 9 first" "$(sysu_run)"
+
+sys_reset; printf 'error: command failed to execute correctly\n' >> "$tdir/syu.out"
+assert_eq "a failed hook under exit 0 is a failed update" "1 no-restart:pacman reported an error" "$(sysu_run)"
+sys_reset; printf '==> FEHLER: Modul nicht gefunden\n' >> "$tdir/syu.out"
+assert_eq "a localised error is a failed update" "1 no-restart:pacman reported an error" "$(sysu_run)"
+sys_reset; echo 1 > "$tdir/syu.rc"
+assert_eq "a pacman exit 1 is a failed update" "1 no-restart:pacman exited 1" "$(sysu_run)"
+
+sys_reset; stamp $((now - 1750)) "$sr/boot/mid/linux-cachyos/initramfs-linux-cachyos-fallback"
+assert_eq "a fallback image older than the kernel: unknown" "0 unknown:stale boot image $sr/boot/mid/linux-cachyos/initramfs-linux-cachyos-fallback" "$(sysu_run)"
+sys_reset; echo old > "$sr/boot/mid/linux-cachyos/vmlinuz-linux-cachyos"
+assert_eq "Limine still boots the old kernel: unknown" "0 unknown:Limine default entry does not boot 6.2-c" "$(sysu_run)"
+sys_reset; sed -i.bak 's/^default_entry: 2$/default_entry: 1/' "$sr/boot/limine.conf"
+assert_eq "a default entry on a directory: unknown" "0 unknown:Limine default entry not recognised" "$(sysu_run)"
+sys_reset; chmod 000 "$sr/var/log/pacman.log"
+assert_eq "an unreadable pacman.log stops the update" "1 unknown:no completed full upgrade in pacman.log" "$(sysu_run)"
+chmod -R u+rwX "$tdir"; rm -rf "$tdir"
+
 step "$passed passed, $failed failed"
 (( failed == 0 ))

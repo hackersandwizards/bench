@@ -11,8 +11,8 @@ allowed-tools: Bash, Read, Edit, Grep, Glob
 
 **The run fixes what is reversible, needs no password, and carries no judgment about what the
 baseline should be. Everything else it reports, with the command that fixes it.** Never answer a
-password prompt, never reach for `sudo` beyond the two `sudo -n` commands this file names for
-Linux, never bypass the pre-commit hook, never write a secret
+password prompt, never reach for `sudo` beyond the `sudo -n` commands this file names for Linux,
+never bypass the pre-commit hook, never write a secret
 value.
 
 Never retry a `bench-*` script and never re-run one with a password: a failed step downgrades to a warn on its own and the run continues. A catch-up run is a normal run.
@@ -26,6 +26,7 @@ Never retry a `bench-*` script and never re-run one with a password: a failed st
 | `bench-clean` | deletes caches, the cache of the Claude app hosting this run included | 2 |
 | `bench-export` | writes `docs/` and `home/`, reports Brewfile drift without writing it | 3 |
 | `bench-doctor` | read-only | 4 |
+| `linux/bin/bench-system-update` | Linux only: Arch news gate, system update, restart decision | 2 and 7 |
 
 `bench-clean` purges the hosting app's cache, so it runs before anything is written to the repo.
 
@@ -52,10 +53,11 @@ assertions.
 
 ### 2. Update the machine
 
-On Linux, the system update in "Linux system update" below comes first. Then, on both systems,
-`bench-update`, then `bench-clean`, which on Linux empties the pacman cache with `sudo -n`. That
-is `ua && cleanup`. Where the system update failed, Linux runs `bench-update` alone.
-
+On Linux, `linux/bin/bench-system-update` comes first: it reads the Arch news, runs
+`sudo -n pacman -Syu --noconfirm` and decides on a restart. Keep its whole output for the report;
+each `pacnew:` line goes to "Needs a human". Then, on both systems, `bench-update`, and
+`bench-clean`, which on Linux empties the pacman cache with `sudo -n`, only where
+`bench-system-update` exited 0. That is `ua && cleanup`.
 
 Keep the full output; the warn lines are this step's product. Shapes to read correctly:
 
@@ -67,27 +69,6 @@ Keep the full output; the warn lines are this step's product. Shapes to read cor
 - `mise upgrade --prune` deletes the tool versions an upgrade replaced, and `mise prune` the ones
   no tracked config selects. Repeat every removal they name in the report. Adopting a newer major line pinned in `home/.config/mise/config.toml` is a
   human's call, not a silent config edit.
-
-#### Linux system update
-
-Arch news is the only source: CachyOS publishes no news feed, so its own changes go unread.
-
-1. **News.** The last successful upgrade is the newest `starting full system upgrade` followed by
-   `transaction completed` in `/var/log/pacman.log`:
-   `awk '/\[PACMAN\] Running/{s=""} /\[PACMAN\] starting full system upgrade/{s=substr($1,2,24)} /\[ALPM\] transaction completed/ && s!=""{t=s} END{print t}' /var/log/pacman.log`.
-   Fetch `curl -fsS https://archlinux.org/feeds/news/` and read every item
-   whose `pubDate` is later. An item asking for manual intervention for a package installed by
-   `pacman -Qq <name>` (exit 0) stops the system update. So does any doubt: no such log line, a
-   failed fetch, a feed or date `date -d` cannot read, or a `pacman -Qq` exit other than 0 or 1. A
-   stop means no system update and no restart this run, and the report names the reason or the
-   item's title and link.
-2. **Update.** `sudo -n pacman -Syu --noconfirm > "$out" 2>&1`, with `$out` a file from `mktemp`.
-   It failed when it exits non-zero, a password request included, or when
-   `grep -E '^error:|==> ERROR|command failed|failed to' "$out"` hits, since pacman exits 0 after
-   a failed hook. A failure means
-   no restart and no `bench-clean` this run, and the report quotes the hit lines. Read the whole
-   file for the snap-pac snapshot numbers and for every `.pacnew` or `.pacsave` path, each of which
-   goes to "Needs a human".
 
 ### 3. Refresh the repo's picture of the machine
 
@@ -179,44 +160,17 @@ report, not a third attempt. Never force-push, never reset.
 
 ### 7. Restart (Linux only)
 
-Restart when all three hold, else the report names the one that failed:
+Only where step 2's last line was `restart:<reason>`, check that no other T3 thread runs: T3's
+`t3_thread_list` with `allProjects` and `includeSubagents` true and `statuses` `preparing`,
+`queued`, `starting`, `running` and `waiting`, paged through `cursor` until `nextCursor` is null,
+lists no thread besides the `currentThreadId` it returns. Without that tool, or on an error or an
+answer without those fields, no restart.
 
-- step 2's pacman ran and did not fail;
-- this prints `restart <kernel>`. It compares the running kernel with the newest `vmlinuz` of the
-  same kernel package on disk, and looks for firmware, microcode, glibc or systemd changed since
-  boot: every running process, PID 1 included, keeps the old glibc and systemd until a restart.
-  Anything it cannot read prints `unknown`, which means no restart:
-
-  ```bash
-  bash <<'EOF'
-  m=/usr/lib/modules r=$(uname -r) log=/var/log/pacman.log
-  s=${XDG_STATE_HOME:-$HOME/.local/state}/bench-restart
-  base=$(cat "$m/$r/pkgbase" 2>/dev/null || cat "$m"/*/pkgbase 2>/dev/null | sort -u)
-  [[ -n $base && $base != *$'\n'* ]] || { echo "unknown: kernel package"; exit; }
-  k=$(for d in "$m"/*/; do [[ $(cat "$d/pkgbase" 2>/dev/null) == "$base" && -f $d/vmlinuz ]] && echo "$(stat -c %Y "$d/vmlinuz") $(basename "$d")"; done | sort -n | tail -1 | cut -d' ' -f2)
-  [[ -n $k ]] || { echo "unknown: no vmlinuz for $base"; exit; }
-  up=$(cut -d. -f1 /proc/uptime 2>/dev/null); [[ $up =~ ^[0-9]+$ && -r $log ]] || { echo "unknown: boot time or log"; exit; }
-  boot=$(( $(date +%s) - up )) libs=
-  while read -r ts _; do t=$(date -d "${ts:1:24}" +%s 2>/dev/null) || { echo "unknown: log time $ts"; exit; }; (( t > boot )) && libs=y; done < <(grep -E '\[ALPM\] (upgraded|installed) (glibc|systemd|linux-firmware[^ ]*|amd-ucode|intel-ucode) ' "$log")
-  [[ $k != "$r" || -n $libs ]] || { echo current; exit; }
-  find /boot -name "initramfs-$base*" -newer "$m/$k/vmlinuz" 2>/dev/null | grep -q . || { echo "unknown: no boot image newer than $k"; exit; }
-  { read -r day last < "$s"; } 2>/dev/null
-  [[ $day == "$(date +%F)" ]] && { echo "held: restarted today"; exit; }
-  [[ $k != "$r" && $last == "$k" ]] && { echo "held: the last restart did not boot $k"; exit; }
-  echo "restart $k"
-  EOF
-  ```
-
-- no other T3 thread runs: T3's `t3_thread_list` with `allProjects` and `includeSubagents` true and
-  `statuses` `preparing`, `queued`, `starting`, `running` and `waiting`, paged through `cursor`
-  until `nextCursor` is null, lists no thread besides the `currentThreadId` it returns. Without that
-  tool, or on an error or an answer without those fields, no restart.
-
-Then, as the last command, with the kernel the check printed:
-`mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}" && echo "$(date +%F) <kernel>" > "${XDG_STATE_HOME:-$HOME/.local/state}/bench-restart" && sudo -n shutdown -r +1 --no-wall`.
-The report names the restart and `sudo shutdown -c`, which cancels it within the minute, only when
-that command exited 0. A thread that starts within that minute ends with the restart: an accepted
-risk. A restart left out is due again in the next run, which checks the machine's state.
+Then `sudo -n shutdown -r +1 --no-wall` as the last command, and only after it exited 0,
+`linux/bin/bench-system-update record-restart`. The report names the restart and
+`sudo shutdown -c`, which cancels it within the minute, only when the shutdown command exited 0. A
+thread that starts within that minute ends with the restart: an accepted risk. A restart left out
+is due again in the next run.
 
 ### 8. Report
 
@@ -227,5 +181,5 @@ Report, in this order and short:
 - what needs a human, one line each with the command
 - what the export decided for you, with the snapshot diffs
 - the gate result, the commit and the push
-- on Linux: the news items read, the pacman result with its snapshot numbers, and the restart
-  decision of step 7 with the line its check printed
+- on Linux: `bench-system-update`'s last line, the snap-pac snapshot numbers in its output, and
+  whether step 7 restarted

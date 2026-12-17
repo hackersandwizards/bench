@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# Arch system update with a restart decision, for update-bench on Linux.
+#   bench-system-update                 news gate, pacman -Syu, restart decision
+#   bench-system-update record-restart  after `sudo -n shutdown -r +1 --no-wall` exited 0
+# The last line is restart:<reason>, no-restart:<reason> or unknown:<reason>; only restart:
+# allows a restart. Exit 0 only when the system update succeeded.
+# BENCH_SYSROOT prefixes every system path, for fixtures.
+set -euo pipefail
+
+root=${BENCH_SYSROOT:-}
+modules=$root/usr/lib/modules
+log=$root/var/log/pacman.log
+state=${XDG_STATE_HOME:-$HOME/.local/state}/bench-restart
+feed_url=https://archlinux.org/feeds/news/
+export LC_ALL=C
+
+end() { echo "$1:$2"; exit "${3:-1}"; }
+
+# Epoch seconds of "YYYY-MM-DD HH:MM:SS" plus a "+HHMM" offset, without GNU date.
+epoch() {
+  local y=$((10#$1)) m=$((10#$2)) d=$((10#$3)) off=$7 era yoe doy doe
+  ((m <= 2)) && y=$((y - 1))
+  era=$((y / 400)); yoe=$((y - era * 400))
+  doy=$(( (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1 ))
+  doe=$((yoe * 365 + yoe / 4 - yoe / 100 + doy))
+  local s=$(( (era * 146097 + doe - 719468) * 86400 + 10#$4 * 3600 + 10#$5 * 60 + 10#$6 ))
+  local o=$(( 10#${off:1:2} * 3600 + 10#${off:3:2} * 60 ))
+  [[ ${off:0:1} == - ]] && echo $((s + o)) || echo $((s - o))
+}
+
+log_epoch() {  # [2026-12-17T05:31:02+0100]
+  [[ $1 =~ ^\[([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})([+-][0-9]{4})\]$ ]] || return 1
+  epoch "${BASH_REMATCH[@]:1}"
+}
+
+rss_epoch() {  # Tue, 08 Dec 2026 15:42:33 +0000
+  local months=JanFebMarAprMayJunJulAugSepOctNovDec m
+  [[ $1 =~ ^[A-Za-z]{3},\ ([0-9]{1,2})\ ([A-Za-z]{3})\ ([0-9]{4})\ ([0-9]{2}):([0-9]{2}):([0-9]{2})\ ([+-][0-9]{4})$ ]] || return 1
+  m=${months%%"${BASH_REMATCH[2]}"*}
+  [[ $m != "$months" ]] || return 1
+  epoch "${BASH_REMATCH[3]}" $((${#m} / 3 + 1)) "${BASH_REMATCH[1]}" "${BASH_REMATCH[@]:4}"
+}
+
+# End time of the newest -Syu block (from one "[PACMAN] Running" line to the next) that holds a
+# full system upgrade and "transaction completed" and no error line.
+last_upgrade() {
+  local line ts block_ts="" syu=0 done=0 bad=0 last=""
+  [[ -r $log ]] || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == *"[PACMAN] Running "* ]]; then
+      ((syu && done && !bad)) && last=$block_ts
+      syu=0 done=0 bad=0
+    fi
+    ts=${line%% *}
+    [[ $line == *"starting full system upgrade"* ]] && syu=1
+    [[ $line == *"[ALPM] transaction completed"* ]] && done=1
+    is_error "$line" && bad=1
+    block_ts=$ts
+  done < "$log"
+  ((syu && done && !bad)) && last=$block_ts
+  [[ -n $last ]] || return 1
+  log_epoch "$last"
+}
+
+# A word "error" or "failed" in any case or the German or French form, never part of a
+# package name such as libgpg-error.
+is_error() {
+  local w='(^|[^[:alnum:]_.-])(error|errors|failed|fehler|fehlgeschlagen|erreur|échec)([^[:alnum:]_.-]|$)'
+  [[ ${1,,} =~ $w ]]
+}
+
+installed_any() {  # exit 0: one is installed, 1: none, 2: unknown
+  local out errs rc=0 line
+  errs=$(mktemp)
+  out=$(pacman -Qq "$@" 2>"$errs") || rc=$?
+  line=$(grep -cvE "^error: package '.+' was not found$" "$errs") || true
+  rm -f "$errs"
+  ((rc <= 1)) || return 2
+  ((rc == 0 || line == 0)) || return 2
+  [[ -n $out ]]
+}
+
+news_gate() {
+  local cutoff feed rest item title date t oldest="" words
+  cutoff=$(last_upgrade) || end unknown "no completed full upgrade in pacman.log"
+  feed=$(curl -fsS --max-time 60 "$feed_url") || end unknown "Arch news feed unreachable"
+  [[ $feed == *"<item>"* ]] || end unknown "Arch news feed has no items"
+  rest=$feed
+  while [[ $rest == *"<item>"* ]]; do
+    rest=${rest#*<item>}; item=${rest%%</item>*}
+    title=${item#*<title>}; title=${title%%</title>*}
+    date=${item#*<pubDate>}; date=${date%%</pubDate>*}
+    t=$(rss_epoch "$date") || end unknown "Arch news date unreadable: $date"
+    [[ -z $oldest ]] || ((t < oldest)) && oldest=$t
+    ((t > cutoff)) || continue
+    # Any installed package named in the title stops the update, and so does "intervention".
+    [[ ${title,,} == *intervention* ]] && end no-restart "news: $title"
+    # Package names start with a letter or digit, so no word reaches pacman as an option.
+    read -ra words <<<"$(tr -c '[:alnum:]+._-' ' ' <<<"${title,,}" | tr ' ' '\n' | grep -E '^[a-z0-9]' | tr '\n' ' ')"
+    ((${#words[@]})) || continue
+    local rc=0; installed_any "${words[@]}" || rc=$?
+    ((rc == 0)) && end no-restart "news: $title"
+    ((rc == 1)) || end unknown "pacman query failed for news: $title"
+  done
+  if [[ -z $oldest ]] || ((oldest > cutoff)); then
+    end unknown "Arch news feed does not reach back to the last upgrade"
+  fi
+}
+
+# Newest module tree of the running kernel's package: prints "<running> <newest>".
+kernels() {
+  local r base d k="" b
+  r=$(uname -r)
+  if [[ -e $modules/$r/pkgbase ]]; then
+    base=$(<"$modules/$r/pkgbase")
+  else
+    base=$(cat "$modules"/*/pkgbase | sort -u) || return 1
+  fi
+  [[ -n $base && $base != *$'\n'* ]] || return 1
+  for d in "$modules"/*/; do
+    [[ -e $d/pkgbase ]] || continue
+    [[ -r $d/pkgbase ]] || return 1
+    b=$(<"$d/pkgbase")
+    [[ $b == "$base" && -f $d/vmlinuz ]] || continue
+    [[ -z $k || $d/vmlinuz -nt $modules/$k/vmlinuz ]] && k=$(basename "$d")
+  done
+  [[ -n $k ]] || return 1
+  echo "$r $k $base"
+}
+
+# The kernel file of Limine's default entry, in limine-entry-tool's layout. Unknown fails.
+boot_kernel() {
+  local esp="" c n=0 conf line depth expanded idx path i vis
+  local -a ancestors=() kern=() dep=() vis_entries=()
+  for c in "$root/boot" "$root/efi" "$root/boot/efi"; do
+    [[ -f $c/limine.conf ]] && { esp=$c; n=$((n + 1)); }
+  done
+  ((n == 1)) || return 1
+  # Limine reads these before $ESP/limine.conf.
+  for c in EFI/limine/limine.conf boot/limine/limine.conf boot/limine.conf limine/limine.conf; do
+    [[ ! -e $esp/$c ]] || return 1
+  done
+  compgen -G "$root/sys/firmware/efi/efivars/LoaderEntry*" >/dev/null && return 1
+  conf=$esp/limine.conf
+  [[ -r $conf ]] || return 1
+  grep -qiE '^[[:space:]]*remember_last_entry:[[:space:]]*yes' "$conf" && return 1
+  idx=$(sed -nE 's/^[[:space:]]*[dD][eE][fF][aA][uU][lL][tT]_[eE][nN][tT][rR][yY]:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf")
+  [[ -z $idx ]] && idx=1
+  [[ $idx =~ ^[1-9][0-9]*$ ]] || return 1
+  i=-1
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^(/+)(\+?)(.*)$ ]]; then
+      i=$((i + 1)); depth=${#BASH_REMATCH[1]}; expanded=${BASH_REMATCH[2]}
+      dep[i]=$depth; kern[i]=""
+      ancestors=("${ancestors[@]:0:depth-1}")
+      vis=1
+      for c in "${ancestors[@]}"; do [[ $c == + ]] || vis=0; done
+      ((vis)) && vis_entries+=("$i")
+      ancestors+=("${expanded:-.}")
+    elif ((i >= 0)) && [[ $line =~ ^[[:space:]]*(kernel_)?path:[[:space:]]*(.*[^[:space:]]) ]]; then
+      kern[i]=${BASH_REMATCH[2]}
+    fi
+  done < "$conf"
+  ((idx <= ${#vis_entries[@]})) || return 1
+  i=${vis_entries[idx - 1]}
+  # A directory boots nothing.
+  ((i + 1 < ${#dep[@]})) && ((dep[i + 1] > dep[i])) && return 1
+  path=${kern[i]}
+  [[ $path =~ ^boot\(\):(/[^#]+)$ ]] || return 1
+  echo "$esp${BASH_REMATCH[1]}"
+}
+
+boot_time() {
+  local bt
+  bt=$(awk '$1 == "btime" { print $2 }' "$root/proc/stat") || return 1
+  [[ $bt =~ ^[0-9]+$ ]] || return 1
+  echo "$bt"
+}
+
+# Firmware, microcode, glibc and systemd changed since boot: every running process, PID 1
+# included, keeps the old glibc and systemd until a restart.
+boot_critical_since() {  # boot_critical_since <epoch>
+  local line t pkg='(glibc|systemd|linux-firmware[^ ]*|amd-ucode|intel-ucode)'
+  [[ -r $log ]] || return 2
+  while IFS= read -r line; do
+    [[ $line =~ \[ALPM\]\ (upgraded|installed)\ $pkg\  ]] || continue
+    t=$(log_epoch "${line%% *}") || return 2
+    ((t > $1)) && { echo "${BASH_REMATCH[2]}"; return 0; }
+  done < "$log"
+  return 1
+}
+
+decide() {
+  local r k base bt pkg rc=0 kfile img day last reason
+  read -r r k base < <(kernels) || end unknown "module trees unreadable" 0
+  [[ -n ${base:-} ]] || end unknown "module trees unreadable" 0
+  bt=$(boot_time) || end unknown "boot time unreadable" 0
+  pkg=$(boot_critical_since "$bt") || rc=$?
+  ((rc != 2)) || end unknown "pacman.log unreadable" 0
+  if [[ $k != "$r" ]]; then reason="kernel $k"
+  elif ((rc == 0)); then reason="$pkg changed since boot"
+  else end no-restart "running kernel $r is current" 0; fi
+  kfile=$(boot_kernel) || end unknown "Limine default entry not recognised" 0
+  # cksum comes with coreutils; cmp needs diffutils, which a minimal install may lack.
+  [[ -r $kfile && $(cksum < "$kfile") == "$(cksum < "$modules/$k/vmlinuz")" ]] || end unknown "Limine default entry does not boot $k" 0
+  for img in "$(dirname "$kfile")"/initramfs*; do
+    [[ -f $img ]] || end unknown "no initramfs beside $kfile" 0
+    [[ $img -nt $kfile ]] || end unknown "stale boot image $img" 0
+  done
+  if [[ -e $state ]]; then
+    read -r day last < "$state" || end unknown "restart state unreadable" 0
+    [[ $day == "$(date +%F)" ]] && end no-restart "restarted today already" 0
+    [[ $k != "$r" && $last == "$k" ]] && end no-restart "the last restart did not boot $k" 0
+  fi
+  end restart "$reason" 0
+}
+
+update() {
+  local rc=0 bad
+  out=$(mktemp)
+  trap 'rm -f "$out"' EXIT
+  # shellcheck disable=SC2024  # the output file is the user's own, written without root
+  sudo -n pacman -Syu --noconfirm >"$out" 2>&1 || rc=$?
+  cat "$out"
+  grep -oE '/[^ ]+\.pac(new|save)' "$out" | sed 's/^/pacnew: /' || true
+  ((rc == 0)) || end no-restart "pacman exited $rc"
+  bad=$(while IFS= read -r line; do if is_error "$line"; then printf '%s\n' "$line"; fi; done < "$out") \
+    || end no-restart "pacman output unreadable"
+  [[ -z $bad ]] || { printf '%s\n' "$bad"; end no-restart "pacman reported an error"; }
+}
+
+case "${1:-}" in
+  record-restart)
+    read -r _ k _ < <(kernels) || { echo "module trees unreadable" >&2; exit 1; }
+    mkdir -p "$(dirname "$state")"
+    echo "$(date +%F) $k" > "$state"
+    ;;
+  "")
+    news_gate
+    update
+    decide
+    ;;
+  *) echo "usage: bench-system-update [record-restart]" >&2; exit 2 ;;
+esac

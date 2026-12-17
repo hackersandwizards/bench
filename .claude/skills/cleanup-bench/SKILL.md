@@ -14,8 +14,8 @@ Never `sudo`, never answer a password prompt, and never delete anything outside 
 Run every `mo` command with `</dev/null` and strip its ANSI codes
 (`sed 's/\x1b\[[0-9;]*[a-zA-Z]//g'`).
 
-On Linux, mole and Time Machine do not exist: step 1 only records `df -h /`, steps 2 and 7 are
-skipped, and the report leaves out the mole lines.
+On Linux, step 1 only records `df -h /`, and steps 2, 6 and 7 are skipped: mole and Time Machine
+do not exist there, and its disk has room for the agent histories.
 
 ## 1. Guard
 
@@ -68,9 +68,8 @@ version `lsof` shows open. Remove the rest with `mise uninstall`, else move it t
 run `brew autoremove`, `brew cleanup -s`, `bun pm cache rm` and `uv cache prune`, and move
 `~/.npm/_npx/*` to `~/.Trash`.
 
-On Linux, remove only mise versions, with `mise uninstall` under the same keep rules, then run
-`uv cache prune`. Claude, Codex and browser builds stay. `pacman -Qtdq` lists orphaned packages:
-report them, removing one needs `sudo`.
+On Linux, run only `mise prune --yes` and `uv cache prune`. `pacman -Qtdq` lists orphaned
+packages: report them, removing one needs `sudo`.
 
 ## 6. Histories
 
@@ -78,7 +77,7 @@ Agent histories are kept 14 days. Delete each path these `find` calls list:
 
 - `find ~/.codex/sessions ~/.codex/archived_sessions -type f -mtime +14`
 - `find ~/.gemini/antigravity-cli/conversations ~/.gemini/antigravity-cli/brain -mindepth 1 -maxdepth 1 -mtime +14`
-- on a Mac, each folder `~/Library/Caches/claude-code-tmp/claude-501/*/*` for which `find <folder> -mtime -14 -print -quit` prints nothing
+- each folder `~/Library/Caches/claude-code-tmp/claude-501/*/*` for which `find <folder> -mtime -14 -print -quit` prints nothing
 
 Claude Code's transcripts follow its own `cleanupPeriodDays` setting. T3's threads and database are not this step's.
 
@@ -91,14 +90,14 @@ Record both again.
 
 ## 8. Report
 
-- free space before and after, step 7's snapshot count and free space before and after or that it
-  was skipped, and that the snapshots kept hold deleted space until macOS expires them after 24
-  hours
-- the mole lines and Docker's reclaimed space, verbatim, and the removed volumes by name
-- each version removed in step 5, and each kept with the repo that pins it
+- free space before and after
+- Docker's reclaimed space, verbatim
+- each version removed in step 5, and on a Mac each kept with the repo that pins it
 - the shell check result
-- per store in step 6, the count and size deleted
-- on a Mac, the Trash with its size, for Benedikt to empty in Finder
+- on a Mac: step 7's snapshot count and free space before and after or that it was skipped, and
+  that the snapshots kept hold deleted space until macOS expires them after 24 hours; the mole
+  lines verbatim; the removed volumes by name; per store in step 6, the count and size deleted;
+  the Trash with its size, for Benedikt to empty in Finder
 - on Linux, the orphaned packages from step 5
 - as a question, anything `mo clean` lists under `Large files` beyond Mail data, Time Machine
   local snapshots, Docker storage, OrbStack data and mise Java installs, which Benedikt keeps
