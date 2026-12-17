@@ -227,9 +227,8 @@ def scan(root, names, readonly, args):
                 continue
             rel = path.relative_to(root)
             if MAC and any(ord(c) > 0xFFFF for c in f.name):
-                if unicodedata.is_normalized("NFC", str(rel)):
-                    wide.append(rel)
-                    continue
+                wide.append(rel)
+                continue
             if args.step == "plan" and f.is_symlink():
                 link = Path(os.readlink(path))
                 if link == Path.home() or Path.home() in link.parents:
@@ -338,17 +337,22 @@ def sync(args, src, dst, readonly, skips, repos, wide):
     # macOS iconv cannot convert names outside the BMP, such as emoji.
     data = encode(["- " + pattern(name) for name in wide] + rules)
     cmd.extend([str(src) + slash, target + slash])
-    result = sp.run(cmd, input=data, stdout=sp.PIPE, check=False)
-    output = result.stdout
-    if wide and result.returncode in (0, 24) and src.is_dir():
-        # Send them unconverted: such a name has no decomposed form.
+    output, codes = b"", []
+    if wide and src.is_dir():
+        # Send them first and unconverted, before an ro pass locks the folders.
+        # A decomposed name in such a path stays decomposed on the target.
         with tempfile.NamedTemporaryFile() as listing:
             listing.write(b"".join(os.fsencode(n) + b"\0" for n in wide))
             listing.flush()
             retry = [a for a in cmd[:-2] if not a.startswith("--iconv")]
             retry += ["-r", f"--files-from={listing.name}", cmd[-2], cmd[-1]]
-            result = sp.run(retry, input=encode(rules), stdout=sp.PIPE, check=False)
-        output += result.stdout
+            first = sp.run(retry, input=encode(rules), stdout=sp.PIPE, check=False)
+        output, codes = first.stdout, [first.returncode]
+    result = sp.run(cmd, input=data, stdout=sp.PIPE, check=False)
+    output += result.stdout
+    codes.append(result.returncode)
+    # Report the worst status: any failure, else a vanished file, else success.
+    result.returncode = next((c for c in codes if c not in (0, 24)), max(codes))
     if args.platform == "linux":
         # Linux symlink modes are fixed at 0777. Keep every other difference.
         output = re.sub(rb"(?m)^\.L\.\.\.p\.\.\.\.\. [^\n]*\n", b"", output)
