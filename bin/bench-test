@@ -1233,7 +1233,9 @@ tdir=$(mktemp -d)
 mkdir -p "$tdir/bin" "$tdir/home"
 printf '#!/bin/sh\n[ "$*" = "auth status --hostname github.com" ] && echo STATUS_SENTINEL\n' > "$tdir/bin/gh"
 printf '#!/bin/sh\nexit 1\n' > "$tdir/bin/glab"
-chmod +x "$tdir/bin/gh" "$tdir/bin/glab"
+printf '#!/bin/sh\necho '\''{"auth_method":"none"}'\''\n' > "$tdir/bin/gws"
+chmod +x "$tdir/bin/gh" "$tdir/bin/glab" "$tdir/bin/gws"
+ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/bin/jaq"
 out=$(HOME="$tdir/home" bash -c "
   . '$REPO_ROOT/bin/_lib.sh'
   export PATH='$tdir/bin'
@@ -1241,7 +1243,7 @@ out=$(HOME="$tdir/home" bash -c "
 assert_eq "doctor reports a standing login without showing status output" $'\033[32m✓\033[0m gh signed in' \
   "$(grep -E ' gh |STATUS_SENTINEL' <<<"$out" || :)"
 assert_ok "doctor gives the login command for a missing login" grep -qF 'glab not signed in — run: glab auth login --hostname gitlab.com' <<<"$out"
-rm -rf "$tdir"
+assert_ok "doctor rejects a successful gws probe with no token" grep -qF 'gws not signed in — run: gws auth login' <<<"$out"
 rm -rf "$tdir"
 
 if [[ $OSTYPE == linux* ]]; then

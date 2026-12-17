@@ -251,10 +251,11 @@ ssh_login_status() {
   fi
 }
 
-t3_connect_status() {
-  local state
-  state=$(t3 connect status --json) || return 1
-  jaq -e '.authenticated == true and .linked == true' <<< "$state"
+login_json() {
+  local predicate=$1 state
+  shift
+  state=$("$@") || return 1
+  jaq -e "$predicate" <<< "$state"
 }
 
 login_status gh 'gh auth login --web' gh auth status --hostname github.com
@@ -268,8 +269,9 @@ for provider in anthropic openai-codex; do
   login_status "pi ($provider)" "pi auth login $provider" pi auth check --no-refresh --provider "$provider"
 done
 login_status agy 'agy login --no-browser' agy login --status
-login_status gws 'gws auth login' gws auth status
-login_status 'T3 Connect' 't3 connect --headless' t3_connect_status
+login_status gws 'gws auth login' login_json '.token_valid == true' gws auth status
+login_status 'T3 Connect' 't3 connect --headless' \
+  login_json '.authenticated == true and .linked == true' t3 connect status --json
 
 echo
 echo "=== Startup ==="
