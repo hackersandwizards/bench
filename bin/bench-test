@@ -74,6 +74,10 @@ assert_eq "skip only ignored paths without tracked files" $'./dist/keep\n./proje
 cp -R "$dst" "$tdir/before"
 assert_eq "verify twice leaves LFS checkout and hooks untouched" "0 0 0" \
   "$(migrate_status verify) $(migrate_status verify) $(diff -qr "$tdir/before" "$dst" >/dev/null; echo "$?")"
+mkdir -p "$src/📍folder" && touch "$src/📍folder/inside" "$src/project/🌐emoji"
+assert_eq "copy and verify carry names iconv cannot convert" "0 0 2" \
+  "$(migrate_status copy) $(migrate_status verify) $(find "$dst/📍folder/inside" "$dst/project/🌐emoji" | wc -l | tr -d ' ')"
+rm -r "$src/📍folder" "$src/project/🌐emoji" "$dst/📍folder" "$dst/project/🌐emoji"
 assert_ok "only rejects folders within a checkout" migrate_reject \
   "--only cannot select part of a checkout" copy --only "$src/project/dist"
 touch "$dst/extra"

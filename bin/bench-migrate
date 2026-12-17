@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run on the source. Use Python 3 and rsync 3.2.3+ on both ends (brew install rsync on Mac).
 
-plan       print checkout baselines and preview both paths without writing
+plan       print checkout baselines and preview both paths (creates missing target folders, copies nothing)
 copy       sync twice; pass --delete only with --only SRC
 verify     compare checksums and run Git connectivity checks before repair
 repair     reconnect copied worktrees and prune missing ones on the target
@@ -33,6 +33,7 @@ import shlex
 import socket
 import subprocess as sp
 import sys
+import tempfile
 import time
 import unicodedata
 from collections import Counter
@@ -191,7 +192,7 @@ def pattern(path):
 
 
 def scan(root, names, readonly, args):
-    repos, skips = {}, []
+    repos, skips, wide = {}, [], []
     audit = args.step in ("plan", "leftovers")
 
     def walk(folder, repo=None):
@@ -224,6 +225,11 @@ def scan(root, names, readonly, args):
                         if ".git" in dirs:
                             dirs.remove(".git")
                 continue
+            rel = path.relative_to(root)
+            if MAC and any(ord(c) > 0xFFFF for c in f.name):
+                if unicodedata.is_normalized("NFC", str(rel)):
+                    wide.append(rel)
+                    continue
             if args.step == "plan" and f.is_symlink():
                 link = Path(os.readlink(path))
                 if link == Path.home() or Path.home() in link.parents:
@@ -235,7 +241,7 @@ def scan(root, names, readonly, args):
 
     if root.is_dir():
         walk(root)
-    return repos, skips
+    return repos, skips, wide
 
 
 def report(repo, envs, full, seen):
@@ -282,7 +288,7 @@ def target_name(path):
     return unicodedata.normalize("NFC", str(path)) if MAC else str(path)
 
 
-def sync(args, src, dst, readonly, skips, repos):
+def sync(args, src, dst, readonly, skips, repos, wide):
     step = args.step
     cmd = [
         "rsync",
@@ -325,10 +331,24 @@ def sync(args, src, dst, readonly, skips, repos):
     slash = "/" if src.is_dir() else ""
     target = str(dst) if args.target == "local" else f"{args.target}:{dst}"
     print(f"{src} -> {target}", flush=True)
-    data = b"".join(os.fsencode(rule) + b"\0" for rule in rules)
+
+    def encode(rules):
+        return b"".join(os.fsencode(rule) + b"\0" for rule in rules)
+
+    # macOS iconv cannot convert names outside the BMP, such as emoji.
+    data = encode(["- " + pattern(name) for name in wide] + rules)
     cmd.extend([str(src) + slash, target + slash])
     result = sp.run(cmd, input=data, stdout=sp.PIPE, check=False)
     output = result.stdout
+    if wide and result.returncode in (0, 24) and src.is_dir():
+        # Send them unconverted: such a name has no decomposed form.
+        with tempfile.NamedTemporaryFile() as listing:
+            listing.write(b"".join(os.fsencode(n) + b"\0" for n in wide))
+            listing.flush()
+            retry = [a for a in cmd[:-2] if not a.startswith("--iconv")]
+            retry += ["-r", f"--files-from={listing.name}", cmd[-2], cmd[-1]]
+            result = sp.run(retry, input=encode(rules), stdout=sp.PIPE, check=False)
+        output += result.stdout
     if args.platform == "linux":
         # Linux symlink modes are fixed at 0777. Keep every other difference.
         output = re.sub(rb"(?m)^\.L\.\.\.p\.\.\.\.\. [^\n]*\n", b"", output)
@@ -419,12 +439,12 @@ def main():
             try:
                 if not src.exists():
                     raise ValueError("missing source; check the mapping")
-                repos, skips = scan(src, names, readonly, args)
+                repos, skips, wide = scan(src, names, readonly, args)
                 if args.step in ("plan", "leftovers"):
                     for repo, (_, envs) in sorted(repos.items()):
                         report(repo, envs, args.full, seen)
                 if args.step not in ("repair", "deps"):
-                    sync(args, src, mappings[src], readonly, skips, repos)
+                    sync(args, src, mappings[src], readonly, skips, repos, wide)
                     if args.step != "verify":
                         continue
                 elif readonly:
