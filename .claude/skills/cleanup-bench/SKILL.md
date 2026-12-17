@@ -42,13 +42,14 @@ Record the free space from `df -h /`.
 If `docker info` fails, the Docker daemon (OrbStack on a Mac) is not running: skip this step and say so.
 
 `docker builder prune -af`, `docker image prune -af` and `docker volume prune -af`. Before the
-last one, record the names of `docker volume ls -qf dangling=true`.
+last one, record the names of `docker volume ls -qf dangling=true`. On Linux, only the first two:
+Compose volumes there hold project databases.
 
 ## 4. Shell check
 
-`zsh -ic 'echo ok'` must print `ok` and nothing else. A `can't open file` under
-`~/Library/Caches/antidote` means the guard failed: rebuild the plugins and report it. On Linux,
-any `can't open file` gets the same rebuild with `linux/env.sh` in place of `macos/env.sh`.
+`zsh -ic 'echo ok'` must print `ok` and nothing else. Only an Antidote `can't open file` gets the
+rebuild below, reported. On a Mac it shows under `~/Library/Caches/antidote` and means the guard
+failed; on Linux the rebuild sources `linux/env.sh` in place of `macos/env.sh`.
 
 ```bash
 cd "${ZSH_SETTINGS_DIR:-$PWD}" && zsh -c 'source macos/env.sh && source "$ANTIDOTE_SH" && antidote bundle < plugins.txt > plugins.zsh && antidote bundle < plugins-post.txt > plugins-post.zsh'
@@ -67,11 +68,9 @@ version `lsof` shows open. Remove the rest with `mise uninstall`, else move it t
 run `brew autoremove`, `brew cleanup -s`, `bun pm cache rm` and `uv cache prune`, and move
 `~/.npm/_npx/*` to `~/.Trash`.
 
-On Linux the stores are `~/.cache/puppeteer/*`, `~/.cache/ms-playwright`,
-`~/.local/share/mise/installs/*`, `~/.local/share/claude/versions` and
-`~/.codex/packages/app-server-daemon/releases`, with the same keep rules. Delete what goes, since
-there is no `~/.Trash`, delete `~/.npm/_npx/*` too, and run only `uv cache prune` after it.
-`pacman -Qtdq` lists orphaned packages: report them, removing one needs `sudo`.
+On Linux, remove only mise versions, with `mise uninstall` under the same keep rules, then run
+`uv cache prune`. Claude, Codex and browser builds stay. `pacman -Qtdq` lists orphaned packages:
+report them, removing one needs `sudo`.
 
 ## 6. Histories
 
@@ -79,8 +78,7 @@ Agent histories are kept 14 days. Delete each path these `find` calls list:
 
 - `find ~/.codex/sessions ~/.codex/archived_sessions -type f -mtime +14`
 - `find ~/.gemini/antigravity-cli/conversations ~/.gemini/antigravity-cli/brain -mindepth 1 -maxdepth 1 -mtime +14`
-- each folder `~/Library/Caches/claude-code-tmp/claude-501/*/*` (on Linux
-  `~/.cache/claude-code-tmp/claude-$(id -u)/*/*`) for which `find <folder> -mtime -14 -print -quit` prints nothing
+- on a Mac, each folder `~/Library/Caches/claude-code-tmp/claude-501/*/*` for which `find <folder> -mtime -14 -print -quit` prints nothing
 
 Claude Code's transcripts follow its own `cleanupPeriodDays` setting. T3's threads and database are not this step's.
 

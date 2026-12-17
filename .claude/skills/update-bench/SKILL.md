@@ -53,8 +53,9 @@ assertions.
 ### 2. Update the machine
 
 On Linux, the system update in "Linux system update" below comes first. Then, on both systems,
-`bench-update`, then `bench-clean`. That is `ua && cleanup`. On Linux, `bench-update` skips
-Homebrew and pip, and `bench-clean` empties the pacman cache with `sudo -n`.
+`bench-update`, then `bench-clean`, which on Linux empties the pacman cache with `sudo -n`. That
+is `ua && cleanup`. Where the system update failed, Linux runs `bench-update` alone.
+
 
 Keep the full output; the warn lines are this step's product. Shapes to read correctly:
 
@@ -69,17 +70,29 @@ Keep the full output; the warn lines are this step's product. Shapes to read cor
 
 #### Linux system update
 
-1. **News.** `curl -fsS https://archlinux.org/feeds/news/` and the last upgrade's start,
-   `grep 'starting full system upgrade' /var/log/pacman.log | tail -1` (none: the last 30 days).
-   Read every item published after it. An item asking for manual intervention for a package
-   `pacman -Qq <name>` finds installed stops this part: no system update, no restart, and the report
-   names the item's title and link. A failed fetch stops it the same way.
-2. **Update.** `sudo -n pacman -Syu --noconfirm`. snap-pac takes a snapshot before and after;
-   keep the numbers it prints. A non-zero exit, a password request included, means no restart this
-   run: report its last 40 lines and go on with `bench-update`. Each `installed as ... .pacnew` line
+Arch news is the only source: CachyOS publishes no news feed, so its own changes go unread.
+
+1. **News.** The last successful upgrade is the newest `starting full system upgrade` followed by
+   `transaction completed` in `/var/log/pacman.log`:
+   `awk '/\[PACMAN\] Running/{s=""} /\[PACMAN\] starting full system upgrade/{s=substr($1,2,24)} /\[ALPM\] transaction completed/ && s!=""{t=s} END{print t}' /var/log/pacman.log`.
+   Fetch `curl -fsS https://archlinux.org/feeds/news/` and read every item
+   whose `pubDate` is later. An item asking for manual intervention for a package installed by
+   `pacman -Qq <name>` (exit 0) stops the system update. So does any doubt: no such log line, a
+   failed fetch, a feed or date `date -d` cannot read, or a `pacman -Qq` exit other than 0 or 1. A
+   stop means no system update and no restart this run, and the report names the reason or the
+   item's title and link.
+2. **Update.** `sudo -n pacman -Syu --noconfirm > "$out" 2>&1`, with `$out` a file from `mktemp`.
+   It failed when it exits non-zero, a password request included, or when
+   `grep -E '^error:|==> ERROR|command failed|failed to' "$out"` hits, since pacman exits 0 after
+   a failed hook. A failure means
+   no restart and no `bench-clean` this run, and the report quotes the hit lines. Read the whole
+   file for the snap-pac snapshot numbers and for every `.pacnew` or `.pacsave` path, each of which
    goes to "Needs a human".
 
 ### 3. Refresh the repo's picture of the machine
+
+On Linux, `bench-export` only prints the inventories: the rest of this step and step 4's "Resolved
+by the export" are the Mac's.
 
 `bench-export`. It rewrites the `docs/` snapshots, union-merges `docs/fonts.txt`, and copies each
 real file in `$HOME` that `home/` tracks back into `home/`, except a real `~/.ssh/config`, which it
@@ -153,7 +166,7 @@ have confirmed, however large:** the next export reproduces it.
 Never edit a file in the exclusion set to get past the gate. A betterleaks hit stops the commit and
 gets reported; an allowlist is a human's call.
 
-### 6. Commit, push, report
+### 6. Commit and push
 
 Re-run `git status` and drop any path that became dirty since step 1 without a write of yours. Name
 the remaining paths as the `git commit` pathspec. One commit: one line, then a short
@@ -164,6 +177,49 @@ what already landed as a no-op. A rejection because `origin/main` moved mid-run 
 `git fetch origin && git merge origin/main` and one more push. Once. A second rejection is a
 report, not a third attempt. Never force-push, never reset.
 
+### 7. Restart (Linux only)
+
+Restart when all three hold, else the report names the one that failed:
+
+- step 2's pacman ran and did not fail;
+- this prints `restart <kernel>`. It compares the running kernel with the newest `vmlinuz` of the
+  same kernel package on disk, and looks for firmware, microcode, glibc or systemd changed since
+  boot: every running process, PID 1 included, keeps the old glibc and systemd until a restart.
+  Anything it cannot read prints `unknown`, which means no restart:
+
+  ```bash
+  bash <<'EOF'
+  m=/usr/lib/modules r=$(uname -r) log=/var/log/pacman.log
+  s=${XDG_STATE_HOME:-$HOME/.local/state}/bench-restart
+  base=$(cat "$m/$r/pkgbase" 2>/dev/null || cat "$m"/*/pkgbase 2>/dev/null | sort -u)
+  [[ -n $base && $base != *$'\n'* ]] || { echo "unknown: kernel package"; exit; }
+  k=$(for d in "$m"/*/; do [[ $(cat "$d/pkgbase" 2>/dev/null) == "$base" && -f $d/vmlinuz ]] && echo "$(stat -c %Y "$d/vmlinuz") $(basename "$d")"; done | sort -n | tail -1 | cut -d' ' -f2)
+  [[ -n $k ]] || { echo "unknown: no vmlinuz for $base"; exit; }
+  up=$(cut -d. -f1 /proc/uptime 2>/dev/null); [[ $up =~ ^[0-9]+$ && -r $log ]] || { echo "unknown: boot time or log"; exit; }
+  boot=$(( $(date +%s) - up )) libs=
+  while read -r ts _; do t=$(date -d "${ts:1:24}" +%s 2>/dev/null) || { echo "unknown: log time $ts"; exit; }; (( t > boot )) && libs=y; done < <(grep -E '\[ALPM\] (upgraded|installed) (glibc|systemd|linux-firmware[^ ]*|amd-ucode|intel-ucode) ' "$log")
+  [[ $k != "$r" || -n $libs ]] || { echo current; exit; }
+  find /boot -name "initramfs-$base*" -newer "$m/$k/vmlinuz" 2>/dev/null | grep -q . || { echo "unknown: no boot image newer than $k"; exit; }
+  { read -r day last < "$s"; } 2>/dev/null
+  [[ $day == "$(date +%F)" ]] && { echo "held: restarted today"; exit; }
+  [[ $k != "$r" && $last == "$k" ]] && { echo "held: the last restart did not boot $k"; exit; }
+  echo "restart $k"
+  EOF
+  ```
+
+- no other T3 thread runs: T3's `t3_thread_list` with `allProjects` and `includeSubagents` true and
+  `statuses` `preparing`, `queued`, `starting`, `running` and `waiting`, paged through `cursor`
+  until `nextCursor` is null, lists no thread besides the `currentThreadId` it returns. Without that
+  tool, or on an error or an answer without those fields, no restart.
+
+Then, as the last command, with the kernel the check printed:
+`mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}" && echo "$(date +%F) <kernel>" > "${XDG_STATE_HOME:-$HOME/.local/state}/bench-restart" && sudo -n shutdown -r +1 --no-wall`.
+The report names the restart and `sudo shutdown -c`, which cancels it within the minute, only when
+that command exited 0. A thread that starts within that minute ends with the restart: an accepted
+risk. A restart left out is due again in the next run, which checks the machine's state.
+
+### 8. Report
+
 Report, in this order and short:
 
 - what changed on the machine, and every warn steps 2 and 3 printed, verbatim
@@ -172,25 +228,4 @@ Report, in this order and short:
 - what the export decided for you, with the snapshot diffs
 - the gate result, the commit and the push
 - on Linux: the news items read, the pacman result with its snapshot numbers, and the restart
-  decision of step 7 with the condition that decided it
-
-### 7. Restart (Linux only)
-
-After the push and before step 6's report, restart when all three hold, else the report names the
-one that failed:
-
-- step 2's pacman ran and exited 0;
-- the running kernel is not the installed one, or a boot-critical package changed since boot. This
-  prints `restart`:
-
-  ```bash
-  r=$(uname -r); base=$(cat "/usr/lib/modules/$r/pkgbase" 2>/dev/null); boot=$(date -d "$(uptime -s)" +%FT%T); { [[ -n $base ]] && pacman -Qlq "$base" | grep -qx "/usr/lib/modules/$r/vmlinuz"; } && ! awk -v b="$boot" 'substr($1,2,19) > b && / \[ALPM\] (upgraded|installed) (glibc|systemd|linux-firmware[^ ]*|amd-ucode|intel-ucode) /' /var/log/pacman.log | grep -q . || echo restart
-  ```
-
-- no other T3 thread runs: T3's `t3_thread_list` with `allProjects` and `includeSubagents` true and
-  `statuses` `preparing`, `queued`, `starting`, `running` and `waiting` lists no thread besides the
-  `currentThreadId` it returns. Without that tool, no restart.
-
-Then `sudo -n shutdown -r +1 "bench maintenance restart"` as the last command, and the report
-names the restart and `sudo shutdown -c`, which cancels it within the minute. A restart
-left out is due again in the next run, which runs this check from the machine's state.
+  decision of step 7 with the line its check printed
