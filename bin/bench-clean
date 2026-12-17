@@ -10,12 +10,7 @@ set -u
 # signal says finished; a process, record or open-file signal it cannot read stops the whole run
 # with a warn, and an entry whose age it cannot read is kept. Other top-level entries are left alone.
 sweep_cc_tmp() {  # sweep_cc_tmp [--dry-run]
-  local dry="${1:-}" days=14 root base
-  if [[ $OSTYPE == darwin* ]]; then
-    base="${CLAUDE_CODE_TMPDIR:-$HOME/Library/Caches/claude-code-tmp}"
-  else
-    base="${CLAUDE_CODE_TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-code-tmp}"
-  fi
+  local dry="${1:-}" days=14 root base="${CLAUDE_CODE_TMPDIR:-$HOME/Library/Caches/claude-code-tmp}"
   local rec line pid start sid ver now running live="|" pids="|" versions="|" open
   local uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
   root="$base/claude-$UID"
@@ -521,11 +516,13 @@ allocated_kb() {
   du -sk -- "$1" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ { print $1 }'
 }
 
+# Leave the Bun install cache alone on both systems: the Chrome DevTools MCP
+# launcher can hold its files open during a Claude session.
 clean_linux() {
   local dry="${1:-}" elevate=()
   if (( EUID != 0 )); then elevate=(sudo -n); fi
   if [[ "$dry" == --dry-run ]]; then
-    printf '%s\n' 'Would clear package cache (pacman or apt), mise cache and Bun package cache where installed' \
+    printf '%s\n' 'Would clear package cache (pacman or apt) and mise cache where installed' \
       'Would clear Docker builder cache if the daemon is reachable'
     return
   fi
@@ -537,7 +534,6 @@ clean_linux() {
     run "APT cache" "${elevate[@]}" apt-get clean
   fi
   have mise && run "mise cache" mise cache clear
-  have bun && run "Bun package cache" bun pm cache rm
   if have docker && docker info >/dev/null 2>&1; then
     run "Docker builder cache" docker builder prune --force
   fi
@@ -564,9 +560,6 @@ case "${1:-}" in
 esac
 
 brew_ready && run "Homebrew cleanup" brew cleanup -s
-# No bun install cache removal: every Claude session's chrome-devtools MCP launcher (`bun -i -e`,
-# .mcp.json) holds files in it open, so removing it under them can break a running launcher or a
-# concurrent `bun install`. The weekly cleanup-bench runs `bun pm cache rm`.
 # No uv cache clean. It needs the cache lock, and this machine's Claude sessions hold it through
 # their uv-launched MCP children, so from inside one the step cannot succeed by construction: every
 # scheduled run reported the timeout. Clean it by hand from a plain shell if it ever needs it.

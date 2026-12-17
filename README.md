@@ -43,7 +43,7 @@ The Dock, Finder sidebar and Moom steps replace your own layout with the snapsho
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow.
 - `bench-clean` (`cleanup`) on macOS clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.
 - `bench-export`: on macOS, check the Brewfile, update `docs/` snapshots and sync `home/` from `$HOME`. On Linux, print the package, mise and Bun inventories without writing snapshots.
-- On Linux, `bench-update` leaves system upgrades to the package manager. `bench-clean` clears only package, mise, Bun and Docker builder caches; `--dry-run` lists those cache types without running cleanup. Package cache cleanup needs root or non-interactive sudo.
+- On Linux, `bench-update` leaves system upgrades to the package manager. `bench-clean` clears only package, mise and Docker builder caches; `--dry-run` lists those cache types without running cleanup. Package cache cleanup needs root or non-interactive sudo.
 - `bench-paths <old> [<new>]`: before moving a folder, list every reference to it; `--apply` after the move.
 - `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.
 - `transcribe <file>` writes a transcript and subtitles using T3 Code's Parakeet Ultra model. [Transcription guide](docs/transcription.md)

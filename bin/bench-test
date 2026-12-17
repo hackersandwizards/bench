@@ -1247,8 +1247,8 @@ SH
   linux_maintenance clean > "$tdir/clean" 2>&1
   package_clean='sudo -n pacman -Sc --noconfirm'
   [[ $EUID != 0 ]] || package_clean='pacman -Sc --noconfirm'
-  assert_eq "Linux clean calls only the four cache tools" \
-    "$(printf '%s\n' "$package_clean" 'mise cache clear' 'bun pm cache rm' 'docker info' 'docker builder prune --force')" \
+  assert_eq "Linux clean calls only the package, mise and Docker cache tools" \
+    "$(printf '%s\n' "$package_clean" 'mise cache clear' 'docker info' 'docker builder prune --force')" \
     "$(cat "$tdir/home/calls" 2>/dev/null)"
   out=$(linux_maintenance export 2>&1)
   assert_ok "Linux export prints its package inventory" grep -qx 'sample-package' <<<"$out"
@@ -1261,8 +1261,8 @@ fi
 
 step "bench-clean keeps the Chrome for Testing builds repos pin"
 assert_fail "never names ~/.cache/puppeteer" grep -q '\.cache/puppeteer' "$REPO_ROOT/bin/bench-clean"
-assert_fail "never deletes the Bun install cache directly" \
-  grep -q 'install/cache' "$REPO_ROOT/bin/bench-clean"
+assert_fail "never removes the bun install cache, which every session's MCP launcher holds open" \
+  bash -c 'grep -v "^[[:space:]]*#" "$1" | grep -qE "install/cache|bun[[:space:]]+pm[[:space:]]+cache[[:space:]]+rm"' _ "$REPO_ROOT/bin/bench-clean"
 
 step "pre-commit lints the staged blob"
 tdir=$(mktemp -d)
