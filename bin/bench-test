@@ -7,6 +7,19 @@ set -u
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=_lib.sh
 . "$(dirname "$0")/_lib.sh"
+if [[ $OSTYPE == linux* ]]; then
+  # The Mac installer parsers can be exercised with fixtures on Linux.
+  # shellcheck source=macos/lib.sh
+  . "$REPO_ROOT/macos/lib.sh"
+fi
+
+touch_stamp_days_ago() {
+  if [[ $OSTYPE == darwin* ]]; then
+    date -v-"${1}"d +%Y%m%d%H%M
+  else
+    date -d "$1 days ago" +%Y%m%d%H%M
+  fi
+}
 
 passed=0 failed=0
 assert_eq() {  # assert_eq label expected actual
@@ -313,7 +326,7 @@ step "install.sh Stow step"
 tdir=$(mktemp -d)
 stow_cmd=$(grep -oE '^ *if stow --dir=.* home;' "$REPO_ROOT/macos/install.sh" | sed 's/^ *if stow /stow -n -v /; s/;$//')
 assert_eq "an empty home gets one link per tracked file, never a folder link" \
-  "$(stow_files | sort)" \
+  "$( { stow_files; echo .gitconfig.platform; } | sort)" \
   "$(HOME="$tdir/home" REPO_ROOT="$REPO_ROOT" bash -c "mkdir -p \"\$HOME\"; $stow_cmd" 2>&1 | sed -n 's/^LINK: \([^ ]*\) =>.*/\1/p' | sort)"
 mkdir -p "$tdir/repo/home/.config/x" "$tdir/home/.config"
 echo keep > "$tdir/repo/home/.config/x/f"; echo foreign > "$tdir/home/.y"; echo keep > "$tdir/repo/home/.z"
@@ -340,7 +353,7 @@ pi_web_search_step() {
 profile="$tdir/new/.pi/agent/web-search.json"
 pi_web_search_step "$tdir/new"
 assert_ok "a new profile gets a private file with the Curator off" \
-  bash -c 'test ! -L "$1" && test "$(stat -f %Lp "$1")" = 600 && jaq -e '\''.workflow == "none"'\'' "$1" >/dev/null' _ "$profile"
+  test ! -L "$profile" -a "$(file_mode "$profile")" = 600 -a "$(jaq -r '.workflow' "$profile")" = none
 printf '%s\n' '{"workflow":"summary-review"}' > "$profile"
 pi_web_search_step "$tdir/new"
 assert_eq "an existing profile is left alone" '{"workflow":"summary-review"}' "$(cat "$profile")"
@@ -366,6 +379,7 @@ assert_ok "running it leaves a real folder holding a link per file" \
   test -d "$tdir/home/.config/x" -a ! -L "$tdir/home/.config/x" -a -L "$tdir/home/.config/x/f"
 rm -rf "$tdir"
 
+if [[ $OSTYPE == darwin* ]]; then
 step "install.sh Touch ID step"
 # The block runs against a scratch file: sudo is a shim, ask always says yes.
 tdir=$(mktemp -d)
@@ -383,6 +397,8 @@ assert_eq "an existing sudo_local keeps its lines, the last one without a newlin
 rm "$tdir/sudo_local"
 assert_eq "without sudo_local the template is copied and enabled" "ok" "$(touchid 0 | cut -d' ' -f1)"
 unset -f touchid; rm -rf "$tdir"
+
+fi
 
 step "transcribe"
 # A fake HOME isolates the model check. Neither stub needs audio or the network.
@@ -526,7 +542,7 @@ step "bench-export Brewfile drift"
 tdir=$(mktemp -d)
 # shellcheck disable=SC2016  # literal $ in shim text
 printf '#!/bin/sh\ncase "$1 $2" in\n  "leaves ") echo stow; exit ${LEAVESFAIL:-0} ;;\n  "list --cask") printf "zed\\nslack\\nzzz-extra\\n" ;;\nesac\n' > "$tdir/brew"; chmod +x "$tdir/brew"
-drift() { LEAVESFAIL="$1" PATH="$tdir:$PATH" bash -c ". '$REPO_ROOT/bin/_lib.sh'; $(sed -n '/^leaves=""$/,/^fi$/p' "$REPO_ROOT/bin/bench-export"); echo \"leaves=[\$leaves]\"" 2>&1; }
+drift() { LEAVESFAIL="$1" PATH="$tdir:$PATH" bash -c ". '$REPO_ROOT/bin/_lib.sh'; . '$REPO_ROOT/macos/lib.sh'; $(sed -n '/^leaves=""$/,/^fi$/p' "$REPO_ROOT/bin/bench-export"); echo \"leaves=[\$leaves]\"" 2>&1; }
 out=$(drift 0)
 assert_eq "names an installed cask the Brewfile lacks, and only that one" "1 0 0" \
   "$(grep -c 'zzz-extra' <<<"$out") $(grep -cE '^ +(zed|slack|stow)$' <<<"$out") $(grep -c 'in sync' <<<"$out")"
@@ -550,7 +566,7 @@ assert_ok "global step passes when nothing is outdated" pipstep "" _pip_global_u
 assert_ok "user step passes when nothing is outdated" pipstep "" _pip_user_upgrade
 assert_fail "and installs nothing" test -e "$tdir/installs"
 # pip list --outdated answers [] with exit 0 offline; the index probe is what fails.
-out=$(PIPFAIL="" bash -c ". '$REPO_ROOT/bin/_lib.sh'; PATH='$tdir':\$PATH; $(sed -n '/^if ! have pip || ! have jaq/,/^fi$/p' "$REPO_ROOT/bin/bench-update")" 2>&1)
+out=$(PIPFAIL="" bash -c ". '$REPO_ROOT/bin/_lib.sh'; PATH='$tdir':\$PATH; $(sed -n '/^  if ! have pip || ! have jaq/,/^  fi$/p' "$REPO_ROOT/bin/bench-update")" 2>&1)
 assert_ok "an unreachable index is a warning, not ok" grep -q 'index unreachable' <<<"$out"
 unset -f pipstep; rm -rf "$tdir"
 
@@ -612,6 +628,7 @@ assert_eq "Linux uses the default cache directory without XDG_CACHE_HOME" '/fixt
 rm -rf "$tdir"
 unset CLAUDE_CODE_TMPDIR XDG_CACHE_HOME
 
+if [[ $OSTYPE == darwin* ]]; then
 step "Claude temp sweep removes only finished sessions"
 tdir=$(mktemp -d)
 home="$tdir/home" root="$home/Library/Caches/claude-code-tmp/claude-$(id -u)" stub="$tdir/stub"
@@ -745,8 +762,8 @@ touch -h -t 202001010000 "$tmp/tmp.link" "$tmp/com.google.chrome.for.testing.lau
 mkfifo "$tmp/tmp.pipe"
 mkdir "$tmp/tmp.unreadable/blocked"
 touch "$tmp/tmp.tree/new" "$tmp/tmp.open/n" "$tmp/"$'tmp.open\nline/n'
-find "$tmp" ! -type l -exec touch -t "$(date -v-3d +%Y%m%d%H%M)" {} +
-touch -t "$(date -v-1d +%Y%m%d%H%M)" "$tmp/tmp.recent" "$tmp/tmp.tree/new"
+find "$tmp" ! -type l -exec touch -t "$(touch_stamp_days_ago 3)" {} +
+touch -t "$(touch_stamp_days_ago 1)" "$tmp/tmp.recent" "$tmp/tmp.tree/new"
 chmod 000 "$tmp/tmp.unreadable/blocked"
 exec 9<"$tmp/tmp.open/n" 8<"$tmp/"$'tmp.open\nline/n'
 
@@ -835,7 +852,7 @@ out=$(clean_fixture sweep_tmpdir)
 assert_fail "temp removes the whole read-only entry" test -e "$readonly_entry"
 assert_fail "temp reports no removal failure for the read-only entry" grep -qF 'removing tmp.readonly failed' <<<"$out"
 assert_ok "temp leaves the read-only symlink target outside the root in place" test -f "$readonly_target"
-assert_eq "temp preserves the mode of the read-only symlink target" 444 "$(stat -f %Lp "$readonly_target")"
+assert_eq "temp preserves the mode of the read-only symlink target" 444 "$(file_mode "$readonly_target")"
 chmod -R -P u+w "$tmp"
 rm -rf "$tmp"
 
@@ -873,9 +890,9 @@ printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$linked_id" > "$linked
 printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$orphan_id" > "$sessions/rollout-other.jsonl"
 printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$archived_id" \
   > "$archive/nested/rollout-archived-EEEEEEEE-0000-0000-0000-000000000000.jsonl"
-codex_old=$(date -v-31d +%Y%m%d%H%M)
+codex_old=$(touch_stamp_days_ago 31)
 touch -t "$codex_old" "$old_session" "$second_session" "$images/$old_id" "$images/foreign"
-touch -t "$(date -v-29d +%Y%m%d%H%M)" "$recent_session" "$images/$recent_id/new"
+touch -t "$(touch_stamp_days_ago 29)" "$recent_session" "$images/$recent_id/new"
 touch -t "$codex_old" "$images/$recent_id"
 touch -t "$codex_old" "$images/$linked_id" "$images/$archived_id" \
   "$archive/nested/rollout-archived-EEEEEEEE-0000-0000-0000-000000000000.jsonl"
@@ -987,7 +1004,7 @@ printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$parent_id" > "$parent
 printf '{"type":"session_meta","payload":{"id":"%s","parent_thread_id":"%s"}}\n' \
   "$child_id" "$parent_id" > "$child_session"
 touch -t "$codex_old" "$parent_session"
-touch -t "$(date -v-1d +%Y%m%d%H%M)" "$child_session"
+touch -t "$(touch_stamp_days_ago 1)" "$child_session"
 echo leaves > "$home/codex-mode"
 : > "$home/codex-calls"
 out=$(clean_fixture sweep_codex)
@@ -995,7 +1012,7 @@ assert_fail "Codex never calls delete for a parent with a 1-day-old child" grep 
 printf '{"type":"session_meta","payload":{"id":"%s","parent_thread_id":"%s"}}\n' \
   "$grandchild_id" "$child_id" > "$grandchild_session"
 touch -t "$codex_old" "$child_session"
-touch -t "$(date -v-1d +%Y%m%d%H%M)" "$grandchild_session"
+touch -t "$(touch_stamp_days_ago 1)" "$grandchild_session"
 : > "$home/codex-calls"
 out=$(clean_fixture sweep_codex)
 assert_fail "Codex never calls delete for an ancestor of a 1-day-old grandchild" \
@@ -1028,7 +1045,7 @@ printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$parent_id" > "$parent
 printf '{"type":"session_meta","payload":{"id":"%s","parent_thread_id":"%s"}}\n' \
   "$child_id" "$parent_id" > "$archived_child"
 touch -t "$codex_old" "$parent_session"
-touch -t "$(date -v-1d +%Y%m%d%H%M)" "$archived_child"
+touch -t "$(touch_stamp_days_ago 1)" "$archived_child"
 echo leaves > "$home/codex-mode"
 : > "$home/codex-calls"
 out=$(clean_fixture sweep_codex)
@@ -1057,8 +1074,8 @@ home=$original_home
 step "bench-clean sweeps only old regular T3 provider logs"
 logs="$home/.t3/userdata/logs/provider"
 mkdir -p "$logs/old-dir"
-touch -t "$(date -v-13d +%Y%m%d%H%M)" "$logs/new"
-touch -t "$(date -v-15d +%Y%m%d%H%M)" "$logs/.old" "$logs/old-dir" "$logs/old-dir/old" "$logs/../outside"
+touch -t "$(touch_stamp_days_ago 13)" "$logs/new"
+touch -t "$(touch_stamp_days_ago 15)" "$logs/.old" "$logs/old-dir" "$logs/old-dir/old" "$logs/../outside"
 ln -s "$logs/../outside" "$logs/link"
 out=$(clean_fixture sweep_t3_logs)
 assert_fail "T3 removes the old provider log" test -e "$logs/.old"
@@ -1110,6 +1127,8 @@ assert_fail "end-to-end dry run writes no log" test -e "$tdir/repo/.bench-logs" 
 unset -f clean_fixture
 rm -rf "$tdir"
 
+fi
+
 step "bench-doctor checks cache variables without printing config contents"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/.t3" "$tdir/.codex"
@@ -1160,9 +1179,46 @@ assert_fail "parse errors never display the original input" grep -qE 'DOCTOR_TES
 unset -f doctor_caches
 rm -rf "$tdir"
 
+if [[ $OSTYPE == linux* ]]; then
+  step "Linux maintenance leaves Mac state alone"
+  tdir=$(mktemp -d)
+  fixture_lib "$tdir/repo"
+  cp "$REPO_ROOT/bin/bench-"{clean,export,update} "$tdir/repo/bin/"
+  mkdir -p "$tdir/home" "$tdir/stub"
+  cat > "$tdir/stub/tool" <<'SH'
+#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$HOME/calls"
+case "${0##*/}:$*" in
+  pacman:-Qqe) echo sample-package ;;
+  brew:*|fd:*) exit 7 ;;
+esac
+SH
+  chmod +x "$tdir/stub/tool"
+  for tool in pacman sudo mise bun docker brew fd; do ln -s tool "$tdir/stub/$tool"; done
+  linux_maintenance() {
+    HOME="$tdir/home" PATH="$tdir/stub:$PATH" BENCH_OUTPUT=stream "$tdir/repo/bin/bench-$1" "${@:2}"
+  }
+  out=$(linux_maintenance clean --dry-run 2>&1)
+  assert_ok "Linux dry run names the Docker builder cache without calling cleanup tools" \
+    bash -c 'test ! -e "$1" && grep -q "Would clear Docker builder cache" <<<"$2"' _ "$tdir/home/calls" "$out"
+  linux_maintenance clean > "$tdir/clean" 2>&1
+  package_clean='sudo -n pacman -Sc --noconfirm'
+  [[ $EUID != 0 ]] || package_clean='pacman -Sc --noconfirm'
+  assert_eq "Linux clean calls only the four cache tools" \
+    "$(printf '%s\n' "$package_clean" 'mise cache clear' 'bun pm cache rm' 'docker info' 'docker builder prune --force')" \
+    "$(cat "$tdir/home/calls" 2>/dev/null)"
+  out=$(linux_maintenance export 2>&1)
+  assert_ok "Linux export prints its package inventory" grep -qx 'sample-package' <<<"$out"
+  assert_fail "Linux export leaves the Mac snapshots untouched" test -d "$tdir/repo/docs"
+  out=$(linux_maintenance update 2>&1)
+  assert_fail "Linux update skips Homebrew and emits no command-not-found error" grep -qE 'Homebrew|command not found' <<<"$out"
+  unset -f linux_maintenance
+  rm -rf "$tdir"
+fi
+
 step "bench-clean keeps the Chrome for Testing builds repos pin"
 assert_fail "never names ~/.cache/puppeteer" grep -q '\.cache/puppeteer' "$REPO_ROOT/bin/bench-clean"
-assert_fail "never removes the bun install cache, which every session's MCP launcher holds open" \
+assert_fail "never deletes the Bun install cache directly" \
   grep -q 'install/cache' "$REPO_ROOT/bin/bench-clean"
 
 step "pre-commit lints the staged blob"
@@ -1348,7 +1404,7 @@ assert_eq "atuin: prefix and exact rewritten, sibling kept" "$H/opt/new
 $H/opt/new/sub
 $H/opt/repo-old" "$(sqlite3 "$H/.local/share/atuin/history.db" 'select cwd from history')"
 assert_ok "atuin: a backup next to the database" test -s "$H/.local/share/atuin/history.db.bench-paths-bak"
-assert_eq "atuin: the backup is private" "600" "$(stat -f %Lp "$H/.local/share/atuin/history.db.bench-paths-bak")"
+assert_eq "atuin: the backup is private" "600" "$(file_mode "$H/.local/share/atuin/history.db.bench-paths-bak")"
 assert_eq "zoxide: entries follow, the sibling stays, a vanished folder is dropped" "$H/opt/new
 $H/opt/new/home
 $H/opt/repo-old" "$(zoxide query --list --all | sort)"

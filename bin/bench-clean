@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Reclaim disk from caches, .DS_Store files, finished Claude temp entries, per-run temp files, old Codex sessions and
-# images, and old T3 provider logs.
-# --dry-run previews the Claude, temp, Codex and T3 sweeps.
+# Reclaim disk from caches on Linux and from caches and old session files on macOS.
 set -u
 
 # shellcheck source-path=SCRIPTDIR
@@ -523,8 +521,38 @@ allocated_kb() {
   du -sk -- "$1" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ { print $1 }'
 }
 
+clean_linux() {
+  local dry="${1:-}" elevate=()
+  if (( EUID != 0 )); then elevate=(sudo -n); fi
+  if [[ "$dry" == --dry-run ]]; then
+    printf '%s\n' 'Would clear package cache (pacman or apt), mise cache and Bun package cache where installed' \
+      'Would clear Docker builder cache if the daemon is reachable'
+    return
+  fi
+  if (( EUID != 0 )) && ! have sudo; then
+    skip "Package cache: requires root or non-interactive sudo"
+  elif have pacman; then
+    run "Pacman cache" "${elevate[@]}" pacman -Sc --noconfirm
+  elif have apt-get; then
+    run "APT cache" "${elevate[@]}" apt-get clean
+  fi
+  have mise && run "mise cache" mise cache clear
+  have bun && run "Bun package cache" bun pm cache rm
+  if have docker && docker info >/dev/null 2>&1; then
+    run "Docker builder cache" docker builder prune --force
+  fi
+}
+
 case "${1:-}" in
   "") maintenance_output bench-clean ;;
+  --dry-run) ;;
+  *) fail "usage: bench-clean [--dry-run]"; exit 2 ;;
+esac
+if [[ $OSTYPE == linux* ]]; then
+  clean_linux "${1:-}"
+  exit 0
+fi
+case "${1:-}" in
   --dry-run)
     WARN_LOG=/dev/null
     maintenance_report "Claude Code temp folders (dry run)" sweep_cc_tmp --dry-run
@@ -533,7 +561,6 @@ case "${1:-}" in
     maintenance_report "T3 provider logs (dry run)" sweep_t3_logs --dry-run
     exit 0
     ;;
-  *) fail "usage: bench-clean [--dry-run]"; exit 2 ;;
 esac
 
 brew_ready && run "Homebrew cleanup" brew cleanup -s

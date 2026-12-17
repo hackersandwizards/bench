@@ -93,9 +93,10 @@ echo
 echo "=== Required tools ==="
 # Antidote is a sourced zsh function, not a PATH binary.
 check "antidote" test -f "$ANTIDOTE_SH"
-for cmd in starship zoxide fzf eza bat fd rg gh glab git delta jaq xh pip; do
+for cmd in mise starship zoxide fzf eza bat fd rg gh glab git delta jaq xh; do
   check "$cmd" command -v "$cmd"
 done
+if [[ $OSTYPE == darwin* ]]; then check "pip" command -v pip; fi
 
 echo
 echo "=== Optional tools ==="
@@ -140,11 +141,7 @@ if [[ ! -f "$REPO_ROOT/secrets.zsh" ]]; then
   warn "secrets.zsh missing (optional)"
 # Verify what install.sh enforces: a hand copy can re-widen the perms.
 else
-  if [[ $OSTYPE == darwin* ]]; then
-    mode=$(stat -f %Lp "$REPO_ROOT/secrets.zsh")
-  else
-    mode=$(stat -Lc %a "$REPO_ROOT/secrets.zsh")
-  fi
+  mode=$(file_mode "$REPO_ROOT/secrets.zsh")
   if [[ $mode == 600 ]]; then
     ok "secrets.zsh present (600)"
   else

@@ -7,14 +7,14 @@ set -u
 
 maintenance_output bench-update
 
-if brew_ready; then
+if [[ $OSTYPE == darwin* ]] && brew_ready; then
   run "Homebrew update"   brew update
   run "Homebrew upgrade"  brew upgrade
   run "Homebrew cleanup"  brew cleanup -s
 fi
 
 if [[ -f "$ANTIDOTE_SH" ]]; then
-  run "Antidote plugins" zsh -c "source '$ANTIDOTE_SH' && antidote update"
+  run "Antidote plugins" zsh -c 'source "$1" && antidote update' _ "$ANTIDOTE_SH"
   rm -f "$REPO_ROOT/plugins.zsh" "$REPO_ROOT/plugins-post.zsh"
   ok "Antidote static bundles invalidated (regenerate on next shell)"
 fi
@@ -48,13 +48,15 @@ _pip_user_upgrade() {
 
 # pip list --outdated answers [] with exit 0 when the index is unreachable, so
 # the index is probed first; pip index versions fails there.
-if ! have pip || ! have jaq; then
-  skip "Python pip: pip or jaq missing"
-elif pip index versions pip --disable-pip-version-check >/dev/null 2>&1; then
-  run "Python pip globals"   _pip_global_upgrade
-  run "Python pip user-site" _pip_user_upgrade
-else
-  warn "Python pip: package index unreachable, pip globals not checked"
+if [[ $OSTYPE == darwin* ]]; then
+  if ! have pip || ! have jaq; then
+    skip "Python pip: pip or jaq missing"
+  elif pip index versions pip --disable-pip-version-check >/dev/null 2>&1; then
+    run "Python pip globals"   _pip_global_upgrade
+    run "Python pip user-site" _pip_user_upgrade
+  else
+    warn "Python pip: package index unreachable, pip globals not checked"
+  fi
 fi
 
 # `bun -g update --latest` writes `^` ranges. Re-add every global at @latest with
@@ -67,7 +69,9 @@ _bun_globals_exact() {
   xargs bun add -g --exact <<<"$specs"
 }
 
-have bun && have jaq && run "Bun globals" _bun_globals_exact
+if [[ -f "${BUN_INSTALL:-$HOME/.bun}/install/global/package.json" ]] && have bun && have jaq; then
+  run "Bun globals" _bun_globals_exact
+fi
 
 # `bun add -g` only bumps the pi CLI itself (@earendil-works/pi-coding-agent).
 # pi's own extensions (npm:pi-web-access etc., see `pi list`) live under a

@@ -16,6 +16,14 @@ skip() { printf '\033[2m·\033[0m %s\n' "$1"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 indent() { sed 's/^/    /'; }
 
+file_mode() {
+  if [[ $OSTYPE == darwin* ]]; then
+    stat -L -f %Lp -- "$1"
+  else
+    stat -Lc %a -- "$1"
+  fi
+}
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ $OSTYPE == darwin* ]]; then
   # shellcheck source=macos/lib.sh
