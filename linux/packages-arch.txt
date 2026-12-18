@@ -1,5 +1,6 @@
 mise
 git
+base-devel
 git-lfs
 curl
 openssh

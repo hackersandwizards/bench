@@ -51,6 +51,8 @@ Omit the arguments if `~/.gitconfig.local` already has `user.name` and `user.ema
 
 The tools step needs passwordless `sudo` only for `pacman`. If a package is missing, it runs a full system upgrade with the install to avoid a partial Arch upgrade. It links the shared dotfiles and Linux overlay, installs mise tools and selected Bun globals from `docs/buns.txt`, and uses the official [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) and [T3 Code](https://t3.codes/docs/install) installers. It adds PATH entries to `~/.profile` and `~/.zshenv` and sources bench from `~/.zshrc`.
 
+Bench installs Google Chrome from a pinned [AUR recipe](https://aur.archlinux.org/packages/google-chrome). Use T3's browser first and open Chrome with `google-chrome-stable` if a site needs it. On an existing bench machine, run `linux/bin/bench-install-chrome` to install just Chrome without touching T3. The command keeps newer versions. Update Chrome through the AUR between pin changes.
+
 If no standard SSH identity exists, it makes an Ed25519 key with no passphrase. It registers the public key for each already signed-in `gh` and `glab` account, skipping keys already registered. Re-run after signing in to register any skipped key.
 
 For a dedicated Linux machine, copy `.bench-linux.example` to `.bench-linux` (ignored by Git). Test SSH key login on port 22 first. Setting `system` to `true` requires full non-interactive sudo and keeps it passwordless for your user. It switches SSH to keys only, enables ufw with port 22 open, drops IGMP queries from `router` (required IPv4 address), sets zsh as your shell and configures logging, limits, disk checks and monitoring.

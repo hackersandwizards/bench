@@ -460,6 +460,31 @@ fi
 
 assert_ok "Antigravity installer removes only its redundant PATH block" bash "$REPO_ROOT/linux/test_agy_path.sh"
 
+step "Google Chrome fallback on Arch"
+tdir=$(mktemp -d)
+cat > "$tdir/pacman" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == -T && $2 == google-chrome\>=* && -f $HOME/installed ]]
+STUB
+cat > "$tdir/git" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == clone && $2 =~ ^--revision=[a-f0-9]{40}$ && $3 == https://aur.archlinux.org/google-chrome.git ]] || exit 1
+touch "$4/PKGBUILD"
+STUB
+cat > "$tdir/makepkg" <<'STUB'
+#!/usr/bin/env bash
+[[ -f PKGBUILD && $* == *--install* && $* == *--syncdeps* ]] || exit 1
+echo installed >> "$HOME/installed"
+STUB
+chmod +x "$tdir"/{pacman,git,makepkg}
+chrome_install() {
+  HOME="$tdir" PATH="$tdir:$PATH" "$REPO_ROOT/linux/bin/bench-install-chrome"
+}
+assert_ok "build Chrome from the pinned AUR recipe" chrome_install
+assert_eq "a second run skips the installed Chrome package" installed \
+  "$(chrome_install >/dev/null 2>&1 && cat "$tdir/installed")"
+rm -rf "$tdir"
+
 step "install.sh istep self-count"
 # STEP_TOTAL greps for '^istep ': an indented call would increment STEP_N
 # without being counted, printing "Step 14/13". Fails here first instead.

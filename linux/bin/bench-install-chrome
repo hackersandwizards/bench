@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Keep the minimum version and reviewed AUR revision in step.
+set -euo pipefail
+
+if pacman -T 'google-chrome>=159.0.8154.112-1' >/dev/null; then
+  echo 'Google Chrome already installed'
+  exit 0
+fi
+
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
+git clone --revision=d1468938c8e16b17e8cdd048a08e584a6c93c299 https://aur.archlinux.org/google-chrome.git "$build"
+cd "$build"
+makepkg --syncdeps --install --needed --noconfirm

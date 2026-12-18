@@ -35,6 +35,9 @@ else
     abort 'pacman failed; check the package output and passwordless sudo, then re-run.'
 fi
 
+step 'Google Chrome'
+"$REPO_ROOT/linux/bin/bench-install-chrome"
+
 step 'Stow and Git identity'
 identity="$HOME/.gitconfig.local"
 old_name=$(git config --file "$identity" --get user.name 2>/dev/null || :)
