@@ -1645,6 +1645,9 @@ n=$(printf '%s' "$H/opt/new" | sed 's/[^A-Za-z0-9]/-/g')
 assert_ok "with only a shell in the tree the project folder is renamed" test -d "$H/.claude/projects/$n"
 pn=$(printf '%s' "${H#/}/opt/new" | tr / -)
 assert_eq "pi sessions of the repo and its subfolder follow, repo-old's stay" "--$pn-- --$pn-sub-- --$pe-old--" "$(cd "$H/.pi/agent/sessions" && printf '%s\n' * | sort | xargs)"
+assert_eq "a moved transcript names its new folder, so a second move finds it" \
+  "{\"cwd\":\"$H/opt/new/sub\"} {\"type\":\"session\",\"cwd\":\"$H/opt/new/sub\"}" \
+  "$(cat "$H/.claude/projects/$n-sub/s.jsonl" "$H/.pi/agent/sessions/--$pn-sub--/s.jsonl" | xargs -0 printf '%s' | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "text store rewritten, sibling key untouched" \
   "{\"projects\":{\"$H/opt/new\":{},\"$H/opt/repo-old\":{},\"$H/opt/new/sub\":{}}}" "$(cat "$H/.claude.json")"
 assert_ok "with a backup next to it" grep -q "$H/opt/repo\"" "$H/.claude.json.bench-paths-bak"

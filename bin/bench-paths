@@ -64,6 +64,8 @@ running() {  # running "a,b": the first of these process names that runs
 }
 inside() { [[ $1 == "$old" || $1 == "$old"/* ]]; }
 moved() { printf '%s' "$new${1#"$old"}"; }
+# A moved transcript folder names its new path, so the next move finds it.
+recwd() { find "$1" -name '*.jsonl' -type f -exec perl -pi -e 's/"cwd":"\Q$ENV{O0}\E(?=["\/])/"cwd":"$ENV{N0}/g' {} +; }
 say() { printf '  %-9s %s\n' "$1" "$2"; }
 manual=()
 
@@ -102,7 +104,7 @@ for d in "$projects/$e" "$projects/$e"-*; do
   target="$projects/$(enc "$(moved "$cwd")")"
   if [[ -e $target ]]; then manual+=("merge $d into existing $target by hand")
   elif (( live )); then manual+=("mv '$d' '$target' (after the listed sessions close)")
-  elif (( apply )); then mv "$d" "$target" && say "renamed" "${d#"$projects"/} -> ${target#"$projects"/}"
+  elif (( apply )); then mv "$d" "$target" && recwd "$target" && say "renamed" "${d#"$projects"/} -> ${target#"$projects"/}"
   else say "rename" "${d#"$projects"/} -> ${target#"$projects"/}"; fi
 done
 
@@ -120,7 +122,7 @@ for d in "$pisessions/$pe" "$pisessions/${pe%--}"-*--; do
   target="$pisessions/$(pienc "$(moved "$cwd")")"
   if [[ -e $target ]]; then manual+=("merge $d into existing $target by hand")
   elif (( live )); then manual+=("mv '$d' '$target' (after the listed sessions close)")
-  elif (( apply )); then mv "$d" "$target" && say "renamed" "${d#"$pisessions"/} -> ${target#"$pisessions"/}"
+  elif (( apply )); then mv "$d" "$target" && recwd "$target" && say "renamed" "${d#"$pisessions"/} -> ${target#"$pisessions"/}"
   else say "rename" "${d#"$pisessions"/} -> ${target#"$pisessions"/}"; fi
 done
 
