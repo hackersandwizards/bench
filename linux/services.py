@@ -186,6 +186,9 @@ def providers(manager, home):
     current = json.loads(path.read_text()) if path.exists() else {}
     baseline = json.loads((HERE / "t3-settings.json").read_text())
     settings = {**current, **baseline}
+    local_pi = (current.get("providerModelPreferences") or {}).get("pi", {})
+    if "modelOrder" in local_pi:
+        settings["providerModelPreferences"]["pi"]["modelOrder"] = local_pi["modelOrder"]
     instances = dict(current.get("providerInstances", {}))
     for name, label in {"pi": "Pi", "antigravity": "Antigravity"}.items():
         existing = instances.get(name, {})

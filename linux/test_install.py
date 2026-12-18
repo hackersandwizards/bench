@@ -205,6 +205,32 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(settings["local"])
         self.assertEqual(settings["providerInstances"]["claudeAgent"]["driver"], "claudeAgent")
 
+    def test_t3_clean_install_sets_pi_model_order(self):
+        with tempfile.TemporaryDirectory() as folder, patch("services.run"):
+            home = Path(folder)
+            services.providers(("systemctl", "--user"), home)
+            settings = json.loads((home / ".t3/userdata/settings.json").read_text())
+            pi = settings["providerModelPreferences"]["pi"]
+            self.assertEqual([model for model in pi["modelOrder"] if model not in pi["hiddenModels"]], [
+                "openai-codex/gpt-6.3-astra",
+                "openai-codex/gpt-6.2-sol",
+                "google-ai-ultra/gemini-4-neon",
+                "anthropic/claude-fable-5-2",
+                "anthropic/claude-opus-5-5",
+                "openai-codex/gpt-6-luna",
+            ])
+
+    def test_t3_preserves_explicit_local_pi_model_order(self):
+        for order in (["example/model-b", "example/model-a"], []):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as folder, patch("services.run"):
+                home = Path(folder)
+                path = home / ".t3/userdata/settings.json"
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps({"providerModelPreferences": {"pi": {"modelOrder": order}}}))
+                services.providers(("systemctl", "--user"), home)
+                settings = json.loads(path.read_text())
+                self.assertEqual(settings["providerModelPreferences"]["pi"]["modelOrder"], order)
+
     def test_t3_baseline_preserves_local_settings_and_restarts_only_for_changes(self):
         with tempfile.TemporaryDirectory() as folder, patch("services.run") as run:
             home = Path(folder)
