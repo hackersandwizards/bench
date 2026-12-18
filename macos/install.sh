@@ -5,6 +5,9 @@ set -u
 # shellcheck source=bin/_lib.sh
 . "$(dirname "$0")/../bin/_lib.sh"
 cd "$REPO_ROOT" || exit 1
+if (( $# )); then save_mac_profile "$@" || exit 1; fi
+mac_profile || exit 1
+BENCH_BREWFILE=$(mac_brewfile)
 
 # Ledger for the end-of-run recap: every warn() also lands here (see _lib.sh).
 # Exported so child scripts' warns (macos.sh) reach it too.
@@ -66,7 +69,7 @@ replay_ecosystem() {
   fi
 }
 
-istep "Install Homebrew packages from Brewfile"
+istep "Install Homebrew packages from ${BENCH_BREWFILE##*/}"
 if ! have brew; then
   if ask "Homebrew not installed. Install it now?"; then
     /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
@@ -86,7 +89,7 @@ fi
 # declined. Parsed from the Brewfile's own `tap` lines, the single source of truth.
 # brew trust is idempotent and works before the tap is tapped.
 if have brew; then
-  awk -F'"' '/^tap /{print $2}' "$REPO_ROOT/macos/Brewfile" | while read -r tap; do
+  awk -F'"' '/^tap /{print $2}' "$BENCH_BREWFILE" | while read -r tap; do
     [[ -n "$tap" ]] || continue
     if brew trust --tap "$tap" >/dev/null 2>&1; then
       ok "Trusted tap: $tap"
@@ -114,7 +117,7 @@ elif have brew && ask "Run 'brew bundle' now?"; then
   # install needs this: `brew upgrade` skips auto_updates casks like adguard.
   # minimal: one hardcoded cask, generalize to a mirror map if a second cask
   # hits this, drop when the route heals.
-  if grep -q '^cask "adguard"' "$REPO_ROOT/macos/Brewfile" \
+  if grep -q '^cask "adguard"' "$BENCH_BREWFILE" \
       && adguard_cache=$(brew --cache --cask adguard 2>/dev/null) \
       && [[ "$adguard_cache" == *--* && ! -f "$adguard_cache" ]]; then
     mkdir -p "${adguard_cache%/*}"
@@ -128,7 +131,7 @@ elif have brew && ask "Run 'brew bundle' now?"; then
       warn "adguard mirror download failed, brew bundle will retry the primary CDN"
     fi
   fi
-  if brew bundle --file="$REPO_ROOT/macos/Brewfile"; then
+  if brew bundle --file="$BENCH_BREWFILE"; then
     ok "Brewfile installed"
   else
     warn "brew bundle finished with failures — re-run this step after fixing them"
@@ -149,9 +152,10 @@ elif ask "Symlink dotfiles in home/ to \$HOME via stow?"; then
   while IFS= read -r rel; do
     backup "$HOME/$rel"
   done <<<"$rels"
+  overlay="$(stow_platform)/home"
   while IFS= read -r rel; do
-    backup "$HOME/$rel" "$REPO_ROOT/macos/home"
-  done < <(stow_files macos/home)
+    backup "$HOME/$rel" "$REPO_ROOT/$overlay"
+  done < <(stow_files "$overlay")
   mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
   mkdir -p "$HOME/.ssh/control" && chmod 700 "$HOME/.ssh/control"
   if stow_home; then
@@ -181,10 +185,11 @@ else
   skip "Skipped Pi web search default"
 fi
 
-# Runtimes and CLIs declared in home/.config/mise/config.toml (linked by Stow above).
 istep "Install mise tools"
 if ! have mise; then
   warn "mise not installed — run the Brewfile step first"
+elif [[ $BENCH_PROFILE == thin ]] && ! thin_mise_linked; then
+  warn "Thin mise config not linked — run the Stow step first"
 elif ask "Install the tools in ~/.config/mise/config.toml via mise?"; then
   if mise install; then ok "mise tools installed"; else warn "mise install finished with failures — re-run this step"; fi
 else
@@ -228,26 +233,32 @@ fi
 # home/.gitconfig routes git credentials through gh and glab: an
 # unauthenticated CLI breaks every HTTPS clone/push.
 istep "GitHub and GitLab CLI logins (gh / glab)"
-for cli in gh glab; do
-  if ! have "$cli"; then
-    warn "$cli not installed — run the Brewfile step first, then '$cli auth login'"
-  elif "$cli" auth status >/dev/null 2>&1; then
-    ok "$cli already authenticated"
-  elif ask "Run '$cli auth login' now?"; then
-    if "$cli" auth login; then
-      ok "$cli authenticated"
+if [[ $BENCH_PROFILE == thin ]]; then
+  skip "Thin profile: no Git hosting CLIs"
+else
+  for cli in gh glab; do
+    if ! have "$cli"; then
+      warn "$cli not installed — run the Brewfile step first, then '$cli auth login'"
+    elif "$cli" auth status >/dev/null 2>&1; then
+      ok "$cli already authenticated"
+    elif ask "Run '$cli auth login' now?"; then
+      if "$cli" auth login; then
+        ok "$cli authenticated"
+      else
+        warn "$cli auth login failed — run '$cli auth login' later"
+      fi
     else
-      warn "$cli auth login failed — run '$cli auth login' later"
+      skip "Skipped — run '$cli auth login' later"
     fi
-  else
-    skip "Skipped — run '$cli auth login' later"
-  fi
-done
+  done
+fi
 
 # Right after the CLI logins: the https clones ride on gh/glab credentials.
 istep "Clone default repos from docs/repos.txt into ~/dev + ~/opt"
 repos_doc="$REPO_ROOT/docs/repos.txt"
-if [[ ! -s "$repos_doc" ]]; then
+if [[ $BENCH_PROFILE == thin ]]; then
+  skip "Thin profile: no default checkouts"
+elif [[ ! -s "$repos_doc" ]]; then
   warn "docs/repos.txt missing/empty — no default repos cloned"
 elif ask "Create ~/dev + ~/opt and clone the missing default repos?"; then
   mkdir -p "$HOME/dev" "$HOME/opt"
@@ -413,7 +424,13 @@ fi
 # Replay the package snapshots bench-export writes to docs/ (per-package
 # failure handling lives in replay_globals above).
 istep "Install language-ecosystem global CLIs (npm, bun, pip)"
-if ask "Install npm / bun / pip global CLIs from docs/ snapshots?"; then
+if [[ $BENCH_PROFILE == thin ]]; then
+  if ask "Install the five thin profile Bun globals?"; then
+    thin_bun_packages | replay_globals bun bun add -g
+  else
+    skip "Skipped Bun globals"
+  fi
+elif ask "Install npm / bun / pip global CLIs from docs/ snapshots?"; then
   # The three managers come from brew bundle and mise, not installed here. The
   # replay only needs them on PATH; _lib.sh puts the mise shims and Homebrew's
   # Python first.
@@ -630,11 +647,19 @@ configure_t3_claude() (
 configure_t3_claude || warn "Could not configure Claude Code in T3"
 
 istep "Set up T3 maintenance schedules"
-check_bench_schedules install
+if [[ $BENCH_PROFILE == thin ]]; then
+  skip "Thin profile: T3 runs on demand"
+else
+  check_bench_schedules install
+fi
 
 step "Optional next steps"
 echo "  • Run 'bench-doctor' to verify the install"
-echo "  • Run 'bench-export' to check the Brewfile and refresh the docs/ snapshots"
+if [[ $BENCH_PROFILE == thin ]]; then
+  echo "  • Run 'bench-export' to check Brewfile.thin without writing snapshots"
+else
+  echo "  • Run 'bench-export' to check the Brewfile and refresh the docs/ snapshots"
+fi
 echo "  • Add API keys to '$REPO_ROOT/secrets.zsh' (kept chmod 600, gitignored)"
 
 if [[ -s "$WARN_LOG" ]]; then

@@ -5,6 +5,7 @@ set -u
 # shellcheck source=_lib.sh
 . "$(dirname "$0")/_lib.sh"
 
+if [[ $OSTYPE == darwin* ]]; then mac_profile || exit 1; fi
 maintenance_output bench-update
 
 if [[ $OSTYPE == darwin* ]] && brew_ready; then
@@ -62,7 +63,7 @@ _pip_user_upgrade() {
 
 # pip list --outdated answers [] with exit 0 when the index is unreachable, so
 # the index is probed first; pip index versions fails there.
-if [[ $OSTYPE == darwin* ]]; then
+if [[ $OSTYPE == darwin* && $BENCH_PROFILE == full ]]; then
   if ! have pip || ! have jaq; then
     skip "Python pip: pip or jaq missing"
   elif pip index versions pip --disable-pip-version-check >/dev/null 2>&1; then
@@ -80,6 +81,9 @@ _bun_globals_exact() {
   local specs
   specs=$(jaq -r '.dependencies | keys[] | . + "@latest"' "${BUN_INSTALL:-$HOME/.bun}/install/global/package.json") \
     && [[ -n "$specs" ]] || return 1
+  if [[ $BENCH_PROFILE == thin ]]; then
+    specs=$(grep -Fx -f <(thin_bun_packages | sed 's/$/@latest/') <<<"$specs") || return 0
+  fi
   xargs bun add -g --exact <<<"$specs"
 }
 

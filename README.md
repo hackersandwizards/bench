@@ -8,7 +8,7 @@ The machine setup of hackers&wizards, in three parts: the shared core at the roo
 | You want | Go to |
 | --- | --- |
 | See what gets installed | [Brewfile](Brewfile), [docs/setup.md](docs/setup.md) |
-| Set up a new Mac | [Before you start](#before-you-start), then [Install](#install) |
+| Set up a new Mac | [Before you start](#before-you-start), then [Install](#install) or [Thin Mac](#thin-mac) |
 | Set up an Arch or CachyOS machine | [Linux tools](#linux-tools-arch-and-cachyos) |
 | Move your checkouts to another machine | [Move to another machine](#move-to-another-machine) |
 | Finish what the wizard leaves to you | [docs/setup.md](docs/setup.md#after-the-wizard) |
@@ -21,7 +21,7 @@ The machine setup of hackers&wizards, in three parts: the shared core at the roo
 
 - Colleagues at hackers&wizards: set up your company accounts first, as the onboarding in the Company OS handbook lists them.
 - Sign into the App Store, else `brew bundle` skips the `mas` apps (Amphetamine and Moom Classic).
-- Have your GitHub account, and a GitLab account if you use one: the wizard runs `gh auth login` and `glab auth login`.
+- For the full profile, have your GitHub account, and a GitLab account if you use one: the wizard runs `gh auth login` and `glab auth login`.
 - Grant the terminal Full Disk Access (System Settings -> Privacy & Security) before the wizard's Safari-favorites step: it reads `~/Library/Safari/Bookmarks.plist` and can only warn without it.
 
 ## Install
@@ -38,6 +38,14 @@ cd ~/dev/hackersandwizards/internal/bench
 `./macos.sh` sets about 60 macOS system defaults and the default apps; the wizard offers it as one of its steps. Its trackpad and keyboard defaults apply after a logout.
 
 The Dock, Finder sidebar and Moom steps replace your own layout with the snapshots in `docs/`. Say no to them to keep yours.
+
+### Thin Mac
+
+For a MacBook that leaves builds and scheduled jobs to a workstation, run `./install.sh --profile thin` instead of `./install.sh`. Accept the Stow step before installing mise tools. The wizard saves the choice in `.bench-profile` in this checkout (ignored by Git). With no file the default is `full`. To switch back, run `./install.sh --profile full` and accept Stow again.
+
+[The thin Brewfile](macos/Brewfile.thin) keeps the desktop apps, fonts, shell tools and Moom Classic. The wizard installs Claude Code, Codex, pi, agy and `cswap`, skips Git hosting logins and default clones, and leaves T3 Code on demand. It doesn't remove existing apps, disable existing schedules or change sleep settings. Use `brew bundle --file=macos/Brewfile.thin` for a manual install: plain `brew bundle` still uses the full list.
+
+Run `bench-update` and `bench-doctor` on demand. On thin Macs, `bench-export` only checks installed leaves and casks against `macos/Brewfile.thin`. It never writes shared snapshots in `docs/` or copies files back into `home/`.
 
 ### Linux tools (Arch and CachyOS)
 
@@ -63,7 +71,7 @@ To enable services, set both `t3_account` (verified email) and `lan` (private IP
 
 After signing in to Git, set `hub` to the URL of your trusted agent configuration repository. The installer clones it into `~/.claude`, installs its locked Bun dependencies and Git hooks, then runs its `scripts/sync-agent-config.sh`. That script can commit and push changes. Run with agents idle. Only enable this if you trust every checkout under `~/dev` and `~/opt`: the installer grants project trust to those checkouts, bench and the hub. Run `./install.sh` again after copying repositories.
 
-On both systems the final install step checks T3 maintenance schedules. If either task is missing, it starts a setup thread in the running T3 Code environment. That requires the bench project, an authenticated Claude provider, and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched.
+On Linux and full Macs the final install step checks T3 maintenance schedules. If either task is missing, it starts a setup thread in the running T3 Code environment. That requires the bench project, an authenticated Claude provider, and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched.
 
 ### T3 latency and batch jobs on Linux
 
@@ -81,10 +89,10 @@ The slice drops CPU weight under contention and caps all wrapped jobs together a
 
 ## Daily use
 
-- `bench-doctor`: verify the machine setup, see the sign-in command for any missing login, and check whether T3 maintenance tasks are present, missing or disabled. It checks SSH only for GitHub or GitLab remotes it finds under `~/dev`.
+- `bench-doctor`: verify the machine setup and see the sign-in command for any missing login. On full Macs and Linux it also checks T3 maintenance tasks and SSH for GitHub or GitLab remotes under `~/dev`.
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow.
 - `bench-clean` (`cleanup`) on macOS clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.
-- `bench-export`: on macOS, check the Brewfile, update `docs/` snapshots and sync `home/` from `$HOME`. On Linux, print the package, mise and Bun inventories without writing snapshots.
+- `bench-export`: on a full Mac, check the Brewfile, update `docs/` snapshots and sync `home/` from `$HOME`. On a thin Mac, check the thin Brewfile only. On Linux, print the package, mise and Bun inventories without writing snapshots.
 - On Linux, `bench-update` leaves system upgrades to the package manager. `bench-system-update check-boot` verifies Limine's default kernel and boot images without updating packages or changing restart state. `bench-clean` clears package, mise and Docker builder caches and sweeps owned Playwright, Pi and Node temp entries older than seven days only when neither the entry nor its contents are recent or open. It also sweeps finished Claude temp entries under `~/.cache/claude-code-tmp` (or `CLAUDE_CODE_TMPDIR` or `XDG_CACHE_HOME`) only after seven days without changes. Both temp sweeps need non-interactive sudo for an all-user open-file scan. The Claude sweep also stops if a running Claude process has no matching session record. Use `bench-clean --dry-run` to preview the savings.
 - On both systems, `bench-clean` prunes stale Claude and Codex project entries and Claude file-watcher probes older than one day. Use `bench-clean --agent-stores-only` to run just that sweep and add `--dry-run` to preview counts.
 - `bench-clean --puppeteer-only` sweeps only the shared Chrome for Testing cache: idle archives older than one day and unpinned builds untouched for seven days. It checks installed Puppeteer revisions in `~/dev` (except `_archive`), `~/opt` and global Bun installs, keeps the newest complete build per browser and platform, and needs an all-user `lsof` scan (non-interactive sudo unless root). Add `--dry-run` to list the candidates.

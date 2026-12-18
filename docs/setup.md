@@ -4,6 +4,8 @@ What the Mac wizard does, and what it leaves to you. The install commands, and w
 
 ## What the wizard does
 
+This checklist describes the full profile. For a [thin Mac](../README.md#thin-mac), skip the Git hosting logins, default repositories and T3 service setup. Only full Macs export Dock and sidebar changes.
+
 Any folder works: `init.zsh` finds its own location. The wizard asks before every step; only trusting the Brewfile taps and creating an empty `secrets.zsh` (mode 600) happen without a prompt:
 
 - **Packages**: `brew bundle`, runtimes and CLI tools via `mise install` (`home/.config/mise/config.toml`), npm/bun/pip globals
@@ -18,7 +20,7 @@ The wizard can set Pi web searches to run without the Curator. It creates a priv
 
 static.adguard.com drops TLS handshakes on some routes, so the adguard cask download hangs. The wizard's `brew bundle` step works around it and pre-seeds brew's cache from AdGuard's adtidy.org mirror. A manual `brew bundle` run skips that workaround.
 
-The Stow step links the shared `home/` package and the Mac overlay `macos/home/`. On an existing machine, `bench-update` refreshes those links before updating mise. If Stow reports a conflict, move the named file aside yourself and rerun `bench-update`. On Linux, `install.sh` links `home/` and `linux/home/` instead.
+The Stow step links the shared `home/` package and the Mac overlay `macos/home/`. Thin Macs use `macos/thin/home/` instead, including its own mise config. They install only pi, Codex, `gws`, `chrome-devtools-mcp` and `mcp-remote` as Bun globals and skip the npm and pip snapshots. On an existing machine, `bench-update` refreshes those links before updating mise. If Stow reports a conflict, move the named file aside yourself and rerun `bench-update`. On Linux, `install.sh` links `home/` and `linux/home/` instead.
 
 ## Claude Code temp directory
 

@@ -5,6 +5,8 @@ set -u
 # shellcheck source=_lib.sh
 . "$(dirname "$0")/_lib.sh"
 
+if [[ $OSTYPE == darwin* ]]; then mac_profile || exit 1; fi
+
 # A non-interactive shell, such as one over ssh, never sources init.zsh, so
 # its own environment says nothing about the shells Claude Code runs in.
 check_claude_tmpdir() {
@@ -28,6 +30,7 @@ check_runtime_caches() {
   local service="$HOME/.t3/service.env" codex="$HOME/.codex/config.toml"
   local file target missing setting key value
   local settings=(NODE_DISABLE_COMPILE_CACHE=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0)
+  if [[ $BENCH_PROFILE == thin ]]; then service=""; fi
   [[ -e "$service" || -e "$codex" ]] || return 0
 
   echo
@@ -99,18 +102,21 @@ check_claude_tmpdir
 
 check_runtime_caches
 
-echo
-echo "=== T3 maintenance schedules ==="
-check_bench_schedules
+if [[ $BENCH_PROFILE == full ]]; then
+  echo
+  echo "=== T3 maintenance schedules ==="
+  check_bench_schedules
+fi
 
 echo
 echo "=== Required tools ==="
 # Antidote is a sourced zsh function, not a PATH binary.
 check "antidote" test -f "$ANTIDOTE_SH"
 for cmd in mise starship zoxide fzf eza bat fd rg gh glab git delta jaq xh; do
+  if [[ $BENCH_PROFILE == thin && ( $cmd == gh || $cmd == glab ) ]]; then continue; fi
   check "$cmd" command -v "$cmd"
 done
-if [[ $OSTYPE == darwin* ]]; then check "pip" command -v pip; fi
+if [[ $OSTYPE == darwin* && $BENCH_PROFILE == full ]]; then check "pip" command -v pip; fi
 
 echo
 echo "=== Optional tools ==="
@@ -147,6 +153,7 @@ untracked=$(git -C "$REPO_ROOT" ls-files -o -- home "$(stow_platform)/home")
 if [[ $OSTYPE == darwin* ]]; then
   # shellcheck source=macos/doctor.sh
   . "$REPO_ROOT/macos/doctor.sh"
+  if [[ $BENCH_PROFILE == thin ]]; then check_thin_mac; fi
   check_mac_desktop
 fi
 
@@ -190,39 +197,41 @@ fi
 
 if [[ $OSTYPE == darwin* ]]; then check_mac_defaults; fi
 
-echo
-echo "=== Default repos (docs/repos.txt) ==="
-# Look up the clone by remote before recommending an install that could recreate an old path.
-# True only when the host answered and denied the repo. An offline run fails the
-# same call with "could not resolve host", and calling that dead would retire a
-# good entry, so anything but an explicit denial falls through to install.sh.
-# GIT_TERMINAL_PROMPT=0 because an unattended run must fail, never wait for input.
-# A private repo whose credentials are missing also reads as gone; the Git auth
-# section below reports missing credentials.
-remote_gone() {
-  local out
-  out=$(GIT_TERMINAL_PROMPT=0 git ls-remote -- "$1" 2>&1 >/dev/null) && return 1
-  printf '%s' "$out" | grep -qiE 'not found|does not exist|access denied|403|404'
-}
-if [[ -s "$REPO_ROOT/docs/repos.txt" ]]; then
-  while read -r target url; do
-    if [[ -d "$HOME/$target/.git" ]]; then
-      ok "repo: $target"
-    elif moved=$(find_clone "$url"); then
-      if [[ "$moved" == *$'\n'* ]]; then
-        warn "repo: $target — its remote is cloned more than once, so docs/repos.txt needs a hand-picked target:"
-        printf '%s\n' "$moved" | indent
+if [[ $BENCH_PROFILE == full ]]; then
+  echo
+  echo "=== Default repos (docs/repos.txt) ==="
+  # Look up the clone by remote before recommending an install that could recreate an old path.
+  # True only when the host answered and denied the repo. An offline run fails the
+  # same call with "could not resolve host", and calling that dead would retire a
+  # good entry, so anything but an explicit denial falls through to install.sh.
+  # GIT_TERMINAL_PROMPT=0 because an unattended run must fail, never wait for input.
+  # A private repo whose credentials are missing also reads as gone; the Git auth
+  # section below reports missing credentials.
+  remote_gone() {
+    local out
+    out=$(GIT_TERMINAL_PROMPT=0 git ls-remote -- "$1" 2>&1 >/dev/null) && return 1
+    printf '%s' "$out" | grep -qiE 'not found|does not exist|access denied|403|404'
+  }
+  if [[ -s "$REPO_ROOT/docs/repos.txt" ]]; then
+    while read -r target url; do
+      if [[ -d "$HOME/$target/.git" ]]; then
+        ok "repo: $target"
+      elif moved=$(find_clone "$url"); then
+        if [[ "$moved" == *$'\n'* ]]; then
+          warn "repo: $target — its remote is cloned more than once, so docs/repos.txt needs a hand-picked target:"
+          printf '%s\n' "$moved" | indent
+        else
+          warn "repo: $target moved to $moved — bench-export to update docs/repos.txt"
+        fi
+      elif remote_gone "$url"; then
+        warn "repo: $target missing and $url is gone — the docs/repos.txt entry is dead"
       else
-        warn "repo: $target moved to $moved — bench-export to update docs/repos.txt"
+        warn "repo: $target missing — run install.sh"
       fi
-    elif remote_gone "$url"; then
-      warn "repo: $target missing and $url is gone — the docs/repos.txt entry is dead"
-    else
-      warn "repo: $target missing — run install.sh"
-    fi
-  done < <(parse_repos "$REPO_ROOT/docs/repos.txt")
-else
-  warn "docs/repos.txt missing/empty"
+    done < <(parse_repos "$REPO_ROOT/docs/repos.txt")
+  else
+    warn "docs/repos.txt missing/empty"
+  fi
 fi
 
 echo
@@ -285,10 +294,12 @@ login_json() {
   jaq -e "$predicate" <<< "$state"
 }
 
-login_status gh 'gh auth login --web -s admin:public_key' gh auth status --hostname github.com
-login_status glab 'glab auth login --hostname gitlab.com' glab auth status --hostname gitlab.com
-if [[ -d $HOME/dev ]]; then
-  while IFS= read -r host; do ssh_login_status "$host"; done < <(checkout_ssh_hosts | sort -u)
+if [[ $BENCH_PROFILE == full ]]; then
+  login_status gh 'gh auth login --web -s admin:public_key' gh auth status --hostname github.com
+  login_status glab 'glab auth login --hostname gitlab.com' glab auth status --hostname gitlab.com
+  if [[ -d $HOME/dev ]]; then
+    while IFS= read -r host; do ssh_login_status "$host"; done < <(checkout_ssh_hosts | sort -u)
+  fi
 fi
 login_status Claude 'claude auth login' claude auth status
 login_status Codex 'codex login --device-auth' codex login status
@@ -306,8 +317,10 @@ else
 fi
 unset agy_state
 login_status gws 'gws auth login' login_json '.token_valid == true' gws auth status
-login_status 'T3 Connect' 't3 connect --headless' \
-  login_json '.authenticated == true and .linked == true' t3 connect status --json
+if [[ $BENCH_PROFILE == full ]]; then
+  login_status 'T3 Connect' 't3 connect --headless' \
+    login_json '.authenticated == true and .linked == true' t3 connect status --json
+fi
 
 echo
 echo "=== Startup ==="

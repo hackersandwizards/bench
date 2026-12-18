@@ -4,6 +4,48 @@
 . "$REPO_ROOT/macos/env.sh"
 export PATH="$BENCH_BREW/opt/python@3.14/libexec/bin:$PATH"
 
+save_mac_profile() {
+  local file="$REPO_ROOT/.bench-profile" tmp
+  if [[ $# != 2 || $1 != --profile || ( ${2:-} != thin && ${2:-} != full ) ]]; then
+    echo "Usage: ./install.sh [--profile full|thin]" >&2
+    return 1
+  fi
+  if [[ -d $file ]]; then echo "$file must be a file, not a directory" >&2; return 1; fi
+  tmp=$(mktemp "$file.XXXXXX") || return 1
+  if ! printf '%s\n' "$2" > "$tmp" || ! mv -f "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+mac_profile() {
+  local file="$REPO_ROOT/.bench-profile"
+  BENCH_PROFILE=full
+  if [[ -e $file || -L $file ]]; then
+    if [[ ! -f $file ]]; then echo "Cannot read profile from $file" >&2; return 1; fi
+    BENCH_PROFILE=$(cat "$file") || return 1
+    case $BENCH_PROFILE in
+      full|thin) ;;
+      *) echo "Invalid .bench-profile. Run ./install.sh --profile full or --profile thin." >&2; return 1 ;;
+    esac
+  fi
+}
+
+mac_brewfile() {
+  if [[ $BENCH_PROFILE == thin ]]; then echo "$REPO_ROOT/macos/Brewfile.thin"
+  else echo "$REPO_ROOT/macos/Brewfile"; fi
+}
+
+thin_mise_linked() {
+  local dir="$REPO_ROOT/macos/thin/home/.config/mise"
+  [[ $HOME/.config/mise/config.toml -ef $dir/config.toml &&
+     $HOME/.config/mise/conf.d/platform-tools.toml -ef $dir/conf.d/platform-tools.toml ]]
+}
+
+thin_bun_packages() {
+  printf '%s\n' @earendil-works/pi-coding-agent @openai/codex @googleworkspace/cli chrome-devtools-mcp mcp-remote
+}
+
 # Homebrew maps the running macOS major to a codename (its macos_version.rb
 # SYMBOLS table). A macOS newer than the newest entry has no codename, so the
 # bottle tag becomes "arm64_dunno" and every formulae.brew.sh JSON-API fetch

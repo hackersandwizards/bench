@@ -18,10 +18,9 @@ if [[ $OSTYPE == linux* ]]; then
   exit 0
 fi
 
+mac_profile || exit 1
 DOCS="$REPO_ROOT/docs"
 HOME_DIR="$REPO_ROOT/home"
-
-mkdir -p "$DOCS"
 
 # Overwrite the destination only on success: a failed command leaves the
 # previous snapshot intact (no empty files). On failure the captured stderr is
@@ -46,11 +45,12 @@ dump_to() {
 # would silently delete them). Report missing leaves and casks to add by hand.
 # leaves feeds the docs/brew-leaves.txt dump below too, so brew leaves runs once.
 leaves=""
-have brew && step "Brewfile drift"
+BENCH_BREWFILE=$(mac_brewfile)
+have brew && step "${BENCH_BREWFILE##*/} drift"
 if brew_ready; then
   if leaves=$(brew leaves) && casks=$(brew list --cask); then
     # Brewfile names a tap's formula or cask in full; brew lists it by its last part.
-    declared() { awk -F'"' -v k="$1" '$0 ~ "^" k " " { n = $2; sub(/.*\//, "", n); print n }' "$REPO_ROOT/macos/Brewfile" | sort -u; }
+    declared() { awk -F'"' -v k="$1" '$0 ~ "^" k " " { n = $2; sub(/.*\//, "", n); print n }' "$BENCH_BREWFILE" | sort -u; }
     missing="$(comm -23 <(awk -F/ '{ print $NF }' <<<"$leaves" | sort -u) <(declared brew))"
     missing_casks="$(comm -23 <(sort -u <<<"$casks") <(declared cask))"
     if [[ -z "$missing$missing_casks" ]]; then
@@ -65,6 +65,13 @@ if brew_ready; then
     warn "brew leaves or brew list --cask failed — Brewfile drift not checked, brew snapshots kept"
   fi
 fi
+
+if [[ $BENCH_PROFILE == thin ]]; then
+  skip "Thin profile: shared snapshots and dotfiles unchanged"
+  exit 0
+fi
+
+mkdir -p "$DOCS"
 
 # Each tool is its own subprocess and stat-bound: fan out, then `wait`.
 step "docs/ snapshots"

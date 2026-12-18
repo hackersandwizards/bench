@@ -1,0 +1,2 @@
+[alias]
+	all = "!/bin/zsh -fc 'emulate -L zsh; /opt/homebrew/bin/fd -H -0 \"^\\.git$\" . --prune | while IFS= read -r -d \"\" gitpath; do repo=${gitpath:h}; print -r -- \"${repo:a}\"; git -C \"$repo\" \"$@\"; done' --"

@@ -24,6 +24,7 @@ file_mode() {
   fi
 }
 
+BENCH_PROFILE=full
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ $OSTYPE == darwin* ]]; then
   # shellcheck source=macos/lib.sh
@@ -185,18 +186,27 @@ hooks_path() {
 }
 
 stow_platform() {
-  if [[ $OSTYPE == darwin* ]]; then echo macos; else echo linux; fi
+  if [[ $BENCH_PROFILE == thin ]]; then echo macos/thin
+  elif [[ $OSTYPE == darwin* ]]; then echo macos
+  else echo linux; fi
 }
 
 # One target-relative path per tracked file; omit Stow's ignore list.
 stow_files() {
   local package="${1:-home}"
-  git -C "$REPO_ROOT" ls-files -- "$package" ":!$package/.stow-local-ignore" | cut -c "$((${#package} + 2))-"
+  set -- "$package" ":!$package/.stow-local-ignore"
+  if [[ $BENCH_PROFILE == thin && $package == home ]]; then
+    set -- "$@" ":!home/.config/mise/config.toml"
+  fi
+  git -C "$REPO_ROOT" ls-files -- "$@" | cut -c "$((${#package} + 2))-"
 }
 
 stow_home() {
   # A folded ~/.config would let tools write local files into the public repo.
-  stow --dir="$REPO_ROOT" --target="$HOME" --no-folding --restow home &&
+  if [[ $BENCH_PROFILE == thin ]]; then
+    set -- '--ignore=^\.config/mise/config\.toml$'
+  fi
+  stow --dir="$REPO_ROOT" --target="$HOME" --no-folding "$@" --restow home &&
     stow --dir="$REPO_ROOT/$(stow_platform)" --target="$HOME" --no-folding --restow home
 }
 

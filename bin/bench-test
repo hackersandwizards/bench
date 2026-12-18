@@ -702,6 +702,129 @@ assert_eq "a second run skips the installed Chrome package" installed \
   "$(chrome_install >/dev/null 2>&1 && cat "$tdir/installed")"
 rm -rf "$tdir"
 
+step "Thin Mac profile"
+thin_brew="$REPO_ROOT/macos/Brewfile.thin"
+assert_eq "thin keeps exactly the shell, media, VPN, hook and model tools" \
+  "$(printf '%s\n' git stow mise mas dockutil duti mole ykman rsync unzip p7zip curl wget less nano vim \
+    zsh bash file-formula diffutils gzip rename tree parallel git-delta git-lfs git-filter-repo shellcheck \
+    betterleaks antidote starship atuin fzf zoxide eza bat fd bfs ripgrep ugrep jaq xh coreutils findutils \
+    gnu-sed gnu-tar gnu-which gawk grep watch ffmpeg wireguard-tools just jq hf incoai/tap/splash | sort)" \
+  "$(awk -F'"' '/^brew / {print $2}' "$thin_brew" | sort)"
+assert_eq "thin keeps all desktop casks except OrbStack and Azure, only Moom and the model tap" \
+  "$( { grep '^cask "font-' "$REPO_ROOT/macos/Brewfile"
+       printf 'cask "%s"\n' adguard chatgpt claude elgato-wave-link fathom ghostty google-chrome luanti \
+         microsoft-excel microsoft-powerpoint microsoft-teams microsoft-word slack t3-code whatsapp yubico-authenticator zed zoom
+       printf '%s\n' 'mas "Moom Classic", id: 419330170' 'tap "incoai/tap"'
+     } | sort)" \
+  "$(grep -E '^(cask|mas|tap) ' "$thin_brew" | sort)"
+assert_eq "all 13 font casks" 13 "$(grep -c '^cask "font-' "$thin_brew")"
+assert_eq "Zed and Luanti" 2 "$(grep -Ec '^cask "(zed|luanti)"' "$thin_brew")"
+assert_ok "profile is local to this checkout" git -C "$REPO_ROOT" check-ignore -q .bench-profile
+
+tdir=$(mktemp -d)
+fixture_lib "$tdir/repo"
+mkdir -p "$tdir"/{stub,home,repo/docs}
+cp "$REPO_ROOT/bin/bench-"{doctor,export,update} "$tdir/repo/bin/"
+cp "$REPO_ROOT/macos/"{install.sh,doctor.sh,Brewfile} "$tdir/repo/macos/"
+mkdir -p "$tdir/repo/home/.config/mise"
+cp "$REPO_ROOT/home/.config/mise/"{config,miserc}.toml "$tdir/repo/home/.config/mise/"
+cp -R "$REPO_ROOT/macos/home" "$tdir/repo/macos/"
+cp -R "$thin_brew" "$REPO_ROOT/macos/thin" "$tdir/repo/macos/"
+mac_fixture() {
+  env -i HOME="$tdir/home" SHELL=/bin/zsh PATH="$tdir/stub:$PATH" \
+    bash -c 'OSTYPE=darwin; . "$0" "$@"' "$tdir/repo/$1" "${@:2}" </dev/null 2>&1
+}
+env -i HOME="$tdir/home" PATH="$PATH" git init -q "$tdir/repo"
+env -i HOME="$tdir/home" PATH="$PATH" git -C "$tdir/repo" add -- home macos
+cat >> "$tdir/repo/bin/_lib.sh" <<'SH'
+export PATH="$HOME/../stub:$PATH"
+ask() {
+  echo "ask $1" >> "$HOME/calls"
+  [[ $1 == Symlink\ dotfiles* || $1 == *"brew bundle"* || $1 == Install*[bB]un* ]]
+}
+SH
+cat > "$tdir/stub/tool" <<'SH'
+#!/bin/sh
+echo "${0##*/} $*" >> "$HOME/calls"
+case "${0##*/} $*" in
+  'brew leaves') echo stow; echo gh ;;
+  'brew list --cask') echo zed; echo orbstack ;;
+  'dockutil --list') printf 'item\t/fixture\n' ;;
+  'node '*|'sudo '*|'brew --cache '*) exit 1 ;;
+  *) echo fixture ;;
+esac
+SH
+chmod +x "$tdir/stub/tool"
+for tool in brew sudo pmset curl gh glab claude agy codex pi t3 gws bun npm pip python3 mise zsh defaults dockutil mysides \
+    cswap yt-dlp uv node chrome-devtools-mcp mcp-remote; do
+  ln -s tool "$tdir/stub/$tool"
+done
+ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/stub/jaq"
+cp "$tdir/stub/tool" "$tdir/repo/bin/safari-favorites"
+out=$(mac_fixture bin/bench-export)
+assert_ok "no profile uses the full Brewfile and exports snapshots" \
+  bash -c 'grep -q "in sync" <<<"$1" && grep -qx gh "$2"' _ "$out" "$tdir/repo/docs/brew-leaves.txt"
+for snap in brews brew-leaves brew-taps buns npms pip repos; do echo original > "$tdir/repo/docs/$snap.txt"; done
+cp -R "$tdir/repo/docs" "$tdir/before"
+: > "$tdir/home/calls"
+out=$(mac_fixture macos/install.sh --profile thin)
+assert_eq "installer persists thin" thin "$(cat "$tdir/repo/.bench-profile" 2>/dev/null)"
+assert_ok "installer bundles the thin file" grep -qxF "brew bundle --file=$tdir/repo/macos/Brewfile.thin" "$tdir/home/calls"
+assert_fail "no Git host logins, default clone prompt or schedule probe" \
+  grep -E 'auth login|default repos cloned|Cannot check T3|run install.sh to start schedule setup' <<<"$out"
+assert_eq "only the five Bun globals" \
+  "$(printf '%s\n' @earendil-works/pi-coding-agent @googleworkspace/cli @openai/codex chrome-devtools-mcp mcp-remote | sort)" \
+  "$(awk '/^bun add -g / {print $NF}' "$tdir/home/calls" | sort)"
+assert_fail "no clone prompt, full tap, login, pip, npm, sleep or T3 commands" \
+  grep -E '^(ask .*clone|brew trust --tap hashicorp|gh |glab |pip |npm |pmset |t3 )' "$tdir/home/calls"
+assert_fail "invalid selection stops the installer" mac_fixture macos/install.sh --profile typo
+assert_eq "failed selection leaves thin active" thin "$(cat "$tdir/repo/.bench-profile")"
+out=$(mac_fixture bin/bench-export)
+assert_eq "export names both full-only packages as drift, not thin packages" $'gh\norbstack' \
+  "$(awk '/^    (gh|orbstack|stow|zed)$/ {print $1}' <<<"$out")"
+assert_ok "thin export never changes shared snapshots" diff -r "$tdir/before" "$tdir/repo/docs"
+assert_fail "thin export never scans for moved repos" grep -F 'docs/repos.txt (paths' <<<"$out"
+mkdir -p "$tdir/home/.t3"
+touch "$tdir/home/.t3/service.env"
+out=$(mac_fixture bin/bench-doctor)
+assert_ok "thin doctor still detects Dock drift" grep -F 'Dock drifted' <<<"$out"
+assert_fail "no T3 service check or suggestion to export the Dock" grep -E 'service.env|bench-export to keep' <<<"$out"
+assert_ok "doctor checks the thin bundle" grep -qxF "brew bundle check --file=$tdir/repo/macos/Brewfile.thin" "$tdir/home/calls"
+assert_fail "doctor skips workstation checks" grep -Ei 'T3 maintenance|default repos|orbstack| (gh|glab|pip)( |$)|T3 Connect|not to this repo' <<<"$out"
+for tool in Claude Codex 'pi (anthropic)' agy cswap gws chrome-devtools-mcp mcp-remote; do
+  assert_ok "doctor checks $tool" grep -qF " $tool" <<<"$out"
+done
+: > "$tdir/home/calls"
+mkdir -p "$tdir/home/.bun/install/global"
+echo '{"dependencies":{"mcp-remote":"1","@openai/codex":"1","node-gyp":"1","@shopify/cli":"1"}}' > "$tdir/home/.bun/install/global/package.json"
+mac_fixture bin/bench-update >/dev/null
+assert_eq "only installed thin globals are upgraded" 'bun add -g --exact @openai/codex@latest mcp-remote@latest' \
+  "$(grep '^bun add' "$tdir/home/calls")"
+assert_ok "update keeps the thin mise tools" python3 - "$tdir/home/.config/mise" <<'PY'
+import sys, tomllib
+from pathlib import Path
+root = Path(sys.argv[1])
+tools = {}
+for path in [root / "config.toml", *root.glob("conf.d/*.toml")]:
+    tools.update(tomllib.loads(path.read_text())["tools"])
+assert tools == {"node": "latest", "bun": "latest", "uv": "latest", "pypi:yt-dlp": "latest",
+                 "pypi:claude-swap": {"version": "latest", "with": ["rumps"]}}
+PY
+assert_ok "update reaches mise after a clean restow" grep -qx 'mise upgrade --prune' "$tdir/home/calls"
+assert_fail "no missing Git helpers or pip upgrades" grep -E 'gh auth|glab auth|^pip ' "$tdir/home/.gitconfig.platform" "$tdir/home/calls"
+out=$(mac_fixture macos/install.sh --profile full)
+assert_ok "switching back restores the full mise config" test "$tdir/home/.config/mise/config.toml" -ef "$tdir/repo/home/.config/mise/config.toml"
+assert_ok "full installs check schedules again" grep -q 'Cannot check T3 maintenance schedules' <<<"$out"
+mac_fixture macos/install.sh --profile thin >/dev/null
+assert_ok "switching from full replaces both mise files" test \
+  "$tdir/home/.config/mise/config.toml" -ef "$tdir/repo/macos/thin/home/.config/mise/config.toml" -a \
+  "$tdir/home/.config/mise/conf.d/platform-tools.toml" -ef "$tdir/repo/macos/thin/home/.config/mise/conf.d/platform-tools.toml"
+echo typo > "$tdir/repo/.bench-profile"
+assert_fail "bad profile cannot fall back to full export" mac_fixture bin/bench-export
+assert_ok "invalid profile also leaves snapshots intact" diff -r "$tdir/before" "$tdir/repo/docs"
+unset -f mac_fixture
+rm -rf "$tdir"
+
 step "install.sh istep self-count"
 # STEP_TOTAL greps for '^istep ': an indented call would increment STEP_N
 # without being counted, printing "Step 14/13". Fails here first instead.
@@ -1703,6 +1826,7 @@ if [[ $OSTYPE == linux* ]]; then
   tdir=$(mktemp -d)
   fixture_lib "$tdir/repo"
   cp "$REPO_ROOT/bin/bench-"{clean,export,update} "$tdir/repo/bin/"
+  echo thin > "$tdir/repo/.bench-profile"  # Linux ignores the Mac selection.
   mkdir -p "$tdir/home" "$tdir/stub"
   cat > "$tdir/stub/tool" <<'SH'
 #!/bin/sh

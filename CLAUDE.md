@@ -26,7 +26,12 @@ bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/
                       # _clean_agent_stores.py and test_agent_stores.py cover stale agent project stores
                       # Mac commands: bench-prefs-diff, safari-favorites, transcribe and calcopy
 macos/                # Mac wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
-macos/home/           # Mac Stow overlay: .gitconfig.platform uses absolute tool paths for launchd
+macos/home/           # Full Mac Stow overlay: .gitconfig.platform uses absolute tool paths for launchd
+.bench-profile        # Untracked Mac choice: full (default) or thin
+macos/Brewfile.thin   # Thin Mac packages, checked by bench-export and bench-doctor
+macos/thin/home/.gitconfig.platform  # Git alias without gh/glab helpers
+macos/thin/home/.config/mise/config.toml  # Replaces the shared mise config
+macos/thin/home/.config/mise/conf.d/platform-tools.toml  # cswap and yt-dlp
 macos/calcopy/        # Swift EventKit helper; the signed bundle stays in .calcopy/
 macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
 linux/                # env.sh locates the Antidote clone; install.sh sets up tools via pacman, then runs the
@@ -61,6 +66,7 @@ docs/                 # Package + machine-state snapshots, replayed by install.s
 - Internal paths use `$ZSH_SETTINGS_DIR` (set by `init.zsh` self-discovery, no hardcoded install location)
 - Global npm/bun packages preferred over system installs
 - Shared global mise tools live in `home/.config/mise/config.toml`; platform additions live in each Stow overlay's `.config/mise/conf.d/`. Use project configs for Java, Go, and Rust. Homebrew supplies Python where a kept formula depends on it.
+- Thin Macs use `macos/thin/home/` instead of `macos/home/` and skip the shared mise config. Keep `bench-export` read-only there. `bin/bench-test` checks the overlay, package lists and snapshot boundary.
 - When editing the live Mac's Stow packages, restow `home/` and `macos/home/`, then verify the GitHub helper's origin with `git config --show-origin --get-all credential.https://github.com.helper`, the loaded files with `mise config ls`, and the CLI with `cd ~ && yt-dlp --version`. A fixture alone does not check the live links.
 - Keep Apple Silicon Homebrew paths in `macos/` and Mac snapshots in `docs/` (review). Intel Macs are not supported.
 
