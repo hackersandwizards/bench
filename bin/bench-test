@@ -106,6 +106,13 @@ migrate_clean() {
 assert_ok "mirror Git refs without locks, operation state or deleting outside .git" migrate_clean
 rm -rf "$src/project/.git/rebase-merge"
 rm "$src/project/.git/index.lock" "$src/project/.git/refs/heads/topic.lock" "$src/project/.git/MERGE_HEAD"
+mkdir -p "$src/project/bin" "$src/project/.calcopy" "$src/project/sub/.calcopy"
+cp "$migrate" "$REPO_ROOT/bin/_migrate.py" "$src/project/bin/"
+printf '.calcopy/\n' >> "$src/project/.gitignore"
+touch "$src/project/.calcopy/build" "$src/project/sub/.calcopy/keep"
+assert_eq "default skips only bench's own CalCopy build" $'0\n./sub/.calcopy/keep' \
+  "$(migrate="$src/project/bin/bench-migrate" migrate_status copy
+     cd "$dst/project" && find . -path '*/.calcopy/*' -print | sort)"
 migrate_git worktree add -q -b second "$src/linked"
 echo changed > "$dst/dist/keep"
 touch -t 202001010000 "$src/dist/keep"

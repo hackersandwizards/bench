@@ -161,6 +161,8 @@ def arguments():
                 parser.error("--only cannot select part of a checkout")
             dst = str(Path(dst) / target_name(relative))
             path = only
+        if excludes == "default":
+            names.append(ROOT / ".calcopy")
         folders.append(
             (path, dst, set() if excludes == "-" else set(names), mode == "ro")
         )
@@ -221,7 +223,7 @@ def scan(root, names, readonly, args):
             ):
                 continue
             path = folder / f.name
-            if repo and f.name in names and ignored(repo, path):
+            if repo and (f.name in names or path in names) and ignored(repo, path):
                 skips.append(pattern(path.relative_to(root)))
                 if audit and f.is_dir(follow_symlinks=False):
                     for directory, dirs, files in os.walk(path):
