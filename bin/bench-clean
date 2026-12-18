@@ -571,26 +571,31 @@ clean_linux() {
   fi
 }
 
-sweep_agent_stores() {
-  local python=python3
+sweep_python() {
+  local python=python3 script="$1"
+  shift
   if [[ $OSTYPE == darwin* && -x /opt/homebrew/bin/python3 ]]; then
     python=/opt/homebrew/bin/python3
   fi
-  "$python" -I "$REPO_ROOT/bin/_clean_agent_stores.py" "$@"
+  "$python" -I "$REPO_ROOT/bin/$script" "$@"
 }
 
-if [[ ${1:-} == --agent-stores-only && ( $# == 1 || ( $# == 2 && $2 == --dry-run ) ) ]]; then
-  shift
-  sweep_agent_stores "$@"
+if [[ ( ${1:-} == --agent-stores-only || ${1:-} == --puppeteer-only ) &&
+      ( $# == 1 || ( $# == 2 && $2 == --dry-run ) ) ]]; then
+  case "$1" in
+    --agent-stores-only) sweep_python _clean_agent_stores.py "${@:2}" ;;
+    --puppeteer-only) sweep_python _clean_puppeteer.py "${@:2}" ;;
+  esac
   exit $?
 fi
 
 case "${1:-}" in
   "") maintenance_output bench-clean ;;
   --dry-run) ;;
-  *) fail "usage: bench-clean [--agent-stores-only] [--dry-run]"; exit 2 ;;
+  *) fail "usage: bench-clean [--agent-stores-only | --puppeteer-only] [--dry-run]"; exit 2 ;;
 esac
-maintenance_report "Stale agent project stores" sweep_agent_stores "${1:-}"
+maintenance_report "Stale agent project stores" sweep_python _clean_agent_stores.py "${1:-}"
+maintenance_report "Puppeteer browser cache" sweep_python _clean_puppeteer.py "${1:+--dry-run}"
 if [[ $OSTYPE == linux* ]]; then
   clean_linux "${1:-}"
   exit 0

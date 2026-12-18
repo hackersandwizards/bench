@@ -1538,7 +1538,7 @@ mv "$home/provider-target" "$logs"
 step "bench-clean dry run previews every sweep without running cleanup or writing logs"
 mkdir -p "$tdir/repo/bin" "$images/$old_id"
 fixture_lib "$tdir/repo"
-cp "$REPO_ROOT/bin/bench-clean" "$REPO_ROOT/bin/_clean_agent_stores.py" "$tdir/repo/bin/"
+cp "$REPO_ROOT/bin/bench-clean" "$REPO_ROOT/bin/_clean_agent_stores.py" "$REPO_ROOT/bin/_clean_puppeteer.py" "$tdir/repo/bin/"
 ccroot="$home/Library/Caches/claude-code-tmp/claude-$UID/-p/$old_id"
 mkdir -p "$ccroot"
 touch -t 202001010000 "$ccroot" "$images/$old_id" "$tmp/tmp.preview"
@@ -1737,8 +1737,81 @@ SH
   rm -rf "$tdir"
 fi
 
-step "bench-clean keeps the Chrome for Testing builds repos pin"
-assert_fail "never names ~/.cache/puppeteer" grep -q '\.cache/puppeteer' "$REPO_ROOT/bin/bench-clean"
+step "bench-clean prunes only idle, unpinned Puppeteer cache entries"
+tdir=$(mktemp -d)
+home="$tdir/home"
+cache="$home/.cache/puppeteer"
+chrome="$cache/chrome"
+shell="$cache/chrome-headless-shell"
+pins="$home/dev/active checkout/node_modules/puppeteer-core/lib/esm/puppeteer"
+mkdir -p "$pins" "$tdir/stub"
+printf "export const PUPPETEER_REVISIONS = {\n  chrome: '98.0.0.1',\n  'chrome-headless-shell': '80.0.0.1',\n};\n" > "$pins/revisions.js"
+# Models an all-user scan for this fixture's same-user processes without requiring sudo.
+printf '#!/bin/sh\nshift\nexec "$@"\n' > "$tdir/stub/sudo"
+chmod +x "$tdir/stub/sudo"
+for fixture in "$chrome/linux-100.0.0.1" "$chrome/linux-99.0.0.1" "$chrome/linux-98.0.0.1" "$chrome/linux-95.0.0.1" \
+               "$chrome/linux-94.0.0.1" "$chrome/linux-93.0.0.1"; do
+  mkdir -p "$fixture/chrome-linux64"
+  printf 'intact\n' > "$fixture/chrome-linux64/chrome"
+  chmod +x "$fixture/chrome-linux64/chrome"
+done
+mkdir -p "$shell/mac_arm-200.0.0.1/chrome-headless-shell-mac-arm64" "$shell/mac_arm-199.0.0.1"
+touch "$shell/mac_arm-200.0.0.1/chrome-headless-shell-mac-arm64/chrome-headless-shell"
+chmod +x "$shell/mac_arm-200.0.0.1/chrome-headless-shell-mac-arm64/chrome-headless-shell"
+aborted="$chrome/99.0.0.1-chrome-linux64.zip"
+unpacking="$chrome/95.0.0.1-chrome-linux64.zip"
+recent="$chrome/92.0.0.1-chrome-linux64.zip"
+symlink="$chrome/91.0.0.1-chrome-linux64.zip"
+touch "$aborted" "$unpacking" "$recent"
+ln -s "$aborted" "$symlink"
+find "$cache" ! -name "${recent##*/}" ! -type l -exec touch -t "$(touch_stamp_days_ago 8)" {} +
+touch -t "$(touch_stamp_days_ago 2)" "$aborted"
+# A nested write can leave the build root's timestamp unchanged.
+touch "$chrome/linux-93.0.0.1/chrome-linux64/chrome"
+exec 8<"$unpacking" 9<"$chrome/linux-94.0.0.1/chrome-linux64/chrome"
+puppeteer_clean() { HOME="$home" PATH="$tdir/stub:$PATH" BENCH_OUTPUT=stream "$REPO_ROOT/bin/bench-clean" --puppeteer-only "$@"; }
+planned_puppeteer() { awk '/would remove .*puppeteer\// { print $NF }' <<<"$1" | sort; }
+expected=$(printf '%s\n' "$aborted" "$chrome/linux-99.0.0.1" "$shell/mac_arm-199.0.0.1" | sort)
+dry=$(puppeteer_clean --dry-run 2>&1)
+assert_eq "preview lists only the aborted download and stale unpinned builds" "$expected" "$(planned_puppeteer "$dry")"
+assert_ok "preview leaves all candidates in place" test -e "$aborted" -a -d "$chrome/linux-99.0.0.1" -a -d "$shell/mac_arm-199.0.0.1"
+assert_ok "Puppeteer-only live cleanup succeeds" puppeteer_clean
+assert_ok "live cleanup removes the same stale entries" test ! -e "$aborted" -a ! -e "$chrome/linux-99.0.0.1" -a ! -e "$shell/mac_arm-199.0.0.1"
+assert_ok "live cleanup preserves the pin, newest complete build without a pin, open build, active unpack and recent entries" \
+  test -x "$chrome/linux-98.0.0.1/chrome-linux64/chrome" -a -d "$shell/mac_arm-200.0.0.1" -a \
+  -d "$chrome/linux-94.0.0.1" -a -d "$chrome/linux-95.0.0.1" -a -f "$unpacking" -a \
+  -d "$chrome/linux-93.0.0.1" -a -f "$recent" -a -L "$symlink"
+exec 8<&- 9<&-
+mkdir "$chrome/.install-tmp-test"
+assert_eq "recent staging protects even a closed archive" '' "$(planned_puppeteer "$(puppeteer_clean --dry-run 2>&1)")"
+rmdir "$chrome/.install-tmp-test"
+assert_ok "old archive becomes eligible once unpack closes" grep -qF "would remove $unpacking" <<<"$(puppeteer_clean --dry-run 2>&1)"
+printf '#!/bin/sh\nexit 0\n' > "$tdir/stub/lsof"
+chmod +x "$tdir/stub/lsof"
+assert_fail "cleanup refuses an open-file scan without the cwd control" puppeteer_clean
+assert_ok "failed scan leaves the archive intact" test -f "$unpacking"
+rm -rf "$tdir"
+unset -f puppeteer_clean planned_puppeteer
+
+if have mise; then
+  tdir=$(mktemp -d)
+  mkdir -p "$tdir/.config/mise"
+  cp "$REPO_ROOT/home/.config/mise/miserc.toml" "$tdir/.config/mise/"
+  for folder in .cache/scratch dev/_archive/old dev/active; do
+    mkdir -p "$tdir/$folder"
+    printf '[tools]\nnode = "16.15.0"\n' > "$tdir/$folder/mise.toml"
+  done
+  fixture_mise() {
+    env -u MISE_IGNORED_CONFIG_PATHS HOME="$tdir" XDG_CONFIG_HOME="$tdir/.config" \
+      MISE_CONFIG_DIR="$tdir/.config/mise" MISE_CEILING_PATHS="$tdir" MISE_TRUSTED_CONFIG_PATHS="$tdir" \
+      mise -C "$tdir/$1" config ls --json
+  }
+  assert_eq "mise loads no scratch project config" '[]' "$(fixture_mise .cache/scratch)"
+  assert_eq "mise loads no archived project config" '[]' "$(fixture_mise dev/_archive/old)"
+  assert_ok "mise still loads a project config outside the ignored roots" grep -q '/dev/active/mise.toml' <<<"$(fixture_mise dev/active)"
+  unset -f fixture_mise
+  rm -rf "$tdir"
+fi
 assert_fail "never removes the bun install cache, which every session's MCP launcher holds open" \
   bash -c 'grep -v "^[[:space:]]*#" "$1" | grep -qE "install/cache|bun[[:space:]]+pm[[:space:]]+cache[[:space:]]+rm"' _ "$REPO_ROOT/bin/bench-clean"
 
