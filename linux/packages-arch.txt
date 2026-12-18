@@ -35,6 +35,7 @@ parallel
 just
 stow
 poppler
+bubblewrap
 libreoffice-fresh
 ffmpeg
 7zip
