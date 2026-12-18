@@ -26,7 +26,7 @@ The Mac wizard uses [macos/Brewfile](../macos/Brewfile), the same list as `brew 
 
 static.adguard.com drops TLS handshakes on some routes, so the adguard cask download hangs. The wizard's `brew bundle` step works around it and pre-seeds brew's cache from AdGuard's adtidy.org mirror. A manual `brew bundle` run skips that workaround.
 
-Accept Stow before installing mise tools. Both installers link `home/` and their own overlay, `macos/home/` or `linux/home/`. The shared mise config supplies Bun, Node and uv. The Mac adds `cswap` with menu bar support, `yt-dlp` and temporarily `mtplx` for local model evaluation. Linux adds its development tools, including Ruby, npm, Ruff and Scrapling. Both install pi, Codex, `gws`, `chrome-devtools-mcp` and `mcp-remote` from [docs/buns.txt](buns.txt).
+Accept Stow before installing mise tools. Both installers link `home/` and their own overlay, `macos/home/` or `linux/home/`. The shared mise config supplies Bun, Node, uv and the `cswap` CLI. The Mac adds `yt-dlp` and temporarily `mtplx` for local model evaluation. Linux adds its development tools, including Ruby, npm, Ruff and Scrapling. Both install pi, Codex, `gws`, `chrome-devtools-mcp` and `mcp-remote` from [docs/buns.txt](buns.txt).
 
 On an existing machine, `bench-update` refreshes those links before updating mise. If Stow reports a conflict, move the named file aside and rerun `bench-update`.
 

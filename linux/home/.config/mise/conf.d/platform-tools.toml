@@ -3,7 +3,6 @@ ruby = "4"
 "npm:npm" = "latest"
 ruff = "latest"
 "pypi:scrapling" = { version = "latest", extras = "shell" }
-"pypi:claude-swap" = "latest"
 "pypi:websockify" = "latest"
 jaq = "latest"
 xh = "latest"

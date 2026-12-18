@@ -732,23 +732,24 @@ assert_eq "client keeps all desktop casks except OrbStack and Azure, only Moom a
   "$(grep -E '^(cask|mas|tap) ' "$brewfile" | sort)"
 
 step "Shared mise core and platform additions"
-assert_ok "shared runtimes and settings, no overrides, complete client and workstation tools" python3 - "$REPO_ROOT" <<'PY'
+assert_eq "remove rumps and cswap.menubar references from macos/ and home/" 1 \
+  "$(git -C "$REPO_ROOT" grep -niE 'rumps|cswap\.menubar' -- macos/ home/ >&2; echo "$?")"
+assert_ok "shared runtimes, CLI-only claude-swap and settings; complete overlays without overrides" python3 - "$REPO_ROOT" <<'PY'
 import sys, tomllib
 from pathlib import Path
 root = Path(sys.argv[1])
 core = tomllib.loads((root / "home/.config/mise/config.toml").read_text())
-assert core["tools"] == dict.fromkeys(["bun", "node", "uv"], "latest")
+assert core["tools"] == dict.fromkeys(["bun", "node", "uv", "pypi:claude-swap"], "latest")
 assert core["settings"]["minimum_release_age"] == "0"
 assert core["settings"]["idiomatic_version_file_enable_tools"] == ["ruby", "node", "java"]
 assert core["settings"]["github"]["credential_command"] == 'gh auth token --hostname "$MISE_CREDENTIAL_HOST"'
 def tools(platform):
     return tomllib.loads((root / platform / "home/.config/mise/conf.d/platform-tools.toml").read_text())["tools"]
 assert tools("macos") == {
-    "pypi:claude-swap": {"version": "latest", "with": ["rumps"]},
     "pypi:yt-dlp": "latest", "pypi:mtplx": {"version": "latest", "extras": "server"},
 }
 assert tools("linux") == {
-    **dict.fromkeys(["npm:npm", "ruff", "pypi:claude-swap", "pypi:websockify", "jaq", "xh", "pandoc",
+    **dict.fromkeys(["npm:npm", "ruff", "pypi:websockify", "jaq", "xh", "pandoc",
                      "shellcheck", "betterleaks", "terraform"], "latest"),
     "ruby": "4", "pypi:scrapling": {"version": "latest", "extras": "shell"},
 }

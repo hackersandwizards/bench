@@ -31,7 +31,7 @@ bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/
                       # test_migrate_linux.py covers Linux-to-Linux migration
                       # Mac commands: bench-prefs-diff, safari-favorites and transcribe
 macos/                # Client wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
-macos/home/           # Client Stow overlay: Git alias, pi and mise additions (cswap, yt-dlp, temporary mtplx)
+macos/home/           # Client Stow overlay: Git alias, pi and mise additions (yt-dlp, temporary mtplx)
 macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
 linux/                # Workstation/server: install.sh sets up tools via pacman, then runs the
                       # steps below when .bench-linux exists; packages-arch.txt
