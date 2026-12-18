@@ -69,8 +69,17 @@ class InstallTest(unittest.TestCase):
             project = home / 'dev/a "project"'
             new = home / "opt/second"
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            for repo in (project, project / "node_modules/ignored"):
+            for repo, origin in (
+                (project, "https://github.com/hackersandwizards/fixture.git"),
+                (project / "node_modules/ignored", "git@github.com:hackersandwizards/ignored.git"),
+                (home / "dev/third-party", "https://github.com/other/fixture.git"),
+                (home / "opt/lookalike-host", "https://github.com.example.org/hackersandwizards/fixture.git"),
+                (home / "opt/lookalike-org", "git@github.com:hackersandwizards-other/fixture.git"),
+                (home / "opt/no-origin", None),
+            ):
                 sp.run(["git", "init", "-q", repo], check=True, env=env)
+                if origin:
+                    sp.run(["git", "-C", repo, "remote", "add", "origin", origin], check=True, env=env)
             (home / "dev/link").symlink_to(project)
             code = home / ".codex/config.toml"
             code.parent.mkdir()
@@ -78,6 +87,11 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(list(hub.checkouts(home)), [project])
             hub.trust(home, set(hub.checkouts(home)))
             sp.run(["git", "init", "-q", new], check=True, env=env)
+            sp.run(
+                ["git", "-C", new, "remote", "add", "origin", "git@github.com:hackersandwizards/second.git"],
+                check=True,
+                env=env,
+            )
             (new / "mise.toml").touch()
             (new / "broken/.git").mkdir(parents=True)
             with patch("sys.stderr", new_callable=io.StringIO) as warning:
@@ -362,6 +376,44 @@ class InstallTest(unittest.TestCase):
             ):
                 services.configure_t3_firewall(system.lan_rule(settings))
                 self.assertEqual(run.call_args_list, [call("sudo", "-n", *rule.split()) for rule in expected])
+
+    def test_ufw_keeps_scoped_ssh_clients_connected(self):
+        settings = {"lan": "192.168.10.0/24"}
+        for env in (
+            {"SSH_CONNECTION": "192.168.10.42 54321 192.168.10.2 22"},
+            {"SSH_CLIENT": "100.80.1.2 54321 22"},
+        ):
+            with (
+                self.subTest(env=env),
+                patch.dict(os.environ, env, clear=True),
+                patch("system.output", side_effect=["Status: active", "ufw allow 22", "ext4", *["enabled"] * 3]),
+                patch("system.run") as run,
+                patch("system.sp.call", return_value=0),
+            ):
+                system.activate(settings, set())
+                self.assertEqual(
+                    run.call_args_list,
+                    [call(*rule.split()) for rule in system.ssh_rules(settings)]
+                    + [call("ufw", "--force", "delete", "allow", "22"), call("ufw", "default", "deny", "incoming")],
+                )
+
+    def test_ufw_refuses_changes_that_can_lock_out_ssh(self):
+        settings = {"lan": "192.168.10.0/24"}
+        for env, status, added in (
+            ({"SSH_CONNECTION": "192.168.11.42 54321 192.168.10.2 22"}, "Status: active", "ufw allow 22"),
+            ({"SSH_CLIENT": "203.0.113.8 54321 22"}, "Status: active", ""),
+            ({"SSH_CLIENT": "invalid"}, "Status: active\nDefault: deny (incoming)", "ufw allow 22"),
+        ):
+            with (
+                self.subTest(env=env, added=added),
+                patch.dict(os.environ, env, clear=True),
+                patch("system.output", side_effect=[status, added, "ext4", *["enabled"] * 3]),
+                patch("system.run") as run,
+                patch("system.sp.call", return_value=0),
+            ):
+                with self.assertRaisesRegex(SystemExit, "SSH lockout"):
+                    system.activate(settings, set())
+                run.assert_not_called()
 
     def test_batch_slice_reserves_cpu_for_interactive_work(self):
         path = services.HERE / "home/.config/systemd/user/app-benchbatch.slice"

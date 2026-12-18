@@ -152,6 +152,7 @@ def private_lan(settings):
 
 # `ufw show added` omits the address family for an unrestricted source and destination.
 T3_IPV6_REJECT = "ufw reject 3773/tcp comment 'bench-t3-ipv6'"
+TAILSCALE_V4 = IPv4Network("100.64.0.0/10")
 
 
 def lan_rule(settings):
@@ -161,7 +162,7 @@ def lan_rule(settings):
 def ssh_rules(settings):
     return (
         f"ufw allow from {private_lan(settings)} to any port 22 proto tcp",
-        "ufw allow in on tailscale0 from 100.64.0.0/10 to any port 22 proto tcp",
+        f"ufw allow in on tailscale0 from {TAILSCALE_V4} to any port 22 proto tcp",
         "ufw allow in on tailscale0 from fd7a:115c:a1e0::/48 to any port 22 proto tcp",
     )
 
@@ -218,17 +219,38 @@ def install_ssh(path, content):
     )
 
 
+def guard_ssh_client(lan):
+    for key in ("SSH_CONNECTION", "SSH_CLIENT"):
+        if key not in os.environ:
+            continue
+        address, *_ = os.environ[key].split() or [""]
+        try:
+            ip = IPv4Address(address)
+        except ValueError:
+            ip = None
+        if ip is None or (ip not in lan and ip not in TAILSCALE_V4):
+            sys.exit(
+                f"Refusing to tighten UFW: SSH lockout risk ({key} client is not in {lan} "
+                f"or {TAILSCALE_V4}). Re-run from the console or a LAN or Tailscale IPv4 SSH session."
+            )
+
+
 def activate(settings, changed):
     status = output("ufw", "status", "verbose")
     added = output("ufw", "show", "added").splitlines()
+    broad_ssh = "ufw allow 22" in added
+    deny_incoming = "Default: deny (incoming)" in status
+    active = "Status: active" in status
+    if broad_ssh or not deny_incoming or not active:
+        guard_ssh_client(private_lan(settings))
     for rule in ssh_rules(settings):
         if rule not in added:
             run(*rule.split())
-    if "ufw allow 22" in added:
+    if broad_ssh:
         run("ufw", "--force", "delete", "allow", "22")
-    if "Default: deny (incoming)" not in status:
+    if not deny_incoming:
         run("ufw", "default", "deny", "incoming")
-    if "Status: active" not in status:
+    if not active:
         run("ufw", "--force", "enable")
     elif "etc/ufw/before.rules" in changed:
         run("ufw", "reload")

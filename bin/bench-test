@@ -4,6 +4,9 @@
 # Run: bench-test   (exits non-zero if any assertion fails)
 set -u
 
+# Hook Git state must not redirect fixture commands into the calling repository.
+for key in "${!GIT_@}"; do unset "$key"; done
+
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=_lib.sh
 . "$(dirname "$0")/_lib.sh"
@@ -40,6 +43,22 @@ assert_fail() {  # assert_fail label cmd...  (expects non-zero exit)
   if "$@" >/dev/null 2>&1; then fail "$label — expected non-zero exit"; failed=$((failed + 1))
   else ok "$label"; passed=$((passed + 1)); fi
 }
+
+step "bench-test isolates fixture Git from the calling hook"
+tdir=$(mktemp -d) || exit 1
+git init -q "$tdir/repo" || exit 1
+cp "$0" "$tdir/bench-test"
+cat > "$tdir/_lib.sh" <<'SH'
+# Stop the nested suite before any of its fixtures can run.
+if compgen -v GIT_ >/dev/null; then exit 1; fi
+exit 0
+SH
+assert_ok "bench-test clears all inherited Git variables before loading fixtures" \
+  env GIT_DIR="$tdir/repo/.git" GIT_INDEX_FILE="$tdir/repo/.git/index" GIT_BENCH_FIXTURE=1 \
+  bash "$tdir/bench-test"
+assert_eq "bench-test leaves the calling repository non-bare" false \
+  "$(git -C "$tdir/repo" config --local --get core.bare)"
+rm -rf "$tdir"
 
 step "bench-migrate: bound deletion and Git-aware exclusions"
 mkdir -p "$REPO_ROOT/.bench-logs"
@@ -2180,11 +2199,16 @@ if [[ $OSTYPE == linux* ]]; then
   recent=bbbbbbbb-0000-0000-0000-000000000000
   opened=cccccccc-0000-0000-0000-000000000000
   active=dddddddd-0000-0000-0000-000000000000
+  ln -s "$(command -v sleep)" "$tdir/claude ) test"
+  "$tdir/claude ) test" 60 & claude_pid=$!
   mkdir -p "$root/-fixture/"{"$old","$recent","$opened","$active"} "$home/.claude/sessions"
   touch "$root/-fixture/$opened/fd" "$root/-fixture/$recent/new"
   touch -t "$(touch_stamp_days_ago 8)" "$root/-fixture/"{"$old","$recent","$opened","$active"} "$root/-fixture/$opened/fd"
-  printf '{"pid":%s,"procStart":"%s","sessionId":"%s"}\n' \
-    "$$" "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$$")" "$active" > "$home/.claude/sessions/$$.json"
+  assert_ok "Linux Claude fixture process name contains spaces and a closing parenthesis" \
+    grep -Fq '(claude ) test)' "/proc/$claude_pid/stat"
+  ticks=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$claude_pid/stat")
+  printf '{"pid":%s,"procStart":%s,"sessionId":"%s"}\n' \
+    "$claude_pid" "$ticks" "$active" > "$home/.claude/sessions/$claude_pid.json"
   exec 9<"$root/-fixture/$opened/fd"
   linux_claude_fixture() (
     local_home=$HOME
@@ -2196,14 +2220,14 @@ if [[ $OSTYPE == linux* ]]; then
       sweep_tmpdir() { :; }
       have() { case "$1" in jaq|sudo) return 0 ;; *) return 1 ;; esac; }
       jaq() { HOME="$local_home" command jaq "$@"; }
-      pgrep() { [[ ${!#} != claude ]] || return 1; command pgrep "$@"; }
+      pgrep() { if [[ ${!#} == claude ]]; then printf '%s\n' "$claude_pid"; else command pgrep "$@"; fi; }
       sudo() { [[ ${2:-} == /usr/bin/lsof && ${NO_LSOF:-} != 1 ]] || return 1; shift; "$@"; }
     }
     clean_linux "$@"
   )
   out=$(NO_LSOF=1 linux_claude_fixture "")
   assert_ok "Linux Claude sweep keeps stale entries when lsof is unavailable" bash -c \
-    '[[ $1 == *"nothing swept"* && -d $2 ]]' _ "$out" "$root/-fixture/$old"
+    '[[ $1 == *"open-file control failed"* && -d $2 ]]' _ "$out" "$root/-fixture/$old"
   out=$(linux_claude_fixture --dry-run)
   assert_ok "Linux Claude dry run previews one stale session without deleting it" bash -c \
     '[[ $1 == *"would remove 1 ("* && -d $2 ]]' _ "$out" "$root/-fixture/$old"
@@ -2212,6 +2236,7 @@ if [[ $OSTYPE == linux* ]]; then
   assert_eq "Linux Claude sweep removes stale sessions but keeps recent, open and live ones" \
     "$recent $opened $active" "$(command ls "$root/-fixture" | xargs)"
   unset -f linux_claude_fixture
+  kill "$claude_pid"; wait "$claude_pid" 2>/dev/null
   rm -rf "$tdir"
 
   step "Linux temp cleanup: stale known entries only"

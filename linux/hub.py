@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess as sp
 import sys
 import tempfile
@@ -46,6 +47,13 @@ def clone(hub, url):
         run(*git, "config", "--local", "core.hooksPath", ".githooks")
 
 
+TRUSTED_ORIGIN = re.compile(
+    r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
+    r"hackersandwizards/[a-z0-9_.-]+",
+    re.ASCII | re.IGNORECASE,
+)
+
+
 def checkouts(home):
     for root in (home / "dev", home / "opt"):
         if not root.is_dir() or root.is_symlink():
@@ -72,7 +80,14 @@ def checkouts(home):
                     file=sys.stderr,
                 )
                 continue
-            yield repo
+            origin = sp.run(
+                ["git", "-C", repo, "config", "--local", "--get-all", "remote.origin.url"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if origin.returncode == 0 and TRUSTED_ORIGIN.fullmatch(origin.stdout.removesuffix("\n")):
+                yield repo
 
 
 def trust_codex(path, paths):

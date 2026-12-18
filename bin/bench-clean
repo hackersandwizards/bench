@@ -22,7 +22,8 @@ sweep_cc_tmp() {  # sweep_cc_tmp [--dry-run]
     remove=(rm -rf --one-file-system --)
   fi
   base="${CLAUDE_CODE_TMPDIR:-$cache/claude-code-tmp}"
-  local rec line pid start sid ver now running live="|" pids="|" versions="|" open
+  local rec line pid start sid ver now stat running live="|" pids="|" versions="|" open
+  local -a fields
   local uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
   root="$base/claude-$UID"
   [[ -d "$root" ]] || { skip "Claude temp: no folder yet"; return 0; }
@@ -49,9 +50,15 @@ sweep_cc_tmp() {  # sweep_cc_tmp [--dry-run]
       [[ -e "$rec" ]] || continue  # its process ended while this loop ran
       warn "Claude temp: unreadable record $rec, nothing swept"; return 0
     fi
-    # procStart is in UTC; a differing start time means the pid now belongs to another process.
-    now=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null)
-    [[ -n "$now" && "${now// /}" == "${start// /}" ]] || continue
+    if [[ $OSTYPE == linux* ]]; then
+      stat=$(<"/proc/$pid/stat") 2>/dev/null || continue
+      # Field 22 follows the last ')' in comm; the remaining fields start at field 3.
+      IFS=' ' read -r -a fields <<< "${stat##*)}"
+      [[ "$start" =~ ^[0-9]+$ && "${fields[19]:-}" == "$start" ]] || continue
+    else
+      now=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null)
+      [[ -n "$now" && "${now// /}" == "${start// /}" ]] || continue
+    fi
     live+="$sid|"; pids+="$pid|"
     # A live session of unknown version could use any bundled-skills folder.
     if [[ -n "$ver" && "$versions" != "*" ]]; then versions+="$ver|"; else versions="*"; fi
