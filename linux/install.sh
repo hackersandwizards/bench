@@ -99,7 +99,8 @@ install_vendor() {
   fi
 }
 
-step 'Native agent tools'
+step 'Native tools'
+QONTO_INSTALL_DIR="$HOME/.local/bin" install_vendor qonto https://install.qonto.com/cli bash
 install_vendor claude https://claude.ai/install.sh bash
 install_vendor agy https://antigravity.google/cli/install.sh bash
 for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"; do
@@ -120,7 +121,12 @@ quoted_repo=${REPO_ROOT//\'/\'\\\'\'}
 # Arch's /etc/profile.d/perlbin.sh adds the directory holding shasum for login shells only.
 profile_line='export PATH='"'$quoted_repo/bin'"':"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/mise/shims:$PATH:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl"'
 # ~/.profile serves sh and bash logins; zsh reads only ~/.zshenv for `ssh host command`.
-cache_line='export NODE_DISABLE_COMPILE_CACHE=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0'
+runtime_env() {
+  local line
+  for line in 'export NODE_DISABLE_COMPILE_CACHE=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0' 'export QONTO_CLI_STORE_CLEARTEXT=1'; do
+    grep -qxF -- "$line" "$1" || printf '%s\n' "$line" >> "$1"
+  done
+}
 for profile in "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zshenv"; do
   if ! grep -qxF -- "$profile_line" "$profile" 2>/dev/null; then
     # An earlier run's line for this checkout gives way to the current one.
@@ -129,7 +135,7 @@ for profile in "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zshenv"; do
   else
     ok "PATH already in $profile"
   fi
-  grep -qxF -- "$cache_line" "$profile" || printf '%s\n' "$cache_line" >> "$profile"
+  runtime_env "$profile"
 done
 # Bash loads its first login file, so an existing one can hide ~/.profile.
 # shellcheck disable=SC2016
@@ -138,7 +144,7 @@ for profile in "$HOME/.bash_profile" "$HOME/.bash_login"; do
   [[ -f $profile ]] || continue
   grep -qxF -- "$bash_profile_line" "$profile" ||
     printf '\n%s\n' "$bash_profile_line" >> "$profile"
-  grep -qxF -- "$cache_line" "$profile" || printf '%s\n' "$cache_line" >> "$profile"
+  runtime_env "$profile"
   break
 done
 zshrc="${ZDOTDIR:-$HOME}/.zshrc"

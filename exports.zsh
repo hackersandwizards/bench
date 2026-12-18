@@ -5,6 +5,7 @@ if [[ $OSTYPE == darwin* ]]; then
   export CLAUDE_CODE_TMPDIR="$HOME/Library/Caches/claude-code-tmp"
 else
   source "$ZSH_SETTINGS_DIR/linux/env.sh"
+  export QONTO_CLI_STORE_CLEARTEXT=1
   export CLAUDE_CODE_TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-code-tmp"
   path=("$HOME/.t3/bin" "${path[@]}")
 fi

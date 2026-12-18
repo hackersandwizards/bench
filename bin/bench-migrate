@@ -190,8 +190,6 @@ def arguments():
                 parser.error("--only cannot select part of a checkout")
             dst = str(Path(dst) / target_name(relative))
             path = only
-        if excludes == "default":
-            names.append(ROOT / ".calcopy")
         folders.append(
             (path, dst, set() if excludes == "-" else set(names), mode == "ro")
         )

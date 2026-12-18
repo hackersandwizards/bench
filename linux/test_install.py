@@ -133,6 +133,35 @@ class InstallTest(unittest.TestCase):
                 run.call_args.args[0], ["t3", "connect", "request", "status", "--json"]
             )
 
+    def test_qonto_installer(self):
+        script = (services.HERE / "install.sh").read_text()
+        vendor = script[script.index("install_vendor()"):script.index("step 'Shell startup'")]
+        setup = """
+            set -e -o pipefail
+            have() { command -v "$1" >/dev/null; }
+            ok() { :; }
+            abort() { echo "$1"; exit 1; }
+            curl() {
+                [[ $* == *https://install.qonto.com/cli ]] || exit 1
+                echo 'echo "$QONTO_INSTALL_DIR" >> "$HOME/installed"; touch "$QONTO_INSTALL_DIR/qonto"; chmod +x "$QONTO_INSTALL_DIR/qonto"'
+            }
+            timeout() { shift; "$@"; }
+            step() { :; }
+            claude() { :; }
+            agy() { :; }
+            t3() { :; }
+            ANTIDOTE_SH="$HOME/installed"
+            touch "$ANTIDOTE_SH"
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            local = home / ".local/bin"
+            local.mkdir(parents=True)
+            env = {"HOME": folder, "PATH": f"{local}:/bin:/usr/bin"}
+            for _ in range(2):
+                sp.run(["bash", "-c", setup + vendor], check=True, env=env)
+            self.assertEqual((home / "installed").read_text(), f"{local}\n")
+
     def test_service_files(self):
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -150,6 +179,7 @@ class InstallTest(unittest.TestCase):
                 f'CHROME_MCP_SEED_COOKIES="{home}/.t3/userdata/server-browser/profiles/default/Default/Cookies"\n',
                 env.read_text(),
             )
+            self.assertIn("QONTO_CLI_STORE_CLEARTEXT=1\n", env.read_text())
             self.assertNotIn("\nPATH=", env.read_text())
             self.assertTrue((home / ".cache/claude-code-tmp").is_dir())
             path = (home / ".config/environment.d/90-bench.conf").read_text()
@@ -157,8 +187,12 @@ class InstallTest(unittest.TestCase):
             self.assertIn(str(services.HERE.parent / "bin"), path)
             self.assertIn(":/usr/bin/core_perl", path)
 
-    def test_codex_runtime_caches(self):
-        expected = {"NODE_DISABLE_COMPILE_CACHE": "1", "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"}
+    def test_codex_runtime_env(self):
+        expected = {
+            "NODE_DISABLE_COMPILE_CACHE": "1",
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+            "QONTO_CLI_STORE_CLEARTEXT": "1",
+        }
         with tempfile.TemporaryDirectory() as folder:
             config = Path(folder) / "config.toml"
             self.assertTrue(services.codex_env(config))

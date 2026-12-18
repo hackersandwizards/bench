@@ -52,7 +52,9 @@ On each Linux host, clone the repository and change into its directory as above.
 
 Set those variables first, or omit the arguments if `~/.gitconfig.local` already has `user.name` and `user.email`.
 
-The tools step needs passwordless `sudo` only for `pacman`. If a package is missing, it runs a full system upgrade with the install to avoid a partial Arch upgrade. It links the shared dotfiles and Linux overlay, installs mise tools and the five shared Bun globals from `docs/buns.txt`, and uses the official [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) and [T3 Code](https://t3.codes/docs/install) installers. It adds PATH entries to `~/.profile` and `~/.zshenv` and sources bench from `~/.zshrc`.
+The tools step needs passwordless `sudo` only for `pacman`. If a package is missing, it runs a full system upgrade with the install to avoid a partial Arch upgrade. It links the shared dotfiles and Linux overlay, installs mise tools and the five shared Bun globals from `docs/buns.txt`, and uses the official [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli), [T3 Code](https://t3.codes/docs/install) and [Qonto](https://install.qonto.com/cli) installers. It adds PATH entries to `~/.profile` and `~/.zshenv` and sources bench from `~/.zshrc`.
+
+On headless Linux, Qonto stores credentials in cleartext. Sign in with `qonto auth login --manual --no-browser --store-cleartext`.
 
 Bench installs Google Chrome from a pinned [AUR recipe](https://aur.archlinux.org/packages/google-chrome). Use T3's browser first and open Chrome with `google-chrome-stable` if a site needs it. On an existing bench machine, run `linux/bin/bench-install-chrome` to install just Chrome without touching T3. The command keeps newer versions. Update Chrome through the AUR between pin changes.
 
@@ -94,7 +96,7 @@ The slice drops CPU weight under contention and caps all wrapped jobs together a
 - `bench-paths <old> [<new>]`: before moving a folder, list every reference to it; `--apply` after the move.
 - `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.
 - `transcribe <file>` writes a transcript and subtitles using T3 Code's Parakeet Ultra model. [Transcription guide](docs/transcription.md)
-- `calcopy <ops.json>` applies iCloud calendar corrections. Run `calcopy ask` for full calendar access and `calcopy status` to check it.
+- `calcopy <ops.json>` corrects iCloud events over CalDAV on either system (Python 3.11+). Export `ICLOUD_CALDAV_USER` and `ICLOUD_CALDAV_PASSWORD` (an app-specific password) in `secrets.zsh`. Run `calcopy ask` for setup help or `calcopy status` to list calendars. Family is excluded.
 - `safari-favorites`: export or merge the Safari favorites bar.
 - `bench-browser-profile`: create an ephemeral `0700` Chromium `--user-data-dir` (`dir`), a `0600` Playwright `storageState` JSON (`storage-state [--domain ...]`), or run a command with both exported and auto-cleaned on exit (`run -- <cmd>`), seeded from T3's server-browser cookies.
 - `ZSH_PROFILE=1 zsh -i -c exit`: profile shell startup.

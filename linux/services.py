@@ -25,7 +25,11 @@ WantedBy=default.target
 """
 
 # The values service.env sets for T3, for the commands Codex runs.
-CODEX_ENV = {"NODE_DISABLE_COMPILE_CACHE": "1", "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"}
+CODEX_ENV = {
+    "NODE_DISABLE_COMPILE_CACHE": "1",
+    "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+    "QONTO_CLI_STORE_CLEARTEXT": "1",
+}
 
 
 def codex_env(path):

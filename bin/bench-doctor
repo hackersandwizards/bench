@@ -21,18 +21,20 @@ check_claude_tmpdir() {
   fi
 }
 
-# Neither the T3 service nor commands Codex runs read exports.zsh. Without
-# these variables, Node and Bun fill the temp folder with compile caches
-# without reporting an error.
-check_runtime_caches() {
+# Neither the T3 service nor commands Codex runs read exports.zsh.
+check_runtime_env() {
   local service="$HOME/.t3/service.env" codex="$HOME/.codex/config.toml"
   local file target missing setting key value
   local settings=(NODE_DISABLE_COMPILE_CACHE=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0)
-  if [[ $OSTYPE != linux* ]]; then service=""; fi
+  if [[ $OSTYPE == linux* ]]; then
+    settings+=(QONTO_CLI_STORE_CLEARTEXT=1)
+  else
+    service=""
+  fi
   [[ -e "$service" || -e "$codex" ]] || return 0
 
   echo
-  echo "=== Runtime caches ==="
+  echo "=== Runtime environment ==="
   for file in "$service" "$codex"; do
     [[ -e "$file" ]] || continue
     target=$file
@@ -98,7 +100,7 @@ PYTHON
     ); then
       warn "$target cannot be read or parsed"
     elif [[ -z "$missing" ]]; then
-      ok "$target sets both runtime cache variables"
+      ok "$target sets the runtime environment"
     else
       for setting in "${settings[@]}"; do
         key=${setting%%=*}; value=${setting#*=}
@@ -128,7 +130,7 @@ fi
 
 check_claude_tmpdir
 
-check_runtime_caches
+check_runtime_env
 
 if [[ $OSTYPE == linux* ]]; then
   echo
@@ -144,7 +146,7 @@ for cmd in mise starship zoxide fzf eza bat fd rg git delta jaq xh bun node uv c
   check "$cmd" command -v "$cmd"
 done
 if [[ $OSTYPE == linux* ]]; then
-  for cmd in gh glab ruby npm ruff scrapling terraform pandoc; do
+  for cmd in gh glab qonto ruby npm ruff scrapling terraform pandoc; do
     check "$cmd" command -v "$cmd"
   done
 fi
@@ -273,7 +275,11 @@ login_status() {
   local bin=$1
   [[ $bin != login_json ]] || bin=$3
   if ! have "$bin"; then
-    warn "$label not installed"
+    if [[ $bin == qonto ]]; then
+      warn "$label not installed — run: $remedy"
+    else
+      warn "$label not installed"
+    fi
   elif "$@" </dev/null >/dev/null 2>&1; then
     ok "$label signed in"
   else
@@ -349,6 +355,8 @@ fi
 unset agy_state
 login_status gws 'gws auth login' login_json '.token_valid == true' gws auth status
 if [[ $OSTYPE == linux* ]]; then
+  QONTO_CLI_STORE_CLEARTEXT=1 login_status qonto 'qonto auth login --manual --no-browser --store-cleartext' \
+    login_json '.logged_in == true' qonto auth status
   login_status 'T3 Connect' 't3 connect --headless' \
     login_json '.authenticated == true and .linked == true' t3 connect status --json
 fi

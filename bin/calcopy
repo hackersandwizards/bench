@@ -1,95 +1,359 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+"""Correct individual iCloud calendar events over CalDAV."""
 
-usage() {
-  echo "usage: calcopy ask | status | <ops.json>"
-  echo "  ask     build CalCopy if needed and request full calendar access"
-  echo "  status  check the installed app's access without building or prompting"
-  echo "  JSON    apply an array of show, move, delete or create operations"
-  echo "          keys: op, cal, title, start, end; move adds newStart and newEnd;"
-  echo "          create accepts loc. Times use UTC YYYY-MM-DDTHH:MM:SSZ."
-}
+import base64
+import http.client
+import json
+import os
+import re
+import shlex
+import sys
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+from xml.etree import ElementTree as ET
+from zoneinfo import ZoneInfo
 
-(($# == 1)) || { usage >&2; exit 2; }
-mode=$1
-input=()
-case $mode in
-  -h|--help) usage; exit 0 ;;
-  ask|status) ;;
-  *) mode=apply
-     if [[ $1 == /* ]]; then input=("$1"); else input=("$PWD/$1"); fi ;;
-esac
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = "https://caldav.icloud.com/"
+NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav"}
+XMLNS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"'
+SETUP = "Export ICLOUD_CALDAV_USER and ICLOUD_CALDAV_PASSWORD (app-specific password) in secrets.zsh."
+USAGE = """usage: calcopy ask | status | <ops.json>
+  ask     explain setup and check access
+  status  list available iCloud calendars
+  JSON    array of show, move, delete or create operations
+          keys: op, cal, title, start, end; move adds newStart and newEnd;
+          create accepts loc. Times use UTC YYYY-MM-DDTHH:MM:SSZ."""
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-state="$root/.calcopy"
-app="$state/CalCopy.app"
-stamp="$app/Contents/Resources/source.sha256"
-build="" log="" locked=0
 
-cleanup() {
-  if [[ -n $build ]]; then
-    # Keep the old bundle recoverable if installing its replacement failed.
-    if [[ -d $build/previous.app && ! -d $app ]]; then
-      mv "$build/previous.app" "$app" || {
-        echo "ERROR restore the previous CalCopy app from $build/previous.app" >&2
-        build=""
-      }
-    fi
-    [[ -z $build ]] || rm -rf "$build"
-  fi
-  [[ -z $log ]] || rm -f "$log"
-  ((locked == 0)) || rmdir "$state/lock"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+class Stop(Exception):
+    pass
 
-if [[ $mode == status ]]; then
-  [[ -x $app/Contents/MacOS/CalCopy ]] || {
-    echo 'STOP CalCopy is not built. Run calcopy ask.' >&2
-    exit 1
-  }
-else
-  mkdir -p "$state"
-  if ! mkdir "$state/lock" 2>/dev/null; then
-    echo "STOP CalCopy is in use. If no other run is active, remove $state/lock and retry." >&2
-    exit 1
-  fi
-  locked=1
-  hash=$(cd "$root/macos/calcopy" && shasum -a 256 main.swift Info.plist | shasum -a 256)
-  hash=${hash%% *}
-  if [[ ! -f $stamp || $(<"$stamp") != "$hash" ]]; then
-    build=$(mktemp -d "$state/build.XXXXXX")
-    new_app="$build/CalCopy.app"
-    mkdir -p "$new_app/Contents/MacOS" "$new_app/Contents/Resources"
-    cp "$root/macos/calcopy/Info.plist" "$new_app/Contents/"
-    printf '%s\n' "$hash" > "$new_app/Contents/Resources/source.sha256"
-    if ! swiftc -module-cache-path "$state/module-cache" "$root/macos/calcopy/main.swift" \
-      -o "$new_app/Contents/MacOS/CalCopy" || ! codesign --force --sign - "$new_app"; then
-      echo 'ERROR CalCopy build failed. The previous app was left in place.' >&2
-      exit 1
-    fi
-    if [[ -d $app ]]; then mv "$app" "$build/previous.app"; fi
-    mv "$new_app" "$app"
-    if [[ -d $build/previous.app ]]; then
-      echo 'CalCopy was rebuilt. Run calcopy ask to renew calendar access.' >&2
-    fi
-  fi
-fi
 
-log=$(mktemp "${TMPDIR:-/tmp}/calcopy.XXXXXX")
-# LaunchServices attributes access to the bundle, but open -W hides its exit status.
-launch_status=0
-open -W -n "$app" --args "$mode" "$log" ${input[@]+"${input[@]}"} || launch_status=$?
-[[ -s $log ]] || { echo 'ERROR CalCopy did not write a log.' >&2; exit 1; }
-cat "$log"
-if ((launch_status != 0)); then
-  echo 'ERROR Could not launch CalCopy.' >&2
-  exit 1
-fi
-IFS= read -r status < "$log" || true
-if [[ $status != 'status 3' ]]; then
-  echo 'STOP CalCopy needs full calendar access. Run calcopy ask.' >&2
-  exit 1
-fi
-if grep -qE '^(STOP|ERROR)([[:space:]]|$)' "$log"; then exit 1; fi
+def credentials():
+    keys = ("ICLOUD_CALDAV_USER", "ICLOUD_CALDAV_PASSWORD")
+    values = {}
+    file = ROOT / "secrets.zsh"
+    if not all(os.getenv(key) for key in keys) and file.is_file():
+        for line in file.read_text().splitlines():
+            if re.match(r"^\s*export\s+ICLOUD_CALDAV_(USER|PASSWORD)=", line):
+                fields = shlex.split(line, comments=True)
+                if len(fields) == 2:
+                    key, value = fields[1].split("=", 1)
+                    values[key] = value
+    return [os.getenv(key) or values.get(key) for key in keys]
+
+
+def validate_url(url, origin):
+    target = urlsplit(url)
+    local = origin.hostname in ("localhost", "127.0.0.1", "::1")
+    if local:
+        trusted = origin.scheme in ("http", "https") and (target.scheme, target.netloc) == (
+            origin.scheme,
+            origin.netloc,
+        )
+    else:
+        trusted = target.scheme == "https" and re.fullmatch(
+            r"(?:[a-z0-9-]+\.)+icloud\.com(?::443)?", target.netloc.lower()
+        )
+    if not trusted or target.username is not None or target.fragment:
+        raise Stop("STOP untrusted CalDAV URL")
+    return target
+
+
+class CalDAV:
+    def __init__(self, user, password):
+        self.base = os.getenv("ICLOUD_CALDAV_URL") or SERVER
+        self.origin = urlsplit(self.base)
+        self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+    def request(self, method, url, body=None, **headers):
+        for _ in range(6):
+            target = validate_url(url, self.origin)
+            connect = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
+            conn = connect(target.hostname, target.port, timeout=30)
+            try:
+                path = target.path or "/"
+                if target.query:
+                    path += "?" + target.query
+                conn.request(method, path, body, {"Authorization": self.auth, **headers})
+                res = conn.getresponse()
+                if res.status in (301, 302, 307, 308) and res.getheader("Location"):
+                    url = urljoin(url, res.getheader("Location"))
+                    continue
+                if res.status not in ((207,) if method in ("PROPFIND", "REPORT") else (200, 201, 204)):
+                    hint = " " + SETUP if res.status in (401, 403) else ""
+                    raise Stop(f"ERROR CalDAV {method} HTTP {res.status}.{hint}")
+                return url, res.read()
+            finally:
+                conn.close()
+        raise Stop("STOP too many CalDAV redirects")
+
+    def multistatus(self, url, properties="", depth=0, query=None):
+        if query:
+            method, xml = "REPORT", query
+        else:
+            method = "PROPFIND"
+            xml = f"<d:propfind {XMLNS}><d:prop>{properties}</d:prop></d:propfind>"
+        url, data = self.request(
+            method, url, xml.encode(), Depth=str(depth), **{"Content-Type": "application/xml; charset=utf-8"}
+        )
+        root = ET.fromstring(data)
+        if root.tag != "{DAV:}multistatus":
+            raise Stop("ERROR invalid CalDAV response")
+        for item in root.findall("d:response", NS):
+            props = ET.Element("properties")
+            for part in item.findall("d:propstat", NS):
+                if " 200 " in part.findtext("d:status", "", NS) + " ":
+                    props.extend(part.find("d:prop", NS))
+            href = item.findtext("d:href", namespaces=NS)
+            if not href or len(props) == 0:
+                raise Stop("ERROR incomplete CalDAV response")
+            yield urljoin(url, href), props
+
+    def calendars(self):
+        url = self.base
+        for key in ("d:current-user-principal", "c:calendar-home-set"):
+            [(resource, props)] = self.multistatus(url, f"<{key}/>")
+            href = props.findtext(key + "/d:href", namespaces=NS)
+            if not href:
+                raise Stop("ERROR iCloud calendar discovery failed. " + SETUP)
+            url = urljoin(resource, href)
+        fields = "<d:resourcetype/><d:displayname/><c:supported-calendar-component-set/>"
+        for resource, props in self.multistatus(url, fields, 1):
+            if props.find("d:resourcetype/c:calendar", NS) is None:
+                continue
+            kinds = props.find("c:supported-calendar-component-set", NS)
+            if kinds is not None and not any(comp.get("name") == "VEVENT" for comp in kinds):
+                continue
+            name = props.findtext("d:displayname", "", NS)
+            if name and name.strip().casefold() != "family":
+                yield name, resource.rstrip("/") + "/"
+
+    def matches(self, calendar, op):
+        start, end = compact(op["start"]), compact(op["end"])
+        query = f"""<c:calendar-query {XMLNS}>
+          <d:prop><d:getetag/><c:calendar-data/></d:prop>
+          <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
+            <c:time-range start="{start}" end="{end}"/>
+          </c:comp-filter></c:comp-filter></c:filter>
+        </c:calendar-query>"""
+        for url, props in self.multistatus(calendar, depth=1, query=query):
+            data = props.findtext("c:calendar-data", namespaces=NS)
+            if not data:
+                raise Stop("ERROR missing calendar data")
+            lines = re.sub(r"\r?\n[ \t]", "", data).rstrip("\r\n").replace("\r\n", "\n").split("\n")
+            events = list(event_fields(lines))
+            if not events:
+                raise Stop("ERROR missing VEVENT in CalDAV report")
+            for fields in events:
+                if unescape(fields.get("SUMMARY", ("", ""))[1]) != op["title"]:
+                    continue
+                if event_time(fields.get("DTSTART")) != start or event_time(fields.get("DTEND")) != end:
+                    continue
+                if op["op"] in ("move", "delete"):
+                    if len(events) != 1 or fields.keys() & {"RRULE", "RDATE", "RECURRENCE-ID"}:
+                        raise Stop("STOP cannot change a series or a multi-event resource")
+                    if not url.startswith(calendar) or not re.fullmatch(r"[^/?#]+", url[len(calendar) :]):
+                        raise Stop("STOP event outside selected calendar")
+                etag = props.findtext("d:getetag", namespaces=NS)
+                yield url, {"If-Match": etag} if etag else {}, lines, fields
+
+    def apply(self, calendars, op):
+        title, name, action = op["title"], op["cal"], op["op"]
+        urls = [url for label, url in calendars if label == name]
+        if len(urls) != 1:
+            raise Stop(f"STOP expected one iCloud CalDAV calendar named {name}, found {len(urls)}")
+        hits = list(self.matches(urls[0], op))
+        if action == "create":
+            if hits:
+                raise Stop(f"STOP event already exists: {title}")
+            uid = str(uuid.uuid4())
+            lines = [
+                "BEGIN:VCALENDAR",
+                "VERSION:2.0",
+                "PRODID:-//bench//calcopy//EN",
+                "BEGIN:VEVENT",
+                "UID:" + uid,
+                stamp(),
+                "DTSTART:" + compact(op["start"]),
+                "DTEND:" + compact(op["end"]),
+                "SUMMARY:" + escape(title),
+            ]
+            if op.get("loc"):
+                lines.append("LOCATION:" + escape(op["loc"]))
+            self.put(urls[0] + uid + ".ics", lines + ["END:VEVENT", "END:VCALENDAR"], {"If-None-Match": "*"})
+            return ["created " + describe(op, op.get("loc"))]
+        if len(hits) != 1:
+            raise Stop(f"STOP expected one match for {title}, found {len(hits)}")
+        url, headers, lines, fields = hits[0]
+        location = unescape(fields.get("LOCATION", ("", ""))[1])
+        before = describe(op, location)
+        if action == "show":
+            return ["show " + before]
+        if action == "delete":
+            self.request("DELETE", url, **headers)
+            return ["deleted " + before]
+        lines[fields["DTSTART"][0]] = "DTSTART:" + compact(op["newStart"])
+        lines[fields["DTEND"][0]] = "DTEND:" + compact(op["newEnd"])
+        if "DTSTAMP" in fields:
+            lines[fields["DTSTAMP"][0]] = stamp()
+        else:
+            lines.insert(fields["DTSTART"][0], stamp())
+        self.put(url, lines, headers)
+        after = describe(dict(op, start=op["newStart"], end=op["newEnd"]), location)
+        return ["move before " + before, "move after " + after]
+
+    def put(self, url, lines, headers):
+        data = b"".join(fold(line) for line in lines)
+        self.request("PUT", url, data, **{"Content-Type": "text/calendar; charset=utf-8", **headers})
+
+
+def event_fields(lines):
+    stack = []
+    for index, line in enumerate(lines):
+        key, _, value = line.partition(":")
+        name = key.split(";", 1)[0].upper()
+        if name == "BEGIN":
+            stack.append(value.upper())
+            if stack == ["VCALENDAR", "VEVENT"]:
+                fields = {}
+        elif name == "END":
+            if stack == ["VCALENDAR", "VEVENT"]:
+                yield fields
+            if stack.pop() != value.upper():
+                raise Stop("ERROR malformed calendar component")
+        elif stack == ["VCALENDAR", "VEVENT"]:
+            fields[name] = index, value, key
+    if stack:
+        raise Stop("ERROR incomplete calendar component")
+
+
+def event_time(field):
+    if not field:
+        return None
+    _, value, key = field
+    if value.endswith("Z"):
+        return value
+    tz = re.search(r';TZID="?([^";]+)"?', key, re.IGNORECASE)
+    # Floating and all-day values have no unique UTC instant.
+    if not tz or len(value) == 8:
+        return None
+    local = datetime.strptime(value, "%Y%m%dT%H%M%S").replace(tzinfo=ZoneInfo(tz[1]))
+    return local.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+def stamp():
+    return datetime.now(UTC).strftime("DTSTAMP:%Y%m%dT%H%M%SZ")
+
+
+def compact(value):
+    return value.replace("-", "").replace(":", "")
+
+
+def escape(value):
+    return (
+        re.sub(r"[\\,;]", lambda m: "\\" + m[0], value)
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace("\n", r"\n")
+    )
+
+
+def unescape(value):
+    return re.sub(r"\\([\\,;nN])", lambda m: "\n" if m[1] in "nN" else m[1], value)
+
+
+def fold(line):
+    data = line.encode()
+    result = bytearray()
+    while len(data) > 75:
+        end = 75
+        while data[end] & 0xC0 == 0x80:
+            end -= 1
+        result.extend(data[:end] + b"\r\n")
+        data = b" " + data[end:]
+    return bytes(result) + data + b"\r\n"
+
+
+def describe(op, location):
+    return f"iCloud/{op['cal']} | {op['title']} | {op['start']} -> {op['end']} | loc {location or '-'}"
+
+
+def operations(file):
+    ops = json.loads(Path(file).read_text())
+    if not isinstance(ops, list):
+        raise Stop("ERROR expected an array of operations")
+    for op in ops:
+        if not isinstance(op, dict) or op.get("op") not in ("create", "show", "move", "delete"):
+            raise Stop("ERROR expected show, move, delete or create")
+        if not all(isinstance(op.get(key), str) and op[key] for key in ("cal", "title")):
+            raise Stop("ERROR cal and title must be nonempty strings")
+        if op["cal"].strip().casefold() == "family":
+            raise Stop("STOP the Family calendar is excluded")
+        if op.get("loc") is not None and not isinstance(op["loc"], str):
+            raise Stop("ERROR loc must be a string")
+        times = ["start", "end"]
+        if op["op"] == "move" or "newStart" in op or "newEnd" in op:
+            times.extend(["newStart", "newEnd"])
+        for key in times:
+            value = op.get(key)
+            if not isinstance(value, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value
+            ):
+                raise Stop(f"ERROR {key} must use YYYY-MM-DDTHH:MM:SSZ")
+            datetime.fromisoformat(value)
+        if op["start"] >= op["end"] or (len(times) == 4 and op["newStart"] >= op["newEnd"]):
+            raise Stop("ERROR end must be after start")
+    return ops
+
+
+def main():
+    if len(sys.argv) != 2:
+        print(USAGE, file=sys.stderr)
+        return 2
+    mode = sys.argv[1]
+    if mode in ("-h", "--help"):
+        print(USAGE)
+        return 0
+    private = []
+
+    def emit(message, file=sys.stdout):
+        for value in private:
+            if value:
+                message = message.replace(value, "[redacted]")
+        print(message.replace("\r", r"\r").replace("\n", r"\n"), file=file)
+
+    try:
+        private = credentials()
+        if mode == "ask":
+            emit(SETUP)
+        ops = None if mode in ("ask", "status") else operations(mode)
+        if not all(private):
+            raise Stop("STOP missing iCloud credentials. " + SETUP)
+        client = CalDAV(*private)
+        private.append(client.auth)
+        calendars = list(client.calendars())
+        if ops is None:
+            emit("iCloud CalDAV OK: " + ", ".join(name for name, _ in calendars))
+        else:
+            for op in ops:
+                for message in client.apply(calendars, op):
+                    emit(message)
+        return 0
+    except Stop as exc:
+        emit(str(exc), sys.stderr)
+    except json.JSONDecodeError:
+        emit("ERROR invalid JSON in operations file", sys.stderr)
+    except (ValueError, OSError):
+        emit("ERROR check the input file, UTC dates, secrets.zsh and CalDAV connection", sys.stderr)
+    except (http.client.HTTPException, ET.ParseError, LookupError, TypeError, OverflowError, RecursionError):
+        # Protocol errors can contain server-supplied URLs or account details.
+        emit("ERROR could not process CalDAV data", sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

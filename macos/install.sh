@@ -536,12 +536,12 @@ else
   done 3< "$keys_doc"
 fi
 
-istep "Set up CalCopy for iCloud calendar corrections"
+istep "Check iCloud CalDAV access"
 if "$REPO_ROOT/bin/calcopy" status >/dev/null 2>&1; then
-  skip "CalCopy already has full calendar access"
-elif ask "Build CalCopy if needed and request full calendar access?"; then
+  skip "CalCopy can reach iCloud calendars"
+elif ask "Show the CalDAV setup instructions and retry?"; then
   if "$REPO_ROOT/bin/calcopy" ask; then
-    ok "CalCopy has full calendar access"
+    ok "CalCopy can reach iCloud calendars"
   else
     warn "CalCopy setup failed — see the message above"
   fi

@@ -125,13 +125,6 @@ migrate_clean() {
 assert_ok "mirror Git refs without locks, operation state or deleting outside .git" migrate_clean
 rm -rf "$src/project/.git/rebase-merge"
 rm "$src/project/.git/index.lock" "$src/project/.git/refs/heads/topic.lock" "$src/project/.git/MERGE_HEAD"
-mkdir -p "$src/project/bin" "$src/project/.calcopy" "$src/project/sub/.calcopy"
-cp "$migrate" "$REPO_ROOT/bin/_migrate.py" "$src/project/bin/"
-printf '.calcopy/\n' >> "$src/project/.gitignore"
-touch "$src/project/.calcopy/build" "$src/project/sub/.calcopy/keep"
-assert_eq "default skips only bench's own CalCopy build" $'0\n./sub/.calcopy/keep' \
-  "$(migrate="$src/project/bin/bench-migrate" migrate_status copy
-     cd "$dst/project" && find . -path '*/.calcopy/*' -print | sort)"
 migrate_git worktree add -q -b second "$src/linked"
 echo changed > "$dst/dist/keep"
 touch -t 202001010000 "$src/dist/keep"
@@ -674,6 +667,7 @@ rm -rf "$tdir"
 
 # Needs Python 3.11+ (tomllib); a Mac without Homebrew Python skips it.
 if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+  assert_ok "CalDAV discovery, corrections and safeguards" python3 -B "$REPO_ROOT/bin/test_calcopy.py"
   assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
   assert_ok "Agent store cleanup on the current system" python3 -B "$REPO_ROOT/bin/test_agent_stores.py"
 fi
@@ -783,7 +777,7 @@ esac
 SH
 chmod +x "$tdir/stub/tool"
 for tool in brew sudo pmset launchctl curl gh glab claude agy codex pi t3 gws bun npm pip python3 mise zsh defaults dockutil mysides \
-    cswap yt-dlp mtplx uv node chrome-devtools-mcp mcp-remote; do
+    cswap yt-dlp mtplx uv node chrome-devtools-mcp mcp-remote qonto; do
   ln -s tool "$tdir/stub/$tool"
 done
 ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/stub/jaq"
@@ -816,6 +810,7 @@ assert_fail "export never scans for moved repos" grep -F 'docs/repos.txt (paths'
 mkdir -p "$tdir/home/.t3"
 touch "$tdir/home/.t3/service.env"
 out=$(mac_fixture bin/bench-doctor)
+assert_fail "Mac doctor skips qonto" grep -F qonto <<<"$out"
 assert_ok "client doctor still detects Dock drift" grep -F 'Dock drifted' <<<"$out"
 assert_fail "no T3 service check or suggestion to export the Dock" grep -E 'service.env|bench-export to keep' <<<"$out"
 assert_ok "doctor checks the client bundle" grep -qxF "brew bundle check --file=$tdir/repo/macos/Brewfile" "$tdir/home/calls"
@@ -839,6 +834,7 @@ assert_ok "update reaches mise after a clean restow" grep -qx 'mise upgrade --pr
 assert_fail "no missing Git helpers or pip upgrades" grep -E 'gh auth|glab auth|^pip ' "$tdir/home/.gitconfig.platform" "$tdir/home/calls"
 out=$(env -i HOME="$tdir/home" PATH="$tdir/stub:$PATH" bash -c 'OSTYPE=linux; . "$0"' "$tdir/repo/bin/bench-doctor" 2>&1)
 assert_ok "Linux doctor checks T3 maintenance schedules" grep -F 'Cannot check T3 maintenance schedules' <<<"$out"
+assert_ok "Linux doctor requires qonto" grep -Fx $'\033[32m✓\033[0m qonto' <<<"$out"
 assert_ok "Linux doctor checks default checkouts" grep -F 'Default repos' <<<"$out"
 assert_fail "Linux doctor skips the client bundle" grep -F 'Brewfile' <<<"$out"
 unset -f mac_fixture
@@ -1105,82 +1101,6 @@ assert_eq "no temp directory left when ffmpeg fails" "" "$(command ls "$tdir/tmp
 unset -f fixture_transcribe
 rm -rf "$tdir"
 
-step "calcopy"
-tdir=$(mktemp -d)
-tdir=$(cd "$tdir" && pwd -P)
-mkdir -p "$tdir/stubs" "$tdir/checkout/bin" "$tdir/checkout/macos/calcopy" "$tdir/tmp"
-cp "$REPO_ROOT/bin/calcopy" "$tdir/checkout/bin/"
-cp "$REPO_ROOT/macos/calcopy/main.swift" "$REPO_ROOT/macos/calcopy/Info.plist" "$tdir/checkout/macos/calcopy/"
-cat > "$tdir/stubs/swiftc" <<'SH'
-#!/bin/sh
-printf '%s\n' swiftc >> "$CALCOPY_FIXTURE/builds"
-[ "$1" = -module-cache-path ] && [ "$2" = "$CALCOPY_FIXTURE/checkout/.calcopy/module-cache" ] &&
-  [ "$3" = "$CALCOPY_FIXTURE/checkout/macos/calcopy/main.swift" ] && [ "$4" = -o ] || exit 1
-printf '%s\n' "$BUILD_MARKER" > "$5"
-chmod +x "$5"
-exit "$COMPILE_EXIT"
-SH
-cat > "$tdir/stubs/codesign" <<'SH'
-#!/bin/sh
-printf '%s\n' codesign >> "$CALCOPY_FIXTURE/builds"
-[ "$1" = --force ] && [ "$2" = --sign ] && [ "$3" = - ] && [ -x "$4/Contents/MacOS/CalCopy" ]
-SH
-cat > "$tdir/stubs/open" <<'SH'
-#!/bin/sh
-[ "$1" = -W ] && [ "$2" = -n ] && [ "$3" = "$CALCOPY_FIXTURE/checkout/.calcopy/CalCopy.app" ] &&
-  [ "$4" = --args ] && [ "$5" = "$EXPECTED_MODE" ] && [ -f "$6" ] || exit 1
-if [ "$5" = apply ]; then [ "$7" = "$CALCOPY_FIXTURE/ops.json" ] || exit 1; fi
-if [ "$APP_LOG" = missing ]; then rm "$6"; else printf '%s' "$APP_LOG" > "$6"; fi
-SH
-chmod +x "$tdir/stubs/swiftc" "$tdir/stubs/codesign" "$tdir/stubs/open" || exit 1
-fixture_calcopy() {
-  env PATH="$tdir/stubs:$PATH" TMPDIR="$tdir/tmp" CALCOPY_FIXTURE="$tdir" \
-    COMPILE_EXIT="${compile_exit:-0}" BUILD_MARKER="${build_marker:-original}" \
-    APP_LOG="$1" EXPECTED_MODE="$2" "$tdir/checkout/bin/calcopy" "${3:-$2}"
-}
-printf '[]\n' > "$tdir/ops.json"
-clean=$'status 3\nshow: Example event'
-assert_fail "CalCopy status before setup does not launch" fixture_calcopy "$clean" status
-assert_fail "CalCopy status before setup does not build" test -e "$tdir/builds"
-assert_ok "CalCopy ask builds and launches the permission request" fixture_calcopy $'status 3\n' ask
-assert_eq "CalCopy builds and signs once" $'swiftc\ncodesign' "$(<"$tdir/builds")"
-app_bin="$tdir/checkout/.calcopy/CalCopy.app/Contents/MacOS/CalCopy"
-assert_eq "CalCopy status prints access without requesting it" 'status 3' "$(fixture_calcopy $'status 3\n' status)"
-assert_ok "CalCopy accepts a clean application log" fixture_calcopy "$clean" apply "$tdir/ops.json"
-assert_eq "CalCopy prints the application log" "$clean" "$(fixture_calcopy "$clean" apply "$tdir/ops.json")"
-touch "$tdir/checkout/macos/calcopy/main.swift"
-assert_ok "CalCopy still runs after an mtime-only change" fixture_calcopy "$clean" apply "$tdir/ops.json"
-assert_eq "CalCopy does not rebuild or sign again with the same stamp" $'swiftc\ncodesign' "$(<"$tdir/builds")"
-printf '\n// changed\n' >> "$tdir/checkout/macos/calcopy/main.swift"
-out=$(build_marker=updated fixture_calcopy "$clean" apply "$tdir/ops.json" 2>&1)
-assert_eq "CalCopy applies after rebuilding" 0 "$?"
-assert_ok "CalCopy warns to run calcopy ask again after rebuilding" grep -Fq 'calcopy ask' <<<"$out"
-assert_eq "CalCopy rebuilds and signs when the source changes" $'swiftc\ncodesign\nswiftc\ncodesign' "$(<"$tdir/builds")"
-assert_eq "CalCopy installs the new binary" updated "$(<"$app_bin")"
-printf '\n<!-- updated metadata -->\n' >> "$tdir/checkout/macos/calcopy/Info.plist"
-compile_exit=1 build_marker=broken assert_fail "CalCopy exits non-zero when compilation fails" \
-  fixture_calcopy "$clean" apply "$tdir/ops.json"
-assert_eq "CalCopy keeps the working binary after a failed compile" updated "$(<"$app_bin")"
-assert_eq "CalCopy never signs a failed compile" $'swiftc\ncodesign\nswiftc\ncodesign\nswiftc' "$(<"$tdir/builds")"
-build_marker=metadata assert_ok "CalCopy retries a failed build on the next apply" \
-  fixture_calcopy "$clean" apply "$tdir/ops.json"
-assert_eq "CalCopy installs a new binary after the plist changes" metadata "$(<"$app_bin")"
-for failure in 'status 2' 'STOP no match' 'ERROR malformed JSON'; do
-  bad_log=$'status 3\n'"$failure"$'\n'
-  if [[ $failure == 'status 2' ]]; then bad_log=$'status 2\n'; fi
-  result=$(fixture_calcopy "$bad_log" apply "$tdir/ops.json" 2>&1)
-  assert_eq "CalCopy exits 1 on $failure" 1 "$?"
-  assert_ok "CalCopy prints $failure" grep -Fxq "$failure" <<<"$result"
-done
-for app_log in '' missing; do
-  result=$(fixture_calcopy "$app_log" apply "$tdir/ops.json" 2>&1)
-  assert_eq "CalCopy rejects log: ${app_log:-empty}" 1 "$?"
-  assert_eq "CalCopy explains log: ${app_log:-empty}" 'ERROR CalCopy did not write a log.' "$result"
-done
-assert_eq "CalCopy removes its launch logs" '' "$(find "$tdir/tmp" -type f)"
-unset -f fixture_calcopy
-rm -rf "$tdir"
-
 step "find_clone sees clones inside ignored directories"
 tdir=$(mktemp -d)
 git init -q "$tdir/dev/parent" && printf 'child/\n' > "$tdir/dev/parent/.gitignore"
@@ -1205,6 +1125,11 @@ for os in darwin linux; do
     "$(env -u CLAUDE_CODE_TMPDIR HOME=/fixture XDG_CACHE_HOME=/fixture/cache \
       ZSH_SETTINGS_DIR="$tdir" zsh -fc 'OSTYPE=$1; source "$ZSH_SETTINGS_DIR/exports.zsh"; printenv CLAUDE_CODE_TMPDIR' _ "$os")"
 done
+assert_eq "only Linux exports Qonto headless storage" $'darwin:unset\nlinux:1' \
+  "$(for os in darwin linux; do
+    env -u QONTO_CLI_STORE_CLEARTEXT HOME=/fixture ZSH_SETTINGS_DIR="$tdir" \
+      zsh -fc 'OSTYPE=$1; source "$ZSH_SETTINGS_DIR/exports.zsh"; print -r -- "$1:${QONTO_CLI_STORE_CLEARTEXT-unset}"' _ "$os"
+  done)"
 assert_eq "Linux uses the default cache directory without XDG_CACHE_HOME" '/fixture/.cache/claude-code-tmp' \
   "$(env -u XDG_CACHE_HOME -u CLAUDE_CODE_TMPDIR HOME=/fixture \
     ZSH_SETTINGS_DIR="$tdir" zsh -fc 'OSTYPE=linux; source "$ZSH_SETTINGS_DIR/exports.zsh"; printenv CLAUDE_CODE_TMPDIR')"
@@ -1745,25 +1670,25 @@ printf '#!/bin/sh\nexit 99\n' > "$tdir/bin/node"
 chmod +x "$tdir/bin/node"
 doctor_caches() {
   HOME="$tdir" PATH="$tdir/bin:$PATH" bash -c "OSTYPE=linux; . '$REPO_ROOT/bin/_lib.sh'
-    $(sed -n '/^check_runtime_caches()/,/^}/p' "$REPO_ROOT/bin/bench-doctor")
-    check_runtime_caches" 2>&1
+    $(sed -n '/^check_runtime_env()/,/^}/p' "$REPO_ROOT/bin/bench-doctor")
+    check_runtime_env" 2>&1
 }
 assert_eq "doctor emits nothing when both files are absent" "" "$(doctor_caches)"
 service="$tdir/.t3/service.env"
 config="$tdir/.codex/config.toml"
-printf '%s\n' 'export NODE_DISABLE_COMPILE_CACHE='"'1'" 'BUN_RUNTIME_TRANSPILER_CACHE_PATH="0"' > "$service"
-printf '%s\n' 'shell_environment_policy.set = { NODE_DISABLE_COMPILE_CACHE = "1", BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0" }' > "$config"
+printf '%s\n' 'export NODE_DISABLE_COMPILE_CACHE='"'1'" 'BUN_RUNTIME_TRANSPILER_CACHE_PATH="0"' 'QONTO_CLI_STORE_CLEARTEXT=1' > "$service"
+printf '%s\n' 'shell_environment_policy.set = { NODE_DISABLE_COMPILE_CACHE = "1", BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0", QONTO_CLI_STORE_CLEARTEXT = "1" }' > "$config"
 out=$(doctor_caches)
-assert_eq "quoted T3 values and inline TOML both pass without Node" 2 "$(grep -c '✓.*sets both runtime cache variables' <<<"$out")"
+assert_eq "quoted T3 values and inline TOML both pass without Node" 2 "$(grep -c '✓.*sets the runtime environment' <<<"$out")"
 printf '%s\r\n' '' '# comment containing = and a quote "' 'malformed line' \
-  'NODE_DISABLE_COMPILE_CACHE = 1 # comment' "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\`0\`" > "$service"
+  'NODE_DISABLE_COMPILE_CACHE = 1 # comment' "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\`0\`" 'QONTO_CLI_STORE_CLEARTEXT=1' > "$service"
 out=$(doctor_caches)
 assert_ok "T3 accepts CRLF, blank and malformed lines, comments and backticks" \
-  grep -q '✓.*/service.env sets both runtime cache variables' <<<"$out"
-printf '%s\n' 'UNRELATED="line one' 'NODE_DISABLE_COMPILE_CACHE=1' 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0' '"' > "$service"
+  grep -q '✓.*/service.env sets the runtime environment' <<<"$out"
+printf '%s\n' 'UNRELATED="line one' 'NODE_DISABLE_COMPILE_CACHE=1' 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0' 'QONTO_CLI_STORE_CLEARTEXT=1' '"' > "$service"
 out=$(doctor_caches)
-assert_eq "T3 warns for both settings embedded in a multiline quoted value" \
-  $'NODE_DISABLE_COMPILE_CACHE=1\nBUN_RUNTIME_TRANSPILER_CACHE_PATH=0' \
+assert_eq "T3 warns for all settings embedded in a multiline quoted value" \
+  $'NODE_DISABLE_COMPILE_CACHE=1\nBUN_RUNTIME_TRANSPILER_CACHE_PATH=0\nQONTO_CLI_STORE_CLEARTEXT=1' \
   "$(sed -n 's|.*/service\.env: add ||p' <<<"$out")"
 printf '%s\n' 'NODE_DISABLE_COMPILE_CACHE=1' 'DOCTOR_TEST_SECRET=SENTINEL_VALUE' > "$service"
 printf '%s\n' '[shell_environment_policy.set]' '# NODE_DISABLE_COMPILE_CACHE = "1"' \
@@ -1773,7 +1698,9 @@ assert_ok "T3 missing Bun names the exact line to add" grep -q \
   '⚠.*/service.env: add BUN_RUNTIME_TRANSPILER_CACHE_PATH=0$' <<<"$out"
 assert_ok "Codex commented-out Node setting warns with table and line to add" grep -q \
   '⚠.*/config.toml \[shell_environment_policy.set\]: add NODE_DISABLE_COMPILE_CACHE = "1"$' <<<"$out"
-assert_eq "doctor warns only on the two missing settings" 2 "$(grep -c '⚠' <<<"$out")"
+assert_ok "T3 requires Qonto storage" grep -q '⚠.*/service.env: add QONTO_CLI_STORE_CLEARTEXT=1$' <<<"$out"
+assert_ok "Codex requires Qonto storage" grep -q '⚠.*/config.toml .*add QONTO_CLI_STORE_CLEARTEXT = "1"$' <<<"$out"
+assert_eq "doctor warns only on the four missing settings" 4 "$(grep -c '⚠' <<<"$out")"
 assert_fail "doctor never displays unrelated config content" grep -qE 'DOCTOR_TEST_SECRET|SENTINEL_VALUE' <<<"$out"
 printf '%s\n' 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0' 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=WRONG_BUN' > "$service"
 printf '%s\n' '[shell_environment_policy.set]' 'NODE_DISABLE_COMPILE_CACHE = "WRONG_NODE"' > "$config"
@@ -1798,10 +1725,29 @@ printf '#!/bin/sh\necho '\''{"auth_method":"none"}'\''\n' > "$tdir/bin/gws"
 printf '#!/bin/sh\necho '\''{"authenticated":true,"linked":true}'\''\n' > "$tdir/bin/t3"
 chmod +x "$tdir/bin/gh" "$tdir/bin/glab" "$tdir/bin/gws" "$tdir/bin/t3"
 ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/bin/jaq"
-out=$(HOME="$tdir/home" bash -c "
+doctor_logins() {
+  HOME="$tdir/home" bash -c "
   OSTYPE=linux; . '$REPO_ROOT/bin/_lib.sh'
   export PATH='$tdir/bin'
-  $(awk '/^echo "=== (Git auth|Logins) ==="/ { show=1 } show && /^echo "=== Startup ==="/ { exit } show' "$REPO_ROOT/bin/bench-doctor")")
+  $(awk '/^echo "=== (Git auth|Logins) ==="/ { show=1 } show && /^echo "=== Startup ==="/ { exit } show' "$REPO_ROOT/bin/bench-doctor")"
+}
+remedy='qonto auth login --manual --no-browser --store-cleartext'
+out=$(doctor_logins)
+assert_ok "missing qonto gives the headless login command" grep -F "qonto not installed — run: $remedy" <<<"$out"
+cat > "$tdir/bin/qonto" <<'SH'
+#!/bin/sh
+[ "$*" = "auth status" ] && [ "$QONTO_CLI_STORE_CLEARTEXT" = 1 ] || exit 1
+echo '{"logged_in":'"$SIGNED_IN"',"other":"STATUS_SENTINEL"}'
+exit "$RESULT"
+SH
+chmod +x "$tdir/bin/qonto"
+for state in false:0 true:1; do
+  out=$(SIGNED_IN=${state%:*} RESULT=${state#*:} doctor_logins)
+  assert_ok "qonto rejects status $state" grep -F "qonto not signed in — run: $remedy" <<<"$out"
+done
+out=$(SIGNED_IN=true RESULT=0 doctor_logins)
+assert_ok "qonto accepts a confirmed login" grep -F 'qonto signed in' <<<"$out"
+unset -f doctor_logins
 assert_eq "doctor reports a standing login without showing status output" $'\033[32m✓\033[0m gh signed in' \
   "$(grep -E ' gh |STATUS_SENTINEL' <<<"$out" || :)"
 assert_ok "doctor gives the login command for a missing login" grep -qF 'glab not signed in — run: glab auth login --hostname gitlab.com' <<<"$out"
@@ -1904,7 +1850,7 @@ SH
 fi
 
 step "Maintenance entry points use Python"
-for script in bin/bench-clean bin/bench-paths linux/bin/bench-system-update; do
+for script in bin/bench-clean bin/bench-paths bin/calcopy linux/bin/bench-system-update; do
   assert_eq "$script runs directly under Python" '#!/usr/bin/env python3' "$(head -n 1 "$REPO_ROOT/$script")"
 done
 retired=$(git -C "$REPO_ROOT" grep -n -E '(^|[^[:alnum:]_])[p]erl([^[:alnum:]_]|$)|[n]ode -' -- bin/ macos/ linux/ 2>&1)
