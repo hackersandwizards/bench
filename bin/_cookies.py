@@ -27,9 +27,18 @@ COCOA_TO_WEBKIT = UNIX_TO_WEBKIT + COCOA_TO_UNIX
 
 LINUX_ITERATIONS = 1
 MACOS_ITERATIONS = 1003
-MOCK_PASSWORD = b"peanuts"
+LINUX_MOCK_PASSWORD = b"peanuts"
+MACOS_MOCK_PASSWORD = b"mock_password"
+MOCK_PASSWORD = LINUX_MOCK_PASSWORD
 CHROMIUM_SALT = b"saltysalt"
 CHROMIUM_IV = b" " * 16
+
+
+def mock_crypto_params(platform_name: str | None = None) -> tuple[bytes, int]:
+    plat = sys.platform if platform_name is None else platform_name
+    if plat == "darwin":
+        return MACOS_MOCK_PASSWORD, MACOS_ITERATIONS
+    return LINUX_MOCK_PASSWORD, LINUX_ITERATIONS
 
 CHROMIUM_V24_DDL = """
 CREATE TABLE cookies(
@@ -418,7 +427,7 @@ def read_safari_cookies(path: Path, now_us: int | None = None) -> tuple[list[dic
         pos += page_size
         if len(page) < 8:
             continue
-        if struct.unpack_from("<I", page, 0)[0] != 0x00000100:
+        if page[:4] != b"\x00\x00\x01\x00":
             continue
         num_cookies = struct.unpack_from("<I", page, 4)[0]
         if 8 + 4 * num_cookies > len(page):
@@ -885,7 +894,8 @@ def apply_cookies_to_target(
             target_name, profile_dir, restart_browser=restart_browser
         )
 
-    rks = derive_chromium_rks(MOCK_PASSWORD, _target_iterations(platform_name))
+    password, iterations = mock_crypto_params(platform_name)
+    rks = derive_chromium_rks(password, iterations)
 
     if dry_run:
         existing_full: set[tuple[Any, ...]] = set()
@@ -1134,10 +1144,11 @@ def export_storage_state(
     now_us: int | None = None,
 ) -> dict[str, Any]:
     platform_name = sys.platform if platform_name is None else platform_name
+    password, iterations = mock_crypto_params(platform_name)
     cookies, _ = read_chromium_cookies(
         db_path,
-        MOCK_PASSWORD,
-        _target_iterations(platform_name),
+        password,
+        iterations,
         "local-store",
         now_us=now_us,
     )

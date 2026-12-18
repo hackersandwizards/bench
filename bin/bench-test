@@ -224,7 +224,7 @@ def make_safari_binarycookies(path, entries):
             b"\x00" * 8, exp_cocoa, cre_cocoa,
         ) + b_host + b_name + b_path + b_val
         records.append(rec)
-    page_hdr = struct.pack("<II", 0x00000100, len(records))
+    page_hdr = b"\x00\x00\x01\x00" + struct.pack("<I", len(records))
     offsets_start = 8 + 4 * len(records) + 4
     offs = []
     cur = offsets_start
@@ -273,10 +273,10 @@ write_db(
     ],
 )
 # Mac T3 (lowest source priority)
-local_iters = C.MACOS_ITERATIONS if sys.platform == "darwin" else C.LINUX_ITERATIONS
+local_pw, local_iters = C.mock_crypto_params(sys.platform)
 write_db(
     sh / ".t3/userdata/server-browser/profiles/default/Default/Cookies",
-    C.MOCK_PASSWORD, local_iters,
+    local_pw, local_iters,
     [
         (".chrome-vs-t3.example", "sid", "from_t3_sid", future, 1),
         (".t3-only.example", "t3k", "t3_secret", future, 1),
@@ -285,7 +285,7 @@ write_db(
 # Workstation T3 already has one workstation-only cookie and one expired cookie.
 write_db(
     th / ".t3/userdata/server-browser/profiles/default/Default/Cookies",
-    C.MOCK_PASSWORD, local_iters,
+    local_pw, local_iters,
     [
         (".workstation.example", "ws_keep", "ws_secret", future, 1),
         (".workstation.example", "ws_expired", "old", past, 1),
@@ -322,10 +322,10 @@ sys.path.insert(0, sys.argv[1])
 import _cookies as C
 
 sh, th = Path(sys.argv[2]), Path(sys.argv[3])
-iters = C.MACOS_ITERATIONS if sys.platform == "darwin" else C.LINUX_ITERATIONS
+pw, iters = C.mock_crypto_params(sys.platform)
 
 def load_map(db):
-    rows, stats = C.read_chromium_cookies(db, C.MOCK_PASSWORD, iters, "check")
+    rows, stats = C.read_chromium_cookies(db, pw, iters, "check")
     assert stats["undecryptable"] == 0, stats
     return {(r["host_key"], r["name"]): (r["value"], r["samesite"]) for r in rows}
 

@@ -476,10 +476,10 @@ def sync_cookies(args):
         sys.exit("cookies migration runs on the Mac source (no Safari or Chrome cookies found)")
 
     now_us = C.now_webkit_us()
-    local_t3_iters = C.MACOS_ITERATIONS if MAC else C.LINUX_ITERATIONS
+    local_t3_pw, local_t3_iters = C.mock_crypto_params(sys.platform)
 
     t3_cookies, t3_stats = C.read_chromium_cookies(
-        t3_db, C.MOCK_PASSWORD, local_t3_iters, "mac-t3", now_us=now_us
+        t3_db, local_t3_pw, local_t3_iters, "mac-t3", now_us=now_us
     )
     chrome_cookies, chrome_stats = [], {"read": 0, "valid": 0, "expired": 0, "undecryptable": 0}
     if chrome_db.is_file():
