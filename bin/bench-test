@@ -147,6 +147,32 @@ assert_ok "report a stale checkout and copy the rest" migrate_after_stale
 unset -f migrate_status migrate_reject migrate_git migrate_clean migrate_after_stale migrate_newer migrate_object migrate_link
 rm -rf "$tdir"
 
+step "bench-migrate claude: carries only chosen Claude Code settings"
+tdir=$(mktemp -d); sh_="$tdir/src" th="$tdir/dst"
+mkdir -p "$sh_/.claude" "$th/.claude" "$th/dev/a" "$tdir/bin"
+printf '{"theme":"light","teammateMode":"auto","companionMuted":true,"numStartups":5,"userID":"s","oauthAccount":{"emailAddress":"s"},"projects":{"%s/dev/a":{"disabledMcpServers":["todoist"],"lastCost":3,"hasTrustDialogAccepted":true},"%s/dev/gone":{"disabledMcpServers":["x"]},"/elsewhere/b":{"remoteControlSpawnMode":"worktree"}}}\n' "$sh_" "$sh_" > "$sh_/.claude/.claude.json"
+printf '{"theme":"dark","userID":"t","oauthAccount":{"emailAddress":"t"},"numStartups":1,"projects":{"%s/dev/a":{"lastCost":9}}}\n' "$th" > "$th/.claude/.claude.json"
+printf '{"userID":"t2"}\n' > "$th/.claude.json"; chmod 644 "$th/.claude/.claude.json"
+# The ssh shim runs the remote command as the target machine, under its own home.
+# shellcheck disable=SC2016  # literal $1 in the shim
+printf '#!/bin/sh\nshift 2\nHOME="%s" exec sh -c "$1"\n' "$th" > "$tdir/bin/ssh"; chmod +x "$tdir/bin/ssh"
+claude_carry() { HOME="$sh_" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/bench-migrate" claude --target workstation-fixture 2>&1; }
+out=$(claude_carry)
+assert_eq "chosen keys arrive, account, counters and unknown keys stay, the source home maps to the target's" \
+  "{\"numStartups\":1,\"oauthAccount\":{\"emailAddress\":\"t\"},\"projects\":{\"$th/dev/a\":{\"disabledMcpServers\":[\"todoist\"],\"lastCost\":9}},\"teammateMode\":\"auto\",\"theme\":\"light\",\"userID\":\"t\"}" \
+  "$(jaq -c -S . "$th/.claude/.claude.json")"
+assert_eq "the home .claude.json gets the same settings" \
+  "{\"projects\":{\"$th/dev/a\":{\"disabledMcpServers\":[\"todoist\"]}},\"teammateMode\":\"auto\",\"theme\":\"light\",\"userID\":\"t2\"}" \
+  "$(jaq -c -S . "$th/.claude.json")"
+assert_eq "written private, no temporary file left" "600 600 2" \
+  "$(file_mode "$th/.claude/.claude.json") $(file_mode "$th/.claude.json") $(find "$th" "$th/.claude" -maxdepth 1 -name '.claude.json*' | grep -c '')"
+assert_ok "the output names keys, never values" grep -qxF "  $th/dev/a: disabledMcpServers" <<< "$out"
+cp "$th/.claude/.claude.json" "$tdir/first"
+out=$(claude_carry)
+assert_eq "a second run changes nothing" "2 same" \
+  "$(grep -c ': 0 setting(s) changed' <<< "$out") $(cmp -s "$tdir/first" "$th/.claude/.claude.json" && echo same)"
+rm -rf "$tdir"; unset -f claude_carry
+
 step "have()"
 assert_ok   "finds an existing binary" have sh
 assert_fail "rejects a missing binary" have zzz-not-a-real-binary

@@ -7,6 +7,7 @@ verify     compare checksums and run Git connectivity checks before repair
 repair     reconnect copied worktrees and prune missing ones on the target
 deps       trust and install tools and run setup in trusted writable checkouts
 gws        stream the Mac sign-in over SSH (no local target)
+claude     copy Claude Code's user settings from ~/.claude/.claude.json
 leftovers  list local Git work and ignored files differing from the copy
 
 Order: plan, copy, verify, repair, deps, leftovers. Copy replaces target
@@ -71,7 +72,7 @@ def arguments():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
-    steps = ["plan", "copy", "verify", "repair", "deps", "gws", "leftovers"]
+    steps = ["plan", "copy", "verify", "repair", "deps", "gws", "claude", "leftovers"]
     add = parser.add_argument
     add("step", metavar="{" + ",".join(steps) + "}")
     add("--config", type=Path)
@@ -94,13 +95,15 @@ def arguments():
         parser.error("--full requires leftovers")
     if args.delete and (not args.only or args.step not in ("plan", "copy")):
         parser.error("--delete needs --only SRC with plan or copy")
-    if args.only and args.step in ("repair", "gws"):
+    if args.only and args.step in ("repair", "gws", "claude"):
         parser.error("run this step with the full list")
     if args.config and args.folder:
         parser.error("choose --config or --folder")
     rows = args.folder or []
     hosts = {}
-    if args.config or not (args.folder or (args.step == "gws" and args.target)):
+    if args.config or not (
+        args.folder or (args.step in ("gws", "claude") and args.target)
+    ):
         config = args.config or ROOT / ".bench-migrate"
         for n, line in enumerate(config.read_text().splitlines(), 1):
             if not line.strip() or line.startswith("#"):
@@ -122,6 +125,8 @@ def arguments():
     if args.step == "gws":
         if not MAC or args.target == "local":
             parser.error("gws requires a Mac source and an SSH target")
+        return args, []
+    if args.step == "claude":
         return args, []
     if not rows or any(len(row) != 4 for row in rows):
         parser.error("expected SRC DST EXCLUDES rw|ro for each mapping")
@@ -399,6 +404,41 @@ mv "$tmp" "$dir/credentials.json" """
     sp.run(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
 
 
+# Keys a person chooses, checked 18.12.2026 against code.claude.com/docs: every
+# settings-reference key that "Appears in /config", teammateMode, the per-model
+# window /autocompact saves, and per project the /mcp lists, the .mcp.json
+# approvals and the Remote Control spawn mode. Account, machine, cache and
+# usage keys of the same file never leave the machine.
+CLAUDE_GLOBAL = {
+    "agentPushNotifEnabled", "askUserQuestionTimeout", "autoCompactEnabled",
+    "autoCompactWindowsBeforeAuto", "autoConnectIde", "autoContinueAtUsageLimit",
+    "autoInstallIdeExtension", "autoScrollEnabled", "claudeInChromeDefaultEnabled",
+    "copyFullResponse", "copyOnSelect", "defaultToAgentsView", "dialogExpiry",
+    "diffTool", "editorMode", "enableWorkflows", "externalEditorContext",
+    "fileCheckpointingEnabled", "inputNeededNotifEnabled", "leftArrowOpensAgents",
+    "prStatusFooterEnabled", "preferredNotifChannel", "prefersReducedMotion",
+    "remoteControlAtStartup", "respectGitignore", "showTurnDuration",
+    "spinnerTipsEnabled", "switchModelsOnFlag", "teammateMode",
+    "terminalProgressBarEnabled", "theme", "useAutoModeDuringPlan", "verbose",
+    "workflowKeywordTriggerEnabled",
+}  # fmt: skip
+CLAUDE_PROJECT = {
+    "disabledMcpServers", "enabledMcpServers", "disabledMcpjsonServers",
+    "enabledMcpjsonServers", "remoteControlSpawnMode",
+}  # fmt: skip
+
+
+def claude_settings():
+    data = json.loads((Path.home() / ".claude/.claude.json").read_text())
+    projects = {}
+    for path, project in data.get("projects", {}).items():
+        chosen = {k: v for k, v in project.items() if k in CLAUDE_PROJECT}
+        if chosen:
+            projects[path] = chosen
+    chosen = {k: v for k, v in data.items() if k in CLAUDE_GLOBAL}
+    return {"home": str(Path.home()), "global": chosen, "projects": projects}
+
+
 def main():
     args, folders = arguments()
     if args.step == "gws":
@@ -407,6 +447,10 @@ def main():
     remote = ["python3", "-I", "-c", (ROOT / "bin/_migrate.py").read_text()]
     if args.target != "local":
         remote = ["ssh", "-T", args.target, shlex.join(remote)]
+    if args.step == "claude":
+        data = json.dumps(["claude", claude_settings(), False])
+        sp.run(remote, input=data.encode(), check=True)
+        return
     iconv = MAC and args.step not in ("repair", "deps")
     if iconv:
         version = sp.check_output(["rsync", "--version"])

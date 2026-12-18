@@ -83,8 +83,52 @@ def deps(repo):
         sp.run(["./setup"], cwd=repo, check=True)
 
 
+def claude(settings):
+    """Merge the source's chosen settings into each Claude config here."""
+    home, source = str(Path.home()), settings["home"]
+
+    def mapped(path):
+        if path == source or path.startswith(source + "/"):
+            return home + path[len(source) :]
+        return path
+
+    projects = {mapped(p): v for p, v in settings["projects"].items()}
+    for config in (Path.home() / ".claude/.claude.json", Path.home() / ".claude.json"):
+        if not config.is_file():
+            continue
+        config = config.resolve()
+        data = json.loads(config.read_text())
+        changed = {k for k, v in settings["global"].items() if data.get(k) != v}
+        data.update(settings["global"])
+        for path, chosen in projects.items():
+            if not Path(path).is_dir():
+                continue
+            project = data.setdefault("projects", {}).setdefault(path, {})
+            changed |= {
+                f"{path}: {k}" for k, v in chosen.items() if project.get(k) != v
+            }
+            project.update(chosen)
+        if changed:
+            # Claude Code re-reads the file before it writes: a rename is safe
+            # beside a running session, and no reader sees half a file.
+            tmp = config.with_name(f"{config.name}.bench-migrate-{os.getpid()}")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, "w") as out:
+                    json.dump(data, out, indent=2, ensure_ascii=False)
+                os.replace(tmp, config)
+            finally:
+                tmp.unlink(missing_ok=True)
+        print(f"claude: {config}: {len(changed)} setting(s) changed", flush=True)
+        for key in sorted(changed):
+            print(f"  {key}", flush=True)
+
+
 def main():
     step, rows, iconv = json.load(sys.stdin)
+    if step == "claude":
+        claude(rows)
+        return
     if step == "paths":
         if iconv and b"iconv" not in sp.check_output(["rsync", "--version"]).replace(
             b"no iconv", b""
