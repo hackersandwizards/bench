@@ -1,8 +1,5 @@
-$HOME/.bun/install/global node_modules (192 installed)
 ├── @earendil-works/pi-coding-agent@1.10.0
 ├── @googleworkspace/cli@0.22.5
 ├── @openai/codex@0.179.0
-├── @shopify/cli@5.2.8
 ├── chrome-devtools-mcp@1.17.0
-├── mcp-remote@0.19.0
-└── node-gyp@13.2.0
+└── mcp-remote@0.19.0

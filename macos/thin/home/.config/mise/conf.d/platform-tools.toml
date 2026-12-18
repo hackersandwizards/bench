@@ -1,5 +1,0 @@
-[tools]
-"pypi:claude-swap" = { version = "latest", with = ["rumps"] }
-"pypi:yt-dlp" = "latest"
-# Optional during local model testing:
-# "pypi:mtplx" = { version = "latest", extras = "server" }

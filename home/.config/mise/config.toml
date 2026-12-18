@@ -1,11 +1,7 @@
 [tools]
-ruby = "4"
 bun = "latest"
 node = "latest"
-"npm:npm" = "latest"
 uv = "latest"
-ruff = "latest"
-"pypi:scrapling" = { version = "latest", extras = "shell" }
 
 [settings]
 idiomatic_version_file_enable_tools = ["ruby", "node", "java"]

@@ -1,137 +1,71 @@
-tap "hashicorp/tap"
-tap "incoai/tap"
-# Plugin manager for zsh, inspired by antigen and antibody
-brew "antidote"
-# Library for manipulating PNG images
-brew "libpng"
-# Improved shell history for zsh, bash, fish and nushell
-brew "atuin"
-# Bourne-Again SHell, a UNIX command interpreter
-brew "bash"
-# Clone of cat(1) with syntax highlighting and Git integration
-brew "bat"
-# Secrets scanner built for configurability and speed
-brew "betterleaks"
-# Breadth-first version of find
-brew "bfs"
-# Software library to render fonts
-brew "freetype"
-# Vector graphics library with cross-device output support
-brew "cairo"
-# Get a file from an HTTP, HTTPS or FTP server
-brew "curl"
-# GNU File, Shell, and Text utilities
-brew "coreutils"
-# File comparison utilities
-brew "diffutils"
-# Tool for managing dock items (replayed from docs/dock.txt)
-brew "dockutil"
-# Select default apps for documents and URL schemes on macOS
-brew "duti"
-# Modern, maintained replacement for ls
-brew "eza"
-# Simple, fast and user-friendly alternative to find
-brew "fd"
-# Play, record, convert, and stream select audio and video codecs
-brew "ffmpeg"
-# Utility to determine file types
-brew "file-formula"
-# Collection of GNU find, xargs, and locate
-brew "findutils"
-# Command-line fuzzy finder written in Go
-brew "fzf"
-# GNU awk utility
-brew "gawk"
-# GitHub command-line tool
-brew "gh"
-# Distributed revision control system
+# Core, bench and hooks
 brew "git"
-# Syntax-highlighting pager for git and diff output
-brew "git-delta"
-# Quickly rewrite git repository history
-brew "git-filter-repo"
-# Git extension for versioning large files
-brew "git-lfs"
-# Open-source GitLab command-line tool
-brew "glab"
-# GNU implementation of the famous stream editor
-brew "gnu-sed"
-# GNU version of the tar archiving utility
-brew "gnu-tar"
-# GNU implementation of which utility
-brew "gnu-which"
-# GNU grep, egrep and fgrep
-brew "grep"
-# Popular GNU data compression program
-brew "gzip"
-# Client library for huggingface.co hub
-brew "hf"
-# JQ clone focussed on correctness, speed, and simplicity
-brew "jaq"
-# Lightweight and flexible command-line JSON processor
-brew "jq"
-# Handy way to save and run project-specific commands
-brew "just"
-# Pager program similar to more
-brew "less"
-# Mac App Store command-line interface
-brew "mas"
-# Polyglot runtime manager (asdf rust clone)
-brew "mise"
-# Deep clean and optimize your Mac
-brew "mole"
-# Free (GNU) replacement for the Pico text editor
-brew "nano"
-# 7-Zip (high compression file archiver) implementation
-brew "p7zip"
-# Swiss-army knife of markup format conversion
-brew "pandoc"
-# Shell command parallelization utility
-brew "parallel"
-# PDF rendering library (based on the xpdf-3.0 code base)
-brew "poppler"
-# Perl-powered file rename script with many helpful built-ins
-brew "rename"
-# Search tool like grep and The Silver Searcher
-brew "ripgrep"
-# Utility that provides fast incremental file transfer
-brew "rsync"
-# Extremely fast Python linter, written in Rust
-brew "ruff"
-# Static analysis and lint tool, for (ba)sh scripts
-brew "shellcheck"
-# Cross-shell prompt for astronauts
-brew "starship"
-# Organize software neatly under a single directory tree (e.g. /usr/local)
 brew "stow"
-# Display directories as trees (with optional color/HTML output)
-brew "tree"
-# Ultra fast grep with query UI, fuzzy search, archive search, and more
-brew "ugrep"
-# Extraction utility for .zip compressed archives
-brew "unzip"
-# Vi 'workalike' with many additional features
-brew "vim"
-# Executes a program periodically, showing output fullscreen
-brew "watch"
-# Internet file retriever
-brew "wget"
-# Tools for the WireGuard secure network tunnel
-brew "wireguard-tools"
-# Friendly and fast tool for sending HTTP requests
-brew "xh"
-# Tool for managing your YubiKey configuration
+brew "mise"
+brew "mas"
+brew "dockutil"
+brew "duti"
+brew "mole"
 brew "ykman"
-# Shell extension to navigate your filesystem faster
-brew "zoxide"
-# UNIX shell (command interpreter)
+brew "rsync"
+brew "unzip"
+brew "p7zip"
+brew "curl"
+brew "wget"
+brew "less"
+brew "nano"
+brew "vim"
 brew "zsh"
-# Infrastructure-as-code CLI
-brew "hashicorp/tap/terraform"
-# Local LLM server on Metal with DFlash2 speculative decoding (Qwen4, Inkling 2 Mini)
+brew "bash"
+brew "file-formula"
+brew "diffutils"
+brew "gzip"
+brew "rename"
+brew "tree"
+brew "parallel"
+brew "git-delta"
+brew "git-lfs"
+brew "git-filter-repo"
+brew "shellcheck"
+brew "betterleaks"
+
+# Shell
+brew "antidote"
+brew "starship"
+brew "atuin"
+brew "fzf"
+brew "zoxide"
+brew "eza"
+brew "bat"
+brew "fd"
+brew "bfs"
+brew "ripgrep"
+brew "ugrep"
+brew "jaq"
+brew "xh"
+
+# GNU tools
+brew "coreutils"
+brew "findutils"
+brew "gnu-sed"
+brew "gnu-tar"
+brew "gnu-which"
+brew "gawk"
+brew "grep"
+brew "watch"
+
+# Streaming, media and Luanti VPN
+brew "ffmpeg"
+brew "wireguard-tools"
+
+# Optional: remove this block when local model testing ends.
+tap "incoai/tap"
+brew "just"
+brew "jq"
+brew "hf"
 brew "incoai/tap/splash"
+
 cask "adguard"
-cask "azure-cli"
 cask "chatgpt"
 cask "claude"
 cask "elgato-wave-link"
@@ -156,12 +90,10 @@ cask "microsoft-excel"
 cask "microsoft-powerpoint"
 cask "microsoft-teams"
 cask "microsoft-word"
-cask "orbstack"
 cask "slack"
 cask "t3-code"
 cask "whatsapp"
 cask "yubico-authenticator"
 cask "zed"
 cask "zoom"
-mas "Amphetamine", id: 937984704
 mas "Moom Classic", id: 419330170

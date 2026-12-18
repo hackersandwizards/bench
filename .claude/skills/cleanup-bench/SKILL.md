@@ -1,7 +1,7 @@
 ---
 name: cleanup-bench
 description: >-
-  Weekly deep clean of this machine, a Mac with mole, Docker and Time Machine, Linux with Docker:
+  Deep clean on demand on a Mac with mole and Time Machine, weekly on Linux with Docker:
   deletes what Benedikt has cleared and asks
   about anything new, for "weekly cleanup", "deep clean", "mo clean", "mo purge",
   "free disk space", "what can I delete".
@@ -20,7 +20,7 @@ do not exist there, and its disk has room for the agent histories.
 ## 1. Guard
 
 `~/.config/mole/whitelist` replaces mole's built-in defaults once it exists, and both `mo clean`
-and `mo purge` honour it. Skip steps 2 and 3 and report the gap unless it holds every line below:
+and `mo purge` honour it. Skip step 2 and report the gap unless it holds every line below:
 
 | Line | Protects |
 |---|---|
@@ -37,13 +37,10 @@ Record the free space from `df -h /`.
 
 `mo clean`, then `mo purge --yes`. Keep the `Tracked cleanup` and `Would free` or freed lines.
 
-## 3. Docker
+## 3. Docker (Linux only)
 
-If `docker info` fails, the Docker daemon (OrbStack on a Mac) is not running: skip this step and say so.
-
-`docker builder prune -af`, `docker image prune -af` and `docker volume prune -af`. Before the
-last one, record the names of `docker volume ls -qf dangling=true`. On Linux, only the first two:
-Compose volumes there hold project databases.
+If `docker info` fails, skip this step and say so. Otherwise run `docker builder prune -af`
+and `docker image prune -af`. Keep volumes: they hold project databases.
 
 ## 4. Shell check
 
@@ -91,12 +88,12 @@ Record both again.
 ## 8. Report
 
 - free space before and after
-- Docker's reclaimed space, verbatim
+- on Linux, Docker's reclaimed space, verbatim
 - each version removed in step 5, and on a Mac each kept with the repo that pins it
 - the shell check result
 - on a Mac: step 7's snapshot count and free space before and after or that it was skipped, and
   that the snapshots kept hold deleted space until macOS expires them after 24 hours; the mole
-  lines verbatim; the removed volumes by name; per store in step 6, the count and size deleted;
+  lines verbatim; per store in step 6, the count and size deleted;
   the Trash with its size, for Benedikt to empty in Finder
 - on Linux, the orphaned packages from step 5
 - as a question, anything `mo clean` lists under `Large files` beyond Mail data, Time Machine

@@ -455,14 +455,11 @@ rm -rf "$tdir"
 
 step "parse_* (docs/ snapshot parsers)"
 fix=$(mktemp)
-printf 'requests==2.31.0\nurllib3==2.0.0\n' > "$fix"
-assert_eq "parse_pip: name before ==" "requests
-urllib3" "$(parse_pip "$fix")"
 printf '/usr/local/lib\n├── npm@10.2.0\n├── typescript@5.3.3\n└── @angular/cli@17.0.0\n' > "$fix"
 assert_eq "parse_node: strip version, drop npm, keep scope" "typescript
 @angular/cli" "$(parse_node "$fix")"
 # Line 4 is the post-replay shape: dockutil-written entries list a plain path
-# (no file:// URL, no %XX). Line 5 is the bench-export shape: $HOME normalized
+# (no file:// URL, no %XX). Line 5 is the snapshot shape: $HOME normalized
 # to a token so the snapshot replays for any user.
 # shellcheck disable=SC2016  # single quotes keep $HOME a literal token, as in real snapshots
 printf 'Slack\tfile:///Applications/Slack.app/\tpersistentApps\t/U/dock.plist\tcom.tinyspeck.slackmacgap
@@ -509,24 +506,6 @@ assert_eq "a failed host call hands the URL back" \
   "https://github.com/org/y.git" "$(canonical_url https://github.com/org/y.git)"
 unset -f gh
 
-step "repos_repoint()"
-printf '# keep me\ndev/x/y https://github.com/org/y.git\nopt/z https://gitlab.com/org/z.git\n' > "$fix"
-assert_ok "repoints the matching entry" \
-  repos_repoint "$fix" dev/x/y https://github.com/org/y.git dev/a/y https://github.com/org/renamed.git
-assert_eq "rewrites that line only, comment and neighbour intact" "# keep me
-dev/a/y https://github.com/org/renamed.git
-opt/z https://gitlab.com/org/z.git" "$(cat "$fix")"
-assert_fail "no matching entry is non-zero" \
-  repos_repoint "$fix" dev/nope https://github.com/org/nope.git dev/a https://github.com/org/a.git
-assert_eq "and leaves the file untouched" "# keep me
-dev/a/y https://github.com/org/renamed.git
-opt/z https://gitlab.com/org/z.git" "$(cat "$fix")"
-# The target alone must not match: two entries can share a URL under different
-# paths while a reorg is half-done, and rewriting the wrong one is silent.
-assert_fail "target without its URL does not match" \
-  repos_repoint "$fix" opt/z https://github.com/org/y.git opt/q https://github.com/org/y.git
-assert_fail "a new target with a space is refused, parse_repos would drop it" \
-  repos_repoint "$fix" opt/z https://gitlab.com/org/z.git "opt/z z" https://gitlab.com/org/z.git
 # shellcheck disable=SC2016  # single quotes keep $HOME a literal token, as in real snapshots
 printf 'Applications -> file:///Applications/\nDownloads -> file://$HOME/Library/Mobile%%20Documents/com~apple~CloudDocs/Downloads/\niCloud -> x-apple-finder:icloud\n' > "$fix"
 assert_eq "parse_sidebar: name+url TSV, \$HOME expanded, built-ins dropped" "Applications	file:///Applications/
@@ -556,13 +535,6 @@ assert_fail "apply_dock refuses an empty snapshot"    apply_dock ""
 assert_fail "apply_sidebar refuses an empty snapshot" apply_sidebar ""
 assert_eq "and calls neither dockutil, mysides nor killall" "" "$(cat "$calls")"
 unset -f dockutil mysides killall; rm -f "$calls"
-
-step "clone_repos target validation"
-fix=$(mktemp)
-printf '/abs https://example.invalid/a.git\ndev/../up https://example.invalid/b.git\n.config/c https://example.invalid/c.git\n' > "$fix"
-assert_eq "rejects absolute, dot-dot and non-~/dev, non-~/opt targets (no clone attempted)" \
-  "3" "$(clone_repos "$fix" 2>&1 | grep -c refusing)"
-rm -f "$fix"
 
 step "brew bottle-support guard"
 # Shim `brew --repository` at a fixture Homebrew checkout and `sw_vers` at a
@@ -712,24 +684,46 @@ assert_eq "a second run skips the installed Chrome package" installed \
   "$(chrome_install >/dev/null 2>&1 && cat "$tdir/installed")"
 rm -rf "$tdir"
 
-step "Thin Mac profile"
-thin_brew="$REPO_ROOT/macos/Brewfile.thin"
-assert_eq "thin keeps exactly the shell, media, VPN, hook and model tools" \
+step "Mac client packages"
+brewfile="$REPO_ROOT/macos/Brewfile"
+assert_eq "client keeps exactly the shell, media, VPN, hook and model tools" \
   "$(printf '%s\n' git stow mise mas dockutil duti mole ykman rsync unzip p7zip curl wget less nano vim \
     zsh bash file-formula diffutils gzip rename tree parallel git-delta git-lfs git-filter-repo shellcheck \
     betterleaks antidote starship atuin fzf zoxide eza bat fd bfs ripgrep ugrep jaq xh coreutils findutils \
     gnu-sed gnu-tar gnu-which gawk grep watch ffmpeg wireguard-tools just jq hf incoai/tap/splash | sort)" \
-  "$(awk -F'"' '/^brew / {print $2}' "$thin_brew" | sort)"
-assert_eq "thin keeps all desktop casks except OrbStack and Azure, only Moom and the model tap" \
-  "$( { grep '^cask "font-' "$REPO_ROOT/macos/Brewfile"
+  "$(awk -F'"' '/^brew / {print $2}' "$brewfile" | sort)"
+assert_eq "client keeps all desktop casks except OrbStack and Azure, only Moom and the model tap" \
+  "$( { printf 'cask "font-%s"\n' fira-sans input jetbrains-mono martian-mono meslo-for-powerline monoid \
+         montserrat noto-sans roboto rubik sf-mono sf-pro space-mono
        printf 'cask "%s"\n' adguard chatgpt claude elgato-wave-link fathom ghostty google-chrome luanti \
          microsoft-excel microsoft-powerpoint microsoft-teams microsoft-word slack t3-code whatsapp yubico-authenticator zed zoom
        printf '%s\n' 'mas "Moom Classic", id: 419330170' 'tap "incoai/tap"'
      } | sort)" \
-  "$(grep -E '^(cask|mas|tap) ' "$thin_brew" | sort)"
-assert_eq "all 13 font casks" 13 "$(grep -c '^cask "font-' "$thin_brew")"
-assert_eq "Zed and Luanti" 2 "$(grep -Ec '^cask "(zed|luanti)"' "$thin_brew")"
-assert_ok "profile is local to this checkout" git -C "$REPO_ROOT" check-ignore -q .bench-profile
+  "$(grep -E '^(cask|mas|tap) ' "$brewfile" | sort)"
+
+step "Shared mise core and platform additions"
+assert_ok "shared runtimes and settings, no overrides, complete client and workstation tools" python3 - "$REPO_ROOT" <<'PY'
+import sys, tomllib
+from pathlib import Path
+root = Path(sys.argv[1])
+core = tomllib.loads((root / "home/.config/mise/config.toml").read_text())
+assert core["tools"] == dict.fromkeys(["bun", "node", "uv"], "latest")
+assert core["settings"]["minimum_release_age"] == "0"
+assert core["settings"]["idiomatic_version_file_enable_tools"] == ["ruby", "node", "java"]
+assert core["settings"]["github"]["credential_command"] == 'gh auth token --hostname "$MISE_CREDENTIAL_HOST"'
+def tools(platform):
+    return tomllib.loads((root / platform / "home/.config/mise/conf.d/platform-tools.toml").read_text())["tools"]
+assert tools("macos") == {
+    "pypi:claude-swap": {"version": "latest", "with": ["rumps"]},
+    "pypi:yt-dlp": "latest", "pypi:mtplx": {"version": "latest", "extras": "server"},
+}
+assert tools("linux") == {
+    **dict.fromkeys(["npm:npm", "ruff", "pypi:claude-swap", "jaq", "xh", "pandoc",
+                     "shellcheck", "betterleaks", "terraform"], "latest"),
+    "ruby": "4", "pypi:scrapling": {"version": "latest", "extras": "shell"},
+}
+PY
+step "Mac client install, doctor, export and update"
 
 tdir=$(mktemp -d)
 fixture_lib "$tdir/repo"
@@ -739,7 +733,9 @@ cp "$REPO_ROOT/macos/"{install.sh,doctor.sh,Brewfile} "$tdir/repo/macos/"
 mkdir -p "$tdir/repo/home/.config/mise"
 cp "$REPO_ROOT/home/.config/mise/"{config,miserc}.toml "$tdir/repo/home/.config/mise/"
 cp -R "$REPO_ROOT/macos/home" "$tdir/repo/macos/"
-cp -R "$thin_brew" "$REPO_ROOT/macos/thin" "$tdir/repo/macos/"
+cp "$REPO_ROOT/docs/buns.txt" "$tdir/repo/docs/"
+printf 'Dock\t/missing\n' > "$tdir/repo/docs/dock.txt"
+echo '# fixture' > "$tdir/repo/docs/repos.txt"
 mac_fixture() {
   env -i HOME="$tdir/home" SHELL=/bin/zsh PATH="$tdir/stub:$PATH" \
     bash -c 'OSTYPE=darwin; . "$0" "$@"' "$tdir/repo/$1" "${@:2}" </dev/null 2>&1
@@ -757,7 +753,7 @@ cat > "$tdir/stub/tool" <<'SH'
 #!/bin/sh
 echo "${0##*/} $*" >> "$HOME/calls"
 case "${0##*/} $*" in
-  'brew leaves') echo stow; echo gh ;;
+  'brew leaves') echo stow; echo incoai/tap/splash; [ ! -f "$HOME/brew-fail" ] || exit 1; echo gh ;;
   'brew list --cask') echo zed; echo orbstack ;;
   'dockutil --list') printf 'item\t/fixture\n' ;;
   'node '*|'sudo '*|'brew --cache '*) exit 1 ;;
@@ -765,74 +761,78 @@ case "${0##*/} $*" in
 esac
 SH
 chmod +x "$tdir/stub/tool"
-for tool in brew sudo pmset curl gh glab claude agy codex pi t3 gws bun npm pip python3 mise zsh defaults dockutil mysides \
-    cswap yt-dlp uv node chrome-devtools-mcp mcp-remote; do
+for tool in brew sudo pmset launchctl curl gh glab claude agy codex pi t3 gws bun npm pip python3 mise zsh defaults dockutil mysides \
+    cswap yt-dlp mtplx uv node chrome-devtools-mcp mcp-remote; do
   ln -s tool "$tdir/stub/$tool"
 done
 ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/stub/jaq"
 cp "$tdir/stub/tool" "$tdir/repo/bin/safari-favorites"
-out=$(mac_fixture bin/bench-export)
-assert_ok "no profile uses the full Brewfile and exports snapshots" \
-  bash -c 'grep -q "in sync" <<<"$1" && grep -qx gh "$2"' _ "$out" "$tdir/repo/docs/brew-leaves.txt"
-for snap in brews brew-leaves brew-taps buns npms pip repos; do echo original > "$tdir/repo/docs/$snap.txt"; done
 cp -R "$tdir/repo/docs" "$tdir/before"
-: > "$tdir/home/calls"
-out=$(mac_fixture macos/install.sh --profile thin)
-assert_eq "installer persists thin" thin "$(cat "$tdir/repo/.bench-profile" 2>/dev/null)"
-assert_ok "installer bundles the thin file" grep -qxF "brew bundle --file=$tdir/repo/macos/Brewfile.thin" "$tdir/home/calls"
+out=$(mac_fixture macos/install.sh)
+assert_ok "installer bundles the client Brewfile" grep -qxF "brew bundle --file=$tdir/repo/macos/Brewfile" "$tdir/home/calls"
 assert_fail "no Git host logins, default clone prompt or schedule probe" \
   grep -E 'auth login|default repos cloned|Cannot check T3|run install.sh to start schedule setup' <<<"$out"
 assert_eq "only the five Bun globals" \
   "$(printf '%s\n' @earendil-works/pi-coding-agent @googleworkspace/cli @openai/codex chrome-devtools-mcp mcp-remote | sort)" \
   "$(awk '/^bun add -g / {print $NF}' "$tdir/home/calls" | sort)"
-assert_fail "no clone prompt, full tap, login, pip, npm, sleep or T3 commands" \
-  grep -E '^(ask .*clone|brew trust --tap hashicorp|gh |glab |pip |npm |pmset |t3 )' "$tdir/home/calls"
-assert_fail "invalid selection stops the installer" mac_fixture macos/install.sh --profile typo
-assert_eq "failed selection leaves thin active" thin "$(cat "$tdir/repo/.bench-profile")"
+assert_fail "no clone prompt, Terraform tap, login, pip, npm, sleep or T3 commands" \
+  grep -E '^(ask .*clone|brew trust --tap hashicorp|gh |glab |pip |npm |pmset |launchctl |t3 )' "$tdir/home/calls"
+assert_fail "installer rejects unknown arguments" mac_fixture macos/install.sh --unknown
+echo local > "$tdir/home/.vimrc"
+echo baseline > "$tdir/repo/home/.vimrc"
+env -i HOME="$tdir/home" PATH="$PATH" git -C "$tdir/repo" add -- home/.vimrc
 out=$(mac_fixture bin/bench-export)
-assert_eq "export names both full-only packages as drift, not thin packages" $'gh\norbstack' \
-  "$(awk '/^    (gh|orbstack|stow|zed)$/ {print $1}' <<<"$out")"
-assert_ok "thin export never changes shared snapshots" diff -r "$tdir/before" "$tdir/repo/docs"
-assert_fail "thin export never scans for moved repos" grep -F 'docs/repos.txt (paths' <<<"$out"
+assert_eq "export never copies a local dotfile into the public repo" baseline "$(<"$tdir/repo/home/.vimrc")"
+mv "$tdir/home/.vimrc" "$tdir/local-vimrc"
+assert_eq "export names undeclared leaves and casks, not declared or tapped packages" $'gh\norbstack' \
+  "$(awk '/^    / {print $1}' <<<"$out")"
+touch "$tdir/home/brew-fail"
+out=$(mac_fixture bin/bench-export)
+assert_ok "a partial brew inventory warns instead of reporting drift" grep -F 'drift not checked' <<<"$out"
+assert_fail "a failed brew leaves cannot report a match" grep -E 'in sync|^    orbstack' <<<"$out"
+assert_ok "export never changes shared snapshots" diff -r "$tdir/before" "$tdir/repo/docs"
+assert_fail "export never scans for moved repos" grep -F 'docs/repos.txt (paths' <<<"$out"
 mkdir -p "$tdir/home/.t3"
 touch "$tdir/home/.t3/service.env"
 out=$(mac_fixture bin/bench-doctor)
-assert_ok "thin doctor still detects Dock drift" grep -F 'Dock drifted' <<<"$out"
+assert_ok "client doctor still detects Dock drift" grep -F 'Dock drifted' <<<"$out"
 assert_fail "no T3 service check or suggestion to export the Dock" grep -E 'service.env|bench-export to keep' <<<"$out"
-assert_ok "doctor checks the thin bundle" grep -qxF "brew bundle check --file=$tdir/repo/macos/Brewfile.thin" "$tdir/home/calls"
-assert_fail "doctor skips workstation checks" grep -Ei 'T3 maintenance|default repos|orbstack| (gh|glab|pip)( |$)|T3 Connect|not to this repo' <<<"$out"
-for tool in Claude Codex 'pi (anthropic)' agy cswap gws chrome-devtools-mcp mcp-remote; do
+assert_ok "doctor checks the client bundle" grep -qxF "brew bundle check --file=$tdir/repo/macos/Brewfile" "$tdir/home/calls"
+assert_fail "doctor skips workstation checks" grep -Ei 'T3 maintenance|default repos|orbstack|docker|ruby|scrapling|terraform|ruff| (gh|glab|pip)( |$)|T3 Connect|not to this repo' <<<"$out"
+for tool in Claude Codex 'pi (anthropic)' agy gws; do
   assert_ok "doctor checks $tool" grep -qF " $tool" <<<"$out"
+done
+for tool in bun node uv cswap yt-dlp mtplx chrome-devtools-mcp mcp-remote; do
+  assert_ok "client doctor finds $tool" grep -Fx $'\033[32m✓\033[0m '"$tool" <<<"$out"
 done
 : > "$tdir/home/calls"
 mkdir -p "$tdir/home/.bun/install/global"
 echo '{"dependencies":{"mcp-remote":"1","@openai/codex":"1","node-gyp":"1","@shopify/cli":"1"}}' > "$tdir/home/.bun/install/global/package.json"
 mac_fixture bin/bench-update >/dev/null
-assert_eq "only installed thin globals are upgraded" 'bun add -g --exact @openai/codex@latest mcp-remote@latest' \
+assert_eq "only installed shared globals are upgraded" 'bun add -g --exact @openai/codex@latest mcp-remote@latest' \
   "$(grep '^bun add' "$tdir/home/calls")"
-assert_ok "update keeps the thin mise tools" python3 - "$tdir/home/.config/mise" <<'PY'
-import sys, tomllib
-from pathlib import Path
-root = Path(sys.argv[1])
-tools = {}
-for path in [root / "config.toml", *root.glob("conf.d/*.toml")]:
-    tools.update(tomllib.loads(path.read_text())["tools"])
-assert tools == {"node": "latest", "bun": "latest", "uv": "latest", "pypi:yt-dlp": "latest",
-                 "pypi:claude-swap": {"version": "latest", "with": ["rumps"]}}
-PY
+assert_ok "client links the shared mise core and its own additions" test \
+  "$tdir/home/.config/mise/config.toml" -ef "$tdir/repo/home/.config/mise/config.toml" -a \
+  "$tdir/home/.config/mise/conf.d/platform-tools.toml" -ef "$tdir/repo/macos/home/.config/mise/conf.d/platform-tools.toml"
 assert_ok "update reaches mise after a clean restow" grep -qx 'mise upgrade --prune' "$tdir/home/calls"
 assert_fail "no missing Git helpers or pip upgrades" grep -E 'gh auth|glab auth|^pip ' "$tdir/home/.gitconfig.platform" "$tdir/home/calls"
-out=$(mac_fixture macos/install.sh --profile full)
-assert_ok "switching back restores the full mise config" test "$tdir/home/.config/mise/config.toml" -ef "$tdir/repo/home/.config/mise/config.toml"
-assert_ok "full installs check schedules again" grep -q 'Cannot check T3 maintenance schedules' <<<"$out"
-mac_fixture macos/install.sh --profile thin >/dev/null
-assert_ok "switching from full replaces both mise files" test \
-  "$tdir/home/.config/mise/config.toml" -ef "$tdir/repo/macos/thin/home/.config/mise/config.toml" -a \
-  "$tdir/home/.config/mise/conf.d/platform-tools.toml" -ef "$tdir/repo/macos/thin/home/.config/mise/conf.d/platform-tools.toml"
-echo typo > "$tdir/repo/.bench-profile"
-assert_fail "bad profile cannot fall back to full export" mac_fixture bin/bench-export
-assert_ok "invalid profile also leaves snapshots intact" diff -r "$tdir/before" "$tdir/repo/docs"
+out=$(env -i HOME="$tdir/home" PATH="$tdir/stub:$PATH" bash -c 'OSTYPE=linux; . "$0"' "$tdir/repo/bin/bench-doctor" 2>&1)
+assert_ok "Linux doctor checks T3 maintenance schedules" grep -F 'Cannot check T3 maintenance schedules' <<<"$out"
+assert_ok "Linux doctor checks default checkouts" grep -F 'Default repos' <<<"$out"
+assert_fail "Linux doctor skips the client bundle" grep -F 'Brewfile' <<<"$out"
 unset -f mac_fixture
+rm -rf "$tdir"
+
+step "Client pre-push without global Ruff"
+tdir=$(mktemp -d)
+mkdir -p "$tdir/bin"
+printf '#!/bin/sh\nexit 0\n' > "$tdir/bin/bench-test"
+printf '#!/bin/sh\nprintf "source.py\\\\0"\n' > "$tdir/bin/git"
+printf '#!/bin/sh\necho "$*"\n' > "$tdir/bin/uvx"
+chmod +x "$tdir/bin/"{bench-test,git,uvx}
+ln -s "$(command -v xargs)" "$tdir/bin/xargs"
+out=$(cd "$tdir" && PATH="$tdir/bin" /bin/bash -c 'OSTYPE=darwin; . "$0"' "$REPO_ROOT/.githooks/pre-push" 2>&1)
+assert_eq "uvx runs both Ruff checks on the client" 2 "$(grep -c '^ruff check -- source.py$' <<<"$out")"
 rm -rf "$tdir"
 
 step "install.sh istep self-count"
@@ -1091,70 +1091,6 @@ assert_eq "CalCopy removes its launch logs" '' "$(find "$tdir/tmp" -type f)"
 unset -f fixture_calcopy
 rm -rf "$tdir"
 
-step "bench-export dumpers fail with their producer"
-# A dumper is a pipeline into sed. Without pipefail sed's exit 0 hides a failed
-# dockutil or mysides, and dump_to overwrites the snapshot with nothing.
-tdir=$(mktemp -d)
-printf '#!/bin/sh\nexit 1\n' > "$tdir/dockutil"; chmod +x "$tdir/dockutil"
-assert_fail "dock_dump exits non-zero when dockutil fails" \
-  env PATH="$tdir:$PATH" bash -c "$(grep -E '^dock_dump\(\)' "$REPO_ROOT/bin/bench-export"); dock_dump"
-printf '#!/bin/sh\necho Finder\n' > "$tdir/dockutil"
-assert_ok "and succeeds when dockutil answers" \
-  env PATH="$tdir:$PATH" bash -c "$(grep -E '^dock_dump\(\)' "$REPO_ROOT/bin/bench-export"); dock_dump"
-# defaults exports a domain without prefs as an empty dict and exits 0.
-moom() { env PATH="$tdir:$PATH" bash -c "$(grep -E '^moom_dump\(\)' "$REPO_ROOT/bin/bench-export"); moom_dump"; }
-printf '#!/bin/sh\nprintf "<plist version=\\"1.0\\">\\n<dict/>\\n</plist>\\n"\n' > "$tdir/defaults"; chmod +x "$tdir/defaults"
-assert_fail "moom_dump refuses an empty Moom domain" moom
-printf '#!/bin/sh\ncat "%s"\n' "$REPO_ROOT/docs/moom.plist" > "$tdir/defaults"
-assert_eq "moom_dump passes a real export through unchanged" "$(cat "$REPO_ROOT/docs/moom.plist")" "$(moom)"
-unset -f moom
-rm -rf "$tdir"
-
-step "bench-export Brewfile drift"
-# A cask installed by hand reaches no record unless the drift check names it.
-tdir=$(mktemp -d)
-# shellcheck disable=SC2016  # literal $ in shim text
-printf '#!/bin/sh\ncase "$1 $2" in\n  "leaves ") echo stow; exit ${LEAVESFAIL:-0} ;;\n  "list --cask") printf "zed\\nslack\\nzzz-extra\\n" ;;\nesac\n' > "$tdir/brew"; chmod +x "$tdir/brew"
-drift() { LEAVESFAIL="$1" PATH="$tdir:$PATH" bash -c ". '$REPO_ROOT/bin/_lib.sh'; . '$REPO_ROOT/macos/lib.sh'; $(sed -n '/^leaves=""$/,/^fi$/p' "$REPO_ROOT/bin/bench-export"); echo \"leaves=[\$leaves]\"" 2>&1; }
-out=$(drift 0)
-assert_eq "names an installed cask the Brewfile lacks, and only that one" "1 0 0" \
-  "$(grep -c 'zzz-extra' <<<"$out") $(grep -cE '^ +(zed|slack|stow)$' <<<"$out") $(grep -c 'in sync' <<<"$out")"
-# A failing brew leaves can print part of its list; that part must never reach the snapshot.
-assert_ok "a failed brew leaves leaves nothing to snapshot" grep -qx 'leaves=\[\]' <<<"$(drift 1)"
-unset -f drift
-rm -rf "$tdir"
-
-step "bench-update pip steps fail with pip or its index"
-# A failed pip list prints nothing and xargs -r exits 0 on an empty list: without pipefail the step reads as ok.
-tdir=$(mktemp -d)
-# shellcheck disable=SC2016  # literal $ in shim text
-printf '#!/bin/sh\ncase "$*" in *outdated*) [ -n "$PIPFAIL" ] && exit 1; echo "[]" ;; index*) exit 1 ;; *) echo "$*" >> "%s/installs" ;; esac\n' "$tdir" > "$tdir/pip"; chmod +x "$tdir/pip"
-# shellcheck disable=SC2329  # called through assert_ok and assert_fail
-# _lib.sh puts Homebrew's Python first, so the shim goes on PATH after it.
-pipstep() { PIPFAIL="$1" bash -c ". '$REPO_ROOT/bin/_lib.sh'; PATH='$tdir':\$PATH; $(sed -n '/^_pip_global_upgrade()/,/^}/p;/^_pip_user_upgrade()/,/^}/p' "$REPO_ROOT/bin/bench-update")
-  pip_managed_names() { echo requests; }; $2"; }
-assert_fail "global step fails when pip fails" pipstep 1 _pip_global_upgrade
-assert_fail "user step fails when pip fails" pipstep 1 _pip_user_upgrade
-assert_ok "global step passes when nothing is outdated" pipstep "" _pip_global_upgrade
-assert_ok "user step passes when nothing is outdated" pipstep "" _pip_user_upgrade
-assert_fail "and installs nothing" test -e "$tdir/installs"
-# pip list --outdated answers [] with exit 0 offline; the index probe is what fails.
-out=$(PIPFAIL="" bash -c ". '$REPO_ROOT/bin/_lib.sh'; PATH='$tdir':\$PATH; $(sed -n '/^  if ! have pip || ! have jaq/,/^  fi$/p' "$REPO_ROOT/bin/bench-update")" 2>&1)
-assert_ok "an unreachable index is a warning, not ok" grep -q 'index unreachable' <<<"$out"
-unset -f pipstep; rm -rf "$tdir"
-
-step "bench-export home/ sync"
-# A real ~/.ssh/config can name client hosts, which no secret scan flags.
-tdir=$(mktemp -d)
-mkdir -p "$tdir/home/.ssh" "$tdir/repo-home"
-echo 'Host client-box' > "$tdir/home/.ssh/config"; echo 'set number' > "$tdir/home/.vimrc"
-out=$(HOME="$tdir/home" bash -c ". '$REPO_ROOT/bin/_lib.sh'; HOME_DIR='$tdir/repo-home'
-  $(sed -n '/^step "home\/ sync/,/^done /p' "$REPO_ROOT/bin/bench-export")" 2>&1)
-assert_ok "a real dotfile is copied back" test -f "$tdir/repo-home/.vimrc"
-assert_fail "a real ~/.ssh/config is not" test -e "$tdir/repo-home/.ssh/config"
-assert_ok "and is named instead" grep -q '\.ssh/config: .*not copied' <<<"$out"
-rm -rf "$tdir"
-
 step "find_clone sees clones inside ignored directories"
 tdir=$(mktemp -d)
 git init -q "$tdir/dev/parent" && printf 'child/\n' > "$tdir/dev/parent/.gitignore"
@@ -1162,25 +1098,6 @@ git init -q "$tdir/dev/parent/child"
 git -C "$tdir/dev/parent/child" remote add origin https://github.com/example/child.git
 assert_eq "finds a clone its parent repo ignores" "dev/parent/child" \
   "$(HOME="$tdir" find_clone https://github.com/example/child.git retried)"
-rm -rf "$tdir"
-
-step "bench-export names repos.txt entries without a clone"
-# The block is run alone with HOME and DOCS at a fixture. example.invalid keeps
-# canonical_url offline, so an unlocated entry stays unlocated.
-tdir=$(mktemp -d)
-git init -q "$tdir/dev/here"
-printf 'dev/here https://example.invalid/here.git\n' > "$tdir/repos.txt"
-repos_block() {
-  HOME="$tdir" DOCS="$tdir" bash -c ". '$REPO_ROOT/bin/_lib.sh'; $(sed -n '/^step "docs\/repos.txt/,/^fi$/p' "$REPO_ROOT/bin/bench-export")" 2>&1
-}
-out=$(repos_block)
-assert_eq "all cloned: success line" "1" "$(grep -c 'every entry points at its clone' <<<"$out")"
-printf 'dev/gone https://example.invalid/gone.git\n' >> "$tdir/repos.txt"
-out=$(repos_block)
-assert_eq "unlocated entry: no success line" "0" "$(grep -c 'every entry points at its clone' <<<"$out")"
-assert_eq "unlocated entry: warned by name" "1" "$(grep -c 'dev/gone (https://example.invalid/gone.git)' <<<"$out")"
-assert_eq "entries left as they were" $'dev/here https://example.invalid/here.git\ndev/gone https://example.invalid/gone.git' "$(<"$tdir/repos.txt")"
-unset -f repos_block
 rm -rf "$tdir"
 
 step "GitHub CLI authentication in a headless shell"
@@ -1713,7 +1630,7 @@ tdir=$(mktemp -d)
 mkdir -p "$tdir/.t3" "$tdir/.codex"
 node_dir=$(dirname "$(node -p 'process.execPath')")
 doctor_caches() {
-  HOME="$tdir" PATH="$node_dir:$PATH" bash -c ". '$REPO_ROOT/bin/_lib.sh'
+  HOME="$tdir" PATH="$node_dir:$PATH" bash -c "OSTYPE=linux; . '$REPO_ROOT/bin/_lib.sh'
     $(sed -n '/^check_runtime_caches()/,/^}/p' "$REPO_ROOT/bin/bench-doctor")
     check_runtime_caches" 2>&1
 }
@@ -1767,7 +1684,7 @@ printf '#!/bin/sh\necho '\''{"authenticated":true,"linked":true}'\''\n' > "$tdir
 chmod +x "$tdir/bin/gh" "$tdir/bin/glab" "$tdir/bin/gws" "$tdir/bin/t3"
 ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/bin/jaq"
 out=$(HOME="$tdir/home" bash -c "
-  . '$REPO_ROOT/bin/_lib.sh'
+  OSTYPE=linux; . '$REPO_ROOT/bin/_lib.sh'
   export PATH='$tdir/bin'
   $(awk '/^echo "=== (Git auth|Logins) ==="/ { show=1 } show && /^echo "=== Startup ==="/ { exit } show' "$REPO_ROOT/bin/bench-doctor")")
 assert_eq "doctor reports a standing login without showing status output" $'\033[32m✓\033[0m gh signed in' \
@@ -1836,7 +1753,6 @@ if [[ $OSTYPE == linux* ]]; then
   tdir=$(mktemp -d)
   fixture_lib "$tdir/repo"
   cp "$REPO_ROOT/bin/bench-"{clean,export,update} "$tdir/repo/bin/"
-  echo thin > "$tdir/repo/.bench-profile"  # Linux ignores the Mac selection.
   mkdir -p "$tdir/home" "$tdir/stub"
   cat > "$tdir/stub/tool" <<'SH'
 #!/bin/sh
@@ -2197,9 +2113,11 @@ fi
 rm -rf "$tdir"; unset -f bpx
 
 step "README App Store checklist"
-assert_eq "the README names the Brewfile App Store apps" \
-  "$(awk -F '"' '/^mas "/ { printf "%s%s", sep, $2; sep = " and " }' "$REPO_ROOT/macos/Brewfile")" \
-  "$(sed -n "s/^.*skips the \`mas\` apps (\(.*\))\.$/\1/p" "$REPO_ROOT/README.md")"
+assert_eq "only Moom Classic comes from the App Store" "Moom Classic" \
+  "$(awk -F '"' '/^mas "/ {print $2}' "$REPO_ROOT/macos/Brewfile")"
+assert_eq "the README names the Brewfile App Store app" \
+  "$(awk -F '"' '/^mas "/ {print $2}' "$REPO_ROOT/macos/Brewfile")" \
+  "$(sed -n 's/^.*App Store to install \(.*\) with .*\.$/\1/p' "$REPO_ROOT/README.md")"
 
 step "chrome-devtools launcher hands the server only a build in the cache"
 # Offline: a stub @puppeteer/browsers installs a fake build, a stub `bun x` target prints the

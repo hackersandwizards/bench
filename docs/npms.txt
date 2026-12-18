@@ -1,3 +1,0 @@
-/opt/homebrew/lib
-`-- npm@11.20.0
-

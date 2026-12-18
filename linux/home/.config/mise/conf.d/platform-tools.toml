@@ -1,4 +1,8 @@
 [tools]
+ruby = "4"
+"npm:npm" = "latest"
+ruff = "latest"
+"pypi:scrapling" = { version = "latest", extras = "shell" }
 "pypi:claude-swap" = "latest"
 jaq = "latest"
 xh = "latest"

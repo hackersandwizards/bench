@@ -1,18 +1,18 @@
 # shellcheck shell=bash
-check_thin_mac() {
+check_mac_client() {
   echo
-  echo "=== Thin Mac ==="
+  echo "=== Mac client ==="
   local cmd
-  for cmd in bun node uv cswap yt-dlp pi codex gws chrome-devtools-mcp mcp-remote; do
+  for cmd in yt-dlp mtplx; do
     check "$cmd" command -v "$cmd"
   done
   if ! have brew; then
     warn "Homebrew missing — run ./install.sh"
   elif brew_ready; then
-    if brew bundle check --file="$(mac_brewfile)"; then
-      ok "Brewfile.thin satisfied"
+    if brew bundle check --file="$BENCH_BREWFILE"; then
+      ok "Brewfile satisfied"
     else
-      warn "Brewfile.thin check failed — run ./install.sh"
+      warn "Brewfile check failed — run ./install.sh"
     fi
   fi
 }
@@ -43,8 +43,6 @@ check_mac_desktop() {
 }
 
 check_mac_defaults() {
-  local remedy="bench-export to keep it, install.sh to replay"
-  if [[ $BENCH_PROFILE == thin ]]; then remedy="install.sh to replay"; fi
   echo
   echo "=== Applied outcomes (macos.sh + docs/ snapshots) ==="
   # minimal: one sentinel key stands in for the whole macos.sh run. Tap-to-click
@@ -77,14 +75,14 @@ check_mac_defaults() {
     if [[ "$snap_dock" == "$(current_dock)" ]]; then
       ok "Dock matches docs/dock.txt"
     else
-      warn "Dock drifted from docs/dock.txt — $remedy"
+      warn "Dock drifted from docs/dock.txt — run ./install.sh to replay"
     fi
   fi
   if have mysides && [[ -s "$REPO_ROOT/docs/finder-sidebar.txt" ]]; then
     if [[ "$(parse_sidebar "$REPO_ROOT/docs/finder-sidebar.txt" | sort)" == "$(current_sidebar | sort)" ]]; then
       ok "Finder sidebar matches docs/finder-sidebar.txt"
     else
-      warn "Finder sidebar drifted from docs/finder-sidebar.txt — $remedy"
+      warn "Finder sidebar drifted from docs/finder-sidebar.txt — run ./install.sh to replay"
     fi
   fi
 }

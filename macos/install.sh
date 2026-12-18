@@ -5,9 +5,7 @@ set -u
 # shellcheck source=bin/_lib.sh
 . "$(dirname "$0")/../bin/_lib.sh"
 cd "$REPO_ROOT" || exit 1
-if (( $# )); then save_mac_profile "$@" || exit 1; fi
-mac_profile || exit 1
-BENCH_BREWFILE=$(mac_brewfile)
+if (( $# )); then echo 'Usage: ./install.sh' >&2; exit 1; fi
 
 # Ledger for the end-of-run recap: every warn() also lands here (see _lib.sh).
 # Exported so child scripts' warns (macos.sh) reach it too.
@@ -35,41 +33,7 @@ backup() {
   warn "backed up $target → $bak"
 }
 
-# Install each stdin line as a package: runs `"$@" <fields...>` per line, so a
-# line may carry extra arguments.
-# `< /dev/null` keeps a package manager that reads stdin from draining the loop.
-# On failure the captured output is shown: a fresh-machine install needs the
-# reason (missing toolchain, native-extension build error), not a bare "failed".
-replay_globals() {
-  local label="$1"; shift
-  local -a fields
-  local output
-  while read -r -a fields; do
-    [[ ${#fields[@]} -gt 0 ]] || continue
-    if output=$("$@" "${fields[@]}" < /dev/null 2>&1); then
-      ok "$label: ${fields[*]}"
-    else
-      warn "$label: ${fields[*]} failed"
-      [[ -n "$output" ]] && printf '%s\n' "$output" | tail -n 8 | indent
-    fi
-  done
-}
-
-# parse_* docs/ snapshot parsers live in _lib.sh (sourced above) so they are
-# sourceable and unit-tested by bench-test; replay_ecosystem calls them by name.
-
-#   replay_ecosystem <tool> <docs-basename> <parser-fn> <install-cmd...>
-replay_ecosystem() {
-  local tool="$1" file="$2" parser="$3"; shift 3
-  local doc="$REPO_ROOT/docs/$file"
-  if have "$tool" && [[ -s "$doc" ]]; then
-    "$parser" "$doc" | replay_globals "$tool" "$@"
-  else
-    skip "$tool globals — $tool missing or docs/$file empty"
-  fi
-}
-
-istep "Install Homebrew packages from ${BENCH_BREWFILE##*/}"
+istep "Install Homebrew packages from macos/Brewfile"
 if ! have brew; then
   if ask "Homebrew not installed. Install it now?"; then
     /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
@@ -188,8 +152,9 @@ fi
 istep "Install mise tools"
 if ! have mise; then
   warn "mise not installed — run the Brewfile step first"
-elif [[ $BENCH_PROFILE == thin ]] && ! thin_mise_linked; then
-  warn "Thin mise config not linked — run the Stow step first"
+elif [[ ! $HOME/.config/mise/config.toml -ef $REPO_ROOT/home/.config/mise/config.toml ||
+        ! $HOME/.config/mise/conf.d/platform-tools.toml -ef $REPO_ROOT/macos/home/.config/mise/conf.d/platform-tools.toml ]]; then
+  warn "Shared and client mise configs must be linked — run the Stow step first"
 elif ask "Install the tools in ~/.config/mise/config.toml via mise?"; then
   if mise install; then ok "mise tools installed"; else warn "mise install finished with failures — re-run this step"; fi
 else
@@ -228,43 +193,6 @@ elif ask "Set git identity (user.name/email) in ~/.gitconfig.local?"; then
   write_git_identity
 else
   skip "Skipped — git needs the [user] block in ~/.gitconfig.local"
-fi
-
-# home/.gitconfig routes git credentials through gh and glab: an
-# unauthenticated CLI breaks every HTTPS clone/push.
-istep "GitHub and GitLab CLI logins (gh / glab)"
-if [[ $BENCH_PROFILE == thin ]]; then
-  skip "Thin profile: no Git hosting CLIs"
-else
-  for cli in gh glab; do
-    if ! have "$cli"; then
-      warn "$cli not installed — run the Brewfile step first, then '$cli auth login'"
-    elif "$cli" auth status >/dev/null 2>&1; then
-      ok "$cli already authenticated"
-    elif ask "Run '$cli auth login' now?"; then
-      if "$cli" auth login; then
-        ok "$cli authenticated"
-      else
-        warn "$cli auth login failed — run '$cli auth login' later"
-      fi
-    else
-      skip "Skipped — run '$cli auth login' later"
-    fi
-  done
-fi
-
-# Right after the CLI logins: the https clones ride on gh/glab credentials.
-istep "Clone default repos from docs/repos.txt into ~/dev + ~/opt"
-repos_doc="$REPO_ROOT/docs/repos.txt"
-if [[ $BENCH_PROFILE == thin ]]; then
-  skip "Thin profile: no default checkouts"
-elif [[ ! -s "$repos_doc" ]]; then
-  warn "docs/repos.txt missing/empty — no default repos cloned"
-elif ask "Create ~/dev + ~/opt and clone the missing default repos?"; then
-  mkdir -p "$HOME/dev" "$HOME/opt"
-  clone_repos "$repos_doc"
-else
-  skip "Skipped default repos"
 fi
 
 istep "Activate repo-local git hooks (betterleaks + shellcheck)"
@@ -331,7 +259,7 @@ if [[ -s "$fonts_doc" ]]; then
     ok "all fonts from docs/fonts.txt present"
   fi
 else
-  skip "docs/fonts.txt missing/empty — run bench-export on the old machine"
+  skip "docs/fonts.txt missing/empty — restore it from Git"
 fi
 
 istep "atuin history import"
@@ -421,24 +349,22 @@ else
   skip "Skipped Touch ID for sudo"
 fi
 
-# Replay the package snapshots bench-export writes to docs/ (per-package
-# failure handling lives in replay_globals above).
-istep "Install language-ecosystem global CLIs (npm, bun, pip)"
-if [[ $BENCH_PROFILE == thin ]]; then
-  if ask "Install the five thin profile Bun globals?"; then
-    thin_bun_packages | replay_globals bun bun add -g
-  else
-    skip "Skipped Bun globals"
-  fi
-elif ask "Install npm / bun / pip global CLIs from docs/ snapshots?"; then
-  # The three managers come from brew bundle and mise, not installed here. The
-  # replay only needs them on PATH; _lib.sh puts the mise shims and Homebrew's
-  # Python first.
-  replay_ecosystem npm   npms.txt  parse_node  npm install -g
-  replay_ecosystem bun   buns.txt  parse_node  bun add -g
-  replay_ecosystem pip   pip.txt   parse_pip   pip install
+istep "Install Bun globals"
+if ! have bun; then
+  warn "bun not installed — run the mise step first"
+elif ! packages=$(parse_node "$REPO_ROOT/docs/buns.txt") || [[ -z $packages ]]; then
+  warn "Missing or empty docs/buns.txt — restore it from Git"
+elif ask "Install Bun globals from docs/buns.txt?"; then
+  while IFS= read -r package; do
+    if output=$(bun add -g "$package" </dev/null 2>&1); then
+      ok "bun: $package"
+    else
+      warn "bun: $package failed"
+      printf '%s\n' "$output" | tail -n 8 | indent
+    fi
+  done <<< "$packages"
 else
-  skip "Skipped language-ecosystem globals"
+  skip "Skipped Bun globals"
 fi
 
 # Native installer, not npm/brew: it self-updates in place. Installs to
@@ -481,7 +407,7 @@ fi
 istep "Merge Safari favorites from docs/safari-favorites.txt"
 fav_doc="$REPO_ROOT/docs/safari-favorites.txt"
 if [[ ! -s "$fav_doc" ]]; then
-  skip "docs/safari-favorites.txt missing/empty — run bench-export on the old machine"
+  skip "docs/safari-favorites.txt missing/empty — restore it from Git"
 # Read-only probe before the prompts: bin/safari-favorites owns the diagnosis
 # (no Full Disk Access, Safari never launched), so its stderr is the message.
 elif ! "$REPO_ROOT/bin/safari-favorites" missing "$fav_doc" >/dev/null; then
@@ -507,7 +433,7 @@ dock_doc="$REPO_ROOT/docs/dock.txt"
 if ! have dockutil; then
   warn "dockutil not installed — run the Brewfile step first"
 elif [[ ! -s "$dock_doc" ]]; then
-  skip "docs/dock.txt missing/empty — run bench-export on the old machine"
+  skip "docs/dock.txt missing/empty — restore it from Git"
 # Parse before the wipe: a snapshot that parses empty must never empty the Dock.
 elif ! dock_items="$(parse_dock "$dock_doc")" || [[ -z "$dock_items" ]]; then
   warn "no entries parsed from docs/dock.txt — Dock left untouched"
@@ -541,7 +467,7 @@ fi
 if ! have mysides; then
   warn "mysides not installed — Finder sidebar left untouched"
 elif [[ ! -s "$sidebar_doc" ]]; then
-  skip "docs/finder-sidebar.txt missing/empty — run bench-export on the old machine"
+  skip "docs/finder-sidebar.txt missing/empty — restore it from Git"
 # Parse before the wipe: a snapshot that parses empty must never empty the sidebar.
 elif ! sidebar_snap="$(parse_sidebar "$sidebar_doc")" || [[ -z "$sidebar_snap" ]]; then
   warn "no file:// entries parsed from docs/finder-sidebar.txt — sidebar left untouched"
@@ -554,7 +480,7 @@ fi
 istep "Import Moom settings from docs/moom.plist"
 moom_doc="$REPO_ROOT/docs/moom.plist"
 if [[ ! -s "$moom_doc" ]]; then
-  skip "docs/moom.plist missing/empty — run bench-export on the old machine"
+  skip "docs/moom.plist missing/empty — restore it from Git"
 elif ask "Import Moom settings? (overwrites the local Moom config)"; then
   apply_moom "$moom_doc"
 else
@@ -646,20 +572,9 @@ configure_t3_claude() (
 )
 configure_t3_claude || warn "Could not configure Claude Code in T3"
 
-istep "Set up T3 maintenance schedules"
-if [[ $BENCH_PROFILE == thin ]]; then
-  skip "Thin profile: T3 runs on demand"
-else
-  check_bench_schedules install
-fi
-
 step "Optional next steps"
 echo "  • Run 'bench-doctor' to verify the install"
-if [[ $BENCH_PROFILE == thin ]]; then
-  echo "  • Run 'bench-export' to check Brewfile.thin without writing snapshots"
-else
-  echo "  • Run 'bench-export' to check the Brewfile and refresh the docs/ snapshots"
-fi
+echo "  • Run 'bench-export' to check the Brewfile for drift"
 echo "  • Add API keys to '$REPO_ROOT/secrets.zsh' (kept chmod 600, gitignored)"
 
 if [[ -s "$WARN_LOG" ]]; then

@@ -3,48 +3,8 @@
 # shellcheck source=env.sh
 . "$REPO_ROOT/macos/env.sh"
 export PATH="$BENCH_BREW/opt/python@3.14/libexec/bin:$PATH"
-
-save_mac_profile() {
-  local file="$REPO_ROOT/.bench-profile" tmp
-  if [[ $# != 2 || $1 != --profile || ( ${2:-} != thin && ${2:-} != full ) ]]; then
-    echo "Usage: ./install.sh [--profile full|thin]" >&2
-    return 1
-  fi
-  if [[ -d $file ]]; then echo "$file must be a file, not a directory" >&2; return 1; fi
-  tmp=$(mktemp "$file.XXXXXX") || return 1
-  if ! printf '%s\n' "$2" > "$tmp" || ! mv -f "$tmp" "$file"; then
-    rm -f "$tmp"
-    return 1
-  fi
-}
-
-mac_profile() {
-  local file="$REPO_ROOT/.bench-profile"
-  BENCH_PROFILE=full
-  if [[ -e $file || -L $file ]]; then
-    if [[ ! -f $file ]]; then echo "Cannot read profile from $file" >&2; return 1; fi
-    BENCH_PROFILE=$(cat "$file") || return 1
-    case $BENCH_PROFILE in
-      full|thin) ;;
-      *) echo "Invalid .bench-profile. Run ./install.sh --profile full or --profile thin." >&2; return 1 ;;
-    esac
-  fi
-}
-
-mac_brewfile() {
-  if [[ $BENCH_PROFILE == thin ]]; then echo "$REPO_ROOT/macos/Brewfile.thin"
-  else echo "$REPO_ROOT/macos/Brewfile"; fi
-}
-
-thin_mise_linked() {
-  local dir="$REPO_ROOT/macos/thin/home/.config/mise"
-  [[ $HOME/.config/mise/config.toml -ef $dir/config.toml &&
-     $HOME/.config/mise/conf.d/platform-tools.toml -ef $dir/conf.d/platform-tools.toml ]]
-}
-
-thin_bun_packages() {
-  printf '%s\n' @earendil-works/pi-coding-agent @openai/codex @googleworkspace/cli chrome-devtools-mcp mcp-remote
-}
+# shellcheck disable=SC2034  # used by the installer, doctor and export
+BENCH_BREWFILE="$REPO_ROOT/macos/Brewfile"
 
 # Homebrew maps the running macOS major to a codename (its macos_version.rb
 # SYMBOLS table). A macOS newer than the newest entry has no codename, so the
@@ -88,16 +48,13 @@ WALLPAPER_STUDIO="$REPO_ROOT/assets/wallpaper-studio-display.png"
 
 # Checklist lines of $1 absent from directory $2. Shared by install.sh's fonts
 # step and bench-doctor so the two reports can't drift. minimal: non-recursive
-# ls, matching bench-export's docs/fonts.txt (basenames), so subfolders are invisible.
+# ls, matching docs/fonts.txt (basenames), so subfolders are invisible.
 # shellcheck disable=SC2012
 missing_fonts() { comm -23 <(sort "$1") <(ls "$2" 2>/dev/null | sort); }
 
-# `dockutil --list` TSV -> one absolute path per line. Field 2 is a file:// URL
-# natively but a plain path for entries dockutil itself wrote, so both forms
-# must parse or an export-after-replay yields an empty snapshot. %XX-decode
-# only the URL form: a plain path may contain a literal %. A leading $HOME
-# (bench-export normalizes it so snapshots replay for any user) expands to
-# the current user's home.
+# Field 2 of dockutil --list is a file URL or a plain path after replay.
+# Decode only URLs: a plain path may contain a literal %. Expand the
+# snapshot's leading $HOME token for the current user.
 parse_dock() {
   awk -F'\t' '$2 ~ /^(file:\/\/|\/|\$HOME)/ { print $2 }' "$1" \
     | perl -pe 's{^file://}{} and s/%([0-9A-Fa-f]{2})/chr hex $1/ge; s{/$}{}; s{^\$HOME}{$ENV{HOME}}'

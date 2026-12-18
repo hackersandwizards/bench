@@ -1,7 +1,5 @@
-# Default clones for a fresh machine: "<target dir relative to $HOME> <url>".
-# Which repos are listed is hand-maintained; bench-export never adds or removes
-# one, and only repoints an entry whose clone it finds. https URLs on purpose —
-# home/.gitconfig routes credentials through gh (github) and glab (gitlab).
+# Linux checkout checklist for bench-doctor: "<target dir relative to $HOME> <url>".
+# Update paths and remote URLs here by hand when moving a checkout.
 dev/hackersandwizards/internal/os https://github.com/hackersandwizards/os.git
 dev/hackersandwizards/internal/talks https://github.com/hackersandwizards/talks.git
 dev/hackersandwizards/public/website https://gitlab.com/hackersandwizards/website.git

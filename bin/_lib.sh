@@ -24,7 +24,6 @@ file_mode() {
   fi
 }
 
-BENCH_PROFILE=full
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ $OSTYPE == darwin* ]]; then
   # shellcheck source=macos/lib.sh
@@ -186,46 +185,23 @@ hooks_path() {
 }
 
 stow_platform() {
-  if [[ $BENCH_PROFILE == thin ]]; then echo macos/thin
-  elif [[ $OSTYPE == darwin* ]]; then echo macos
-  else echo linux; fi
+  if [[ $OSTYPE == darwin* ]]; then echo macos; else echo linux; fi
 }
 
 # One target-relative path per tracked file; omit Stow's ignore list.
 stow_files() {
   local package="${1:-home}"
-  set -- "$package" ":!$package/.stow-local-ignore"
-  if [[ $BENCH_PROFILE == thin && $package == home ]]; then
-    set -- "$@" ":!home/.config/mise/config.toml"
-  fi
-  git -C "$REPO_ROOT" ls-files -- "$@" | cut -c "$((${#package} + 2))-"
+  git -C "$REPO_ROOT" ls-files -- "$package" ":!$package/.stow-local-ignore" | cut -c "$((${#package} + 2))-"
 }
 
 stow_home() {
   # A folded ~/.config would let tools write local files into the public repo.
-  if [[ $BENCH_PROFILE == thin ]]; then
-    set -- '--ignore=^\.config/mise/config\.toml$'
-  fi
-  stow --dir="$REPO_ROOT" --target="$HOME" --no-folding "$@" --restow home &&
+  stow --dir="$REPO_ROOT" --target="$HOME" --no-folding --restow home &&
     stow --dir="$REPO_ROOT/$(stow_platform)" --target="$HOME" --no-folding --restow home
 }
 
-# docs/ snapshot parsers: each reads a snapshot file ($1) and emits one package
-# per line; the output feeds install.sh's replay_globals. Sourced from here so
-# they are unit-testable (see bench-test).
-parse_pip()   { awk -F'==' '/==/ { print $1 }' "$1"; }
-# Drop `npm` itself: reinstalling the package manager is a no-op.
+# Strip versions from docs/buns.txt, keeping scoped package names intact.
 parse_node()  { awk 'NF && $NF ~ /@/ { n=$NF; sub(/@[^@]*$/, "", n); if (n != "npm") print n }' "$1"; }
-
-pip_managed_freeze() {
-  python3 -c 'import importlib.metadata as m
-rows = {(d.metadata["Name"], d.version) for d in m.distributions()
-        if d.metadata["Name"] and d.read_text("RECORD") is not None}
-for name, version in sorted(rows, key=lambda row: row[0].lower()):
-    print(f"{name}=={version}")'
-}
-
-pip_managed_names() { pip_managed_freeze | sed 's/==.*//'; }
 
 # docs/repos.txt ("<target-rel-$HOME> <url>", # comments) -> "target url" lines.
 parse_repos() { awk 'NF == 2 && $1 !~ /^#/ { print $1, $2 }' "$1"; }
@@ -275,37 +251,4 @@ find_clone() {  # find_clone <url> [retried] -> paths, or non-zero when none
   [[ -z "${2:-}" ]] || return 1
   now=$(canonical_url "$1")
   [[ "$now" != "$1" ]] && find_clone "$now" retried
-}
-# Repoint one repos.txt entry, matching target and URL as a pair so a comment or
-# an entry sharing either field alone is never touched. Non-zero without writing
-# unless exactly one line matched: a caller that reported a correction it never
-# made is worse than one that reports it could not make it.
-repos_repoint() {  # repos_repoint <file> <target> <url> <new-target> <new-url>
-  local out
-  [[ "$4$5" != *[[:space:]]* ]] || return 1   # parse_repos would drop a line of three fields
-  out=$(awk -v t="$2" -v u="$3" -v nt="$4" -v nu="$5" \
-    '$1 == t && $2 == u { $1 = nt; $2 = nu; n++ } { print } END { exit n == 1 ? 0 : 1 }' "$1") || return 1
-  printf '%s\n' "$out" > "$1"
-}
-# Existing clones are left untouched, never pulled: local work must not be
-# touched by a replay.
-clone_repos() {
-  local target url output
-  while read -r target url; do
-    # repos.txt is a trust boundary (PR-able): keep targets under ~/dev and ~/opt,
-    # the folders the install prompt names, and `--` stops a crafted URL from
-    # becoming a git option (--upload-pack runs).
-    if [[ "$target" != dev/* && "$target" != opt/* || "$target" == *..* ]]; then
-      warn "repo: refusing target outside ~/dev and ~/opt: $target"
-    elif [[ -d "$HOME/$target/.git" ]]; then
-      ok "repo: $target already cloned"
-    # GIT_TERMINAL_PROMPT=0: without gh/glab credentials git would stop and ask
-    # for a username mid-run. Fail fast into the warn instead.
-    elif output=$(GIT_TERMINAL_PROMPT=0 git clone -q -- "$url" "$HOME/$target" 2>&1); then
-      ok "repo: $target"
-    else
-      warn "repo: cloning $target failed — check gh/glab auth, re-run"
-      [[ -n "$output" ]] && printf '%s\n' "$output" | tail -n 3 | indent
-    fi
-  done < <(parse_repos "$1")
 }

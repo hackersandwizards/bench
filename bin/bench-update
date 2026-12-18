@@ -5,7 +5,6 @@ set -u
 # shellcheck source=_lib.sh
 . "$(dirname "$0")/_lib.sh"
 
-if [[ $OSTYPE == darwin* ]]; then mac_profile || exit 1; fi
 maintenance_output bench-update
 
 if [[ $OSTYPE == darwin* ]] && brew_ready; then
@@ -20,7 +19,7 @@ if [[ -f "$ANTIDOTE_SH" ]]; then
   ok "Antidote static bundles invalidated (regenerate on next shell)"
 fi
 
-# Runtimes and CLIs from home/.config/mise/config.toml. --prune removes the
+# Shared and platform mise tools. --prune removes the
 # versions an upgrade replaced; mise prune removes the ones a project pin installed
 # that no tracked config selects any more. A project that pins one again reinstalls it.
 _mise_upgrade() ( cd "$HOME" && mise upgrade --prune && mise prune --yes )
@@ -42,47 +41,16 @@ fi
 
 # No uv cache prune: same lock, same reason as bin/bench-clean gives for no uv cache clean.
 
-# pipefail in a subshell: a failed pip list must fail the step, not reach xargs
-# as an empty list. grep's exit 1 only means nothing outdated is managed.
-_pip_global_upgrade() {
-  local managed; managed=$(pip_managed_names)
-  [[ -z "$managed" ]] && return 0
-  ( set -o pipefail
-    pip list --outdated --format=json 2>/dev/null \
-      | jaq -r '.[].name' \
-      | { grep -ixFf <(printf '%s\n' "$managed") || [[ $? == 1 ]]; } \
-      | xargs -r pip install --upgrade )
-}
-
-_pip_user_upgrade() {
-  ( set -o pipefail
-    pip list --user --outdated --format=json 2>/dev/null \
-      | jaq -r '.[].name' \
-      | xargs -r pip install --user --upgrade )
-}
-
-# pip list --outdated answers [] with exit 0 when the index is unreachable, so
-# the index is probed first; pip index versions fails there.
-if [[ $OSTYPE == darwin* && $BENCH_PROFILE == full ]]; then
-  if ! have pip || ! have jaq; then
-    skip "Python pip: pip or jaq missing"
-  elif pip index versions pip --disable-pip-version-check >/dev/null 2>&1; then
-    run "Python pip globals"   _pip_global_upgrade
-    run "Python pip user-site" _pip_user_upgrade
-  else
-    warn "Python pip: package index unreachable, pip globals not checked"
-  fi
-fi
-
 # `bun -g update --latest` writes `^` ranges. Re-add every global at @latest with
 # --exact instead: it upgrades and pins in one step, so the manifest always names
 # the version the MCP configs run through ~/.bun/bin.
 _bun_globals_exact() {
-  local specs
+  local specs packages
   specs=$(jaq -r '.dependencies | keys[] | . + "@latest"' "${BUN_INSTALL:-$HOME/.bun}/install/global/package.json") \
     && [[ -n "$specs" ]] || return 1
-  if [[ $BENCH_PROFILE == thin ]]; then
-    specs=$(grep -Fx -f <(thin_bun_packages | sed 's/$/@latest/') <<<"$specs") || return 0
+  if [[ $OSTYPE == darwin* ]]; then
+    packages=$(parse_node "$REPO_ROOT/docs/buns.txt") && [[ -n $packages ]] || return 1
+    specs=$(grep -Fx -f <(awk '{print $0 "@latest"}' <<<"$packages") <<<"$specs") || return 0
   fi
   xargs bun add -g --exact <<<"$specs"
 }

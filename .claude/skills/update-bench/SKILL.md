@@ -1,8 +1,8 @@
 ---
 name: update-bench
 description: >-
-  Daily maintenance of this machine and repo, updating, cleaning, re-exporting docs/ and home/
-  and triaging every warning, for "ua", "cleanup", "update the machine", "update the bench",
+  Maintain this machine on demand on macOS or daily on Linux: update, clean, check drift
+  and triage every warning, for "ua", "cleanup", "update the machine", "update the bench",
   "daily sweep", "what needs updating here".
 allowed-tools: Bash, Read, Edit, Grep, Glob
 ---
@@ -24,7 +24,7 @@ Never retry a `bench-*` script and never re-run one with a password: a failed st
 | `bench-test` | reads fixtures only, exits non-zero on failure | 1 and 5 |
 | `bench-update` | mutates the machine | 2 |
 | `bench-clean` | deletes caches, the cache of the Claude app hosting this run included | 2 |
-| `bench-export` | writes `docs/` and `home/`, reports Brewfile drift without writing it | 3 |
+| `bench-export` | read-only: Mac Brewfile drift or Linux inventory | 3 |
 | `bench-doctor` | read-only | 4 |
 | `linux/bin/bench-system-update` | Linux only: Arch news gate, system update, restart decision | 2 and 7 |
 
@@ -38,8 +38,7 @@ Work in `${ZSH_SETTINGS_DIR:-$PWD}`. Stop and say so if that is not this checkou
 
 Run `git status` and record every file it reports as modified, staged or untracked. That is this
 run's exclusion set: another session shares this tree, so nothing in it may be edited or committed
-here. Step 6 re-derives it. A snapshot file that `bench-export` rewrites whole is never in the
-exclusion set: step 3 writes it again and step 6 commits it.
+here. Step 6 re-derives it.
 
 `git fetch origin`, then:
 
@@ -70,27 +69,15 @@ Keep the full output; the warn lines are this step's product. Shapes to read cor
   no tracked config selects. Repeat every removal they name in the report. Adopting a newer major line pinned in `home/.config/mise/config.toml` is a
   human's call, not a silent config edit.
 
-### 3. Refresh the repo's picture of the machine
+### 3. Check inventory
 
-On Linux, `bench-export` only prints the inventories: the rest of this step and step 4's "Resolved
-by the export" are the Mac's.
-
-`bench-export`. It rewrites the `docs/` snapshots, union-merges `docs/fonts.txt`, and copies each
-real file in `$HOME` that `home/` tracks back into `home/`, except a real `~/.ssh/config`, which it
-names in a warn and leaves to a human.
-
-It also lists installed `brew leaves` and casks the Brewfile does not declare, and refuses to write
-them. Add each by hand, in the section its neighbours sit in, with the `brew desc <name>` line as the
-comment above a formula. Name every addition in the commit body and the report.
-
-Never prune `docs/fonts.txt`, and never `brew bundle dump --force`. `bin/bench-export` says why.
-Commit every line the union adds, entries an earlier commit pruned by hand included.
+Run `bench-export`. On Linux it prints the package and tool inventories. On macOS report
+undeclared packages without adding them to the client Brewfile or uninstalling them.
+Keep the repository's desktop snapshots and dotfiles unchanged.
 
 ### 4. Triage
 
-`bench-doctor`. Sort every warn the run sees into three buckets, all three of which appear in the
-report: those steps 2 and 3 print, and those from any command the run issues itself, such as a
-check of an export diff.
+`bench-doctor`. Triage every warning from all steps, including commands the run issues itself.
 
 A tool's own `Warning:` line is a warn too. Trace it to the bench step or repository file that
 causes it before calling it expected: the step that prints it is often not the step that causes it,
@@ -118,10 +105,7 @@ sits in a Stow package, since a restow also links every file a tool wrote into `
 folder, and a human moves those out of the public repo first; a
 stopped `skhd`, which may have been stopped on purpose. One line each, with the command doctor gave, where it gave one.
 
-**Resolved by the export.** `bench-export` settles Dock, Finder sidebar and Safari favorites drift
-machine-is-truth, which `CLAUDE.md` ("Defaults ownership") pre-authorizes, and repoints a `docs/repos.txt` entry whose
-clone it locates at another path or under a new name. Report which way each snapshot went, from
-`git diff --stat -- docs/`. Step 5 owns the case where that direction is wrong.
+Report desktop drift and moved checkouts for review rather than rewriting the snapshots or checkout list.
 
 Do not start `sync-agent-config.sh`: it pushes into every repository the hub lists, and this run owns one.
 
@@ -129,20 +113,6 @@ Do not start `sync-agent-config.sh`: it pushes into every repository the hub lis
 
 `bench-test` again, now asking whether this run broke the tree. Red blocks the commit. Fix it if
 this run caused it; report it and stop if step 1 was already red.
-
-Its assertions run against fixtures, not against the snapshots `bench-export` just wrote, so read
-`git diff -- docs/ home/` as well. Commit a removal like any other change: `dump_to` keeps the
-previous snapshot whenever a dumper exits non-zero, so a shorter file means the dumper ran and the
-entries are gone. What that leaves is a dumper that succeeds and enumerates almost nothing.
-
-**So the gate is emptiness, not proportion, and it has an exit.** A snapshot that falls to a handful
-of lines gets its dumper run once more by hand. Identical output twice is the machine, and it is
-committed with the count named in the report. Different output is a flaky dumper: revert that one
-with `git show HEAD:<path> > <path>`, commit the rest, and report it. **Never revert a shrink you
-have confirmed, however large:** the next export reproduces it.
-
-`docs/fonts.txt` is a union and cannot shrink at all, so any deletion there stops the same way.
-`docs/moom.plist` is generated XML, so judge that one by size rather than by lines.
 
 Never edit a file in the exclusion set to get past the gate. A betterleaks hit stops the commit and
 gets reported; an allowlist is a human's call.
@@ -177,9 +147,8 @@ is due again in the next run.
 Report, in this order and short:
 
 - what changed on the machine, and every warn steps 2 and 3 printed, verbatim
-- what the run fixed in the repo, each Brewfile addition named
-- what needs a human, one line each with the command
-- what the export decided for you, with the snapshot diffs
+- what the run fixed in the repo
+- what needs a human, including package and desktop drift
 - the gate result, the commit and the push
 - on Linux: `bench-system-update`'s last line, the snap-pac snapshot numbers in its output, and
   whether step 7 restarted
