@@ -1,640 +1,742 @@
-#!/usr/bin/env bash
-# Reclaim disk from caches on Linux and from caches and old session files on macOS.
-set -u
+#!/usr/bin/env python3
+"""Reclaim space from caches and finished sessions."""
 
-# shellcheck source-path=SCRIPTDIR
-# shellcheck source=_lib.sh
-. "$(dirname "$0")/_lib.sh"
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess as sp
+import sys
+import time
+from collections import Counter, defaultdict
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from functools import partial
+from pathlib import Path
 
-# Removes a session's folder or cache-break state, or a bundled-skills version, only when every
-# signal says finished; a process, record or open-file signal it cannot read stops the whole run
-# with a warn, and an entry whose age it cannot read is kept. Other top-level entries are left alone.
-sweep_cc_tmp() {  # sweep_cc_tmp [--dry-run]
-  local dry="${1:-}" days=14 root cache="$HOME/Library/Caches" base
-  local -a pgrep_args=(-ax) scan=(lsof -nP -u "$UID" -Fn) remove=(rm -rf --)
-  if [[ $OSTYPE == linux* ]]; then
-    (( EUID != 0 )) || { warn "Claude temp: run bench-clean as your regular user"; return 0; }
-    local -x LC_ALL=C
-    cache="${XDG_CACHE_HOME:-$HOME/.cache}"
-    days=7
-    pgrep_args=(-x)
-    scan=(sudo -n /usr/bin/lsof -nP -Fn)
-    remove=(rm -rf --one-file-system --)
-  fi
-  base="${CLAUDE_CODE_TMPDIR:-$cache/claude-code-tmp}"
-  local rec line pid start sid ver now stat running live="|" pids="|" versions="|" open
-  local -a fields
-  local uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-  root="$base/claude-$UID"
-  [[ -d "$root" ]] || { skip "Claude temp: no folder yet"; return 0; }
-  [[ ! -L "$base" && ! -L "$root" ]] || { warn "Claude temp: $root is a symlink, nothing swept"; return 0; }
-  have jaq || { warn "Claude temp: jaq missing, nothing swept"; return 0; }
-  root=$(cd "$root" 2>/dev/null && pwd -P) || { warn "Claude temp: cannot enter $root, nothing swept"; return 0; }
+sys.dont_write_bytecode = True
+import _clean_agent_stores
+from _clean_puppeteer import sweep_puppeteer_cache
 
-  # Before the record scan, so a claude started during the scan cannot look unrecorded. Without -a,
-  # macOS pgrep leaves out its own ancestors, the session running this among them.
-  running=$(pgrep "${pgrep_args[@]}" claude); (( $? <= 1 )) || { warn "Claude temp: pgrep failed, nothing swept"; return 0; }
-  # Controls that must hit: pgrep lists this shell, ps sees it. Otherwise "none running" means nothing.
-  if ! { grep -qx "$$" < <(pgrep "${pgrep_args[@]}" bash) && ps -p "$$" >/dev/null 2>&1; }; then
-    warn "Claude temp: pgrep or ps control failed, nothing swept"; return 0
-  fi
+DAY = 86400
+LINUX = sys.platform.startswith("linux")
+UID = os.getuid()
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+ROLLOUT = re.compile(rf"rollout-.*-({UUID})\.jsonl", re.IGNORECASE)
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+TEMP_SHAPES = (
+    [("Linux tool temp entries", r"\A(?:playwright.*|pi-codemode.*|pi-mcp.*|node-compile-cache)\Z")]
+    if LINUX else [
+        ("Chrome for Testing launch folders", r"\Acom\.google\.chrome\.for\.testing\."),
+        ("Rust tempfile entries", r"\A\.tmp[A-Za-z0-9]{6}\Z"),
+        ("mktemp entries", r"\Atmp\."),
+        ("Ruby Dir.mktmpdir folders", r"[0-9]{8}-[0-9]+-[a-z0-9]+\Z"),
+        ("node fs.mkdtemp entries", r"-[A-Za-z0-9](?=[A-Za-z0-9]{0,4}[A-Z0-9])[A-Za-z0-9]{5}\Z"),
+    ]
+)
 
-  # Accounts other than the default keep their records under cswap's config dirs.
-  for rec in "$HOME"/.claude/sessions/*.json "$HOME"/.claude-swap-backup/sessions/*/sessions/*.json; do
-    [[ -f "$rec" ]] || continue
-    # read collapses an empty tab-separated field into the next one, so a missing sessionId would
-    # take the version's place: version goes last and sid must be a UUID.
-    line=$(jaq -r '[.pid, .procStart, .sessionId, .version // ""] | @tsv' "$rec" 2>/dev/null)
-    IFS=$'\t' read -r pid start sid ver <<<"$line"
-    if ! [[ "$pid" =~ ^[0-9]+$ && -n "$start" && "$sid" =~ $uuid ]]; then
-      [[ -e "$rec" ]] || continue  # its process ended while this loop ran
-      warn "Claude temp: unreadable record $rec, nothing swept"; return 0
-    fi
-    if [[ $OSTYPE == linux* ]]; then
-      stat=$(<"/proc/$pid/stat") 2>/dev/null || continue
-      # Field 22 follows the last ')' in comm; the remaining fields start at field 3.
-      IFS=' ' read -r -a fields <<< "${stat##*)}"
-      [[ "$start" =~ ^[0-9]+$ && "${fields[19]:-}" == "$start" ]] || continue
-    else
-      now=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null)
-      [[ -n "$now" && "${now// /}" == "${start// /}" ]] || continue
-    fi
-    live+="$sid|"; pids+="$pid|"
-    # A live session of unknown version could use any bundled-skills folder.
-    if [[ -n "$ver" && "$versions" != "*" ]]; then versions+="$ver|"; else versions="*"; fi
-  done
-  for pid in $running; do
-    [[ "$pids" == *"|$pid|"* ]] || ! ps -p "$pid" >/dev/null 2>&1 || {
-      warn "Claude temp: running claude $pid has no matching record, nothing swept"; return 0; }
-  done
 
-  # The subshell's cwd is the control: lsof must report the root itself or its listing is not usable.
-  line=$(cd "$root" && "${scan[@]}" 2>/dev/null) ||
-    { warn "Claude temp: open-file control failed (lsof could not scan), nothing swept"; return 0; }
-  [[ $'\n'"$line"$'\n' == *$'\n'"n$root"$'\n'* ]] || { warn "Claude temp: open-file control failed, nothing swept"; return 0; }
-  open="|$(ROOT="n$root/" awk 'index($0, ENVIRON["ROOT"]) == 1 { split(substr($0, length(ENVIRON["ROOT"]) + 1), a, "/"); print (a[2] == "" ? a[1] : a[1] "/" a[2]) }' <<<"$line" | sort -u | tr '\n' '|')"
+def step(label):
+    print(f"\n\033[1;36m▸ {label}\033[0m", flush=True)
 
-  local dir key id recent rc removed=0 kb=0 size verb=removed others
-  local symlinks=0 unfinished=0 sessions=0 opened=0 changed=0 failed=0 reasons=
-  local age="-$((days * 1440))" age_hints i=0
-  local dirs=("$root"/-*/* "$root"/cache-break-state-*.json "$root"/bundled-skills/*)
-  [[ "$dry" == --dry-run ]] && verb="would remove"
 
-  # A recent entry is enough to keep it. Leave a minute of margin for find's
-  # -mmin rounding. Older entries still need find to check their descendants.
-  age_hints=$(set -o pipefail
-    printf '%s\0' "${dirs[@]}" | perl -0e '
-      $cutoff = time - (shift @ARGV) * 86400 + 60;
-      while (<STDIN>) {
-        chomp;
-        @entry = lstat($_);
-        print @entry && $entry[9] > $cutoff ? "1" : "0";
-      }
-    ' "$days" 2>/dev/null
-  ) || age_hints=
+def ok(label):
+    print(f"\033[32m✓\033[0m {label}")
 
-  for dir in "${dirs[@]}"; do
-    ((i += 1))
-    [[ -e "$dir" || -L "$dir" ]] || continue
-    id=${dir##*/}; key=${dir#"$root"/}
-    # Linux lsof escapes non-printing bytes and backslashes; do not guess at their key.
-    if [[ $OSTYPE == linux* && ( ! $key =~ ^[[:print:]]+$ || $key == *['\|']* ) ]]; then
-      ((unfinished += 1)); continue
-    fi
-    if [[ -L "$dir" || -L "${dir%/*}" ]]; then ((symlinks += 1)); continue; fi
-    case "$key" in
-      cache-break-state-*) id=${id#cache-break-state-}; id=${id%.json}; [[ -f "$dir" && "$id" =~ $uuid ]] ;;
-      bundled-skills/*) [[ -d "$dir" && "$versions" != "*" && "$versions" != *"|$id|"* ]] ;;
-      *) [[ -d "$dir" && "$id" =~ $uuid ]] ;;
-    esac || { ((unfinished += 1)); continue; }
-    if [[ "$live" == *"|$id|"* ]]; then ((sessions += 1)); continue; fi
-    if [[ "$open" == *"|$key|"* ]]; then ((opened += 1)); continue; fi
-    if [[ "${age_hints:i-1:1}" == 1 ]]; then ((changed += 1)); continue; fi
-    recent=$(find "$dir" -mmin "$age" -print -quit 2>/dev/null); rc=$?
-    if (( rc != 0 )) || [[ -n "$recent" ]]; then ((changed += 1)); continue; fi
-    size=$(du -sk "$dir" 2>/dev/null | awk '{print $1}')
-    if [[ "$dry" == --dry-run ]] || "${remove[@]}" "$dir"; then
-      ok "Claude temp: $verb $key (${size:-?} KB)"; removed=$((removed + 1)); kb=$((kb + ${size:-0}))
-    else
-      warn "Claude temp: removing $key failed"; ((failed += 1))
-    fi
-  done
-  others=$(find "$root" -mindepth 1 -maxdepth 1 ! \( -type d -name '-*' \) ! -name 'cache-break-state-*.json' \
-    ! -name bundled-skills 2>/dev/null | wc -l)
-  (( changed )) && reasons+=", $changed changed within $days days or unreadable"
-  (( sessions )) && reasons+=", $sessions live session"
-  (( opened )) && reasons+=", $opened files open"
-  (( symlinks )) && reasons+=", $symlinks symlink"
-  (( unfinished )) && reasons+=", $unfinished not a finished session's entry"
-  (( failed )) && reasons+=", $failed removal failed"
-  [[ -n "$reasons" ]] && reasons=" (${reasons:2})"
-  ok "Claude temp: $verb $removed ($kb KB), kept $((changed + sessions + opened + symlinks + unfinished + failed))$reasons, ${others// /} other top-level entries left alone"
-}
 
-resolve_tmpdir() {
-  local destination="$1" candidate="${TMPDIR-}"
-  [[ -n "${TMPDIR+x}" ]] || { printf -v "$destination" '%s' 'TMPDIR is unset'; return 1; }
-  [[ -n "$candidate" ]] || { printf -v "$destination" '%s' 'TMPDIR is empty'; return 1; }
-  while [[ "$candidate" == */ && "$candidate" != / ]]; do candidate=${candidate%/}; done
-  [[ ! -L "$candidate" ]] || { printf -v "$destination" '%s' 'TMPDIR is a symlink'; return 1; }
-  # The sentinel preserves a newline at the end of a directory name.
-  candidate=$(CDPATH='' cd -- "$candidate" 2>/dev/null && pwd -P && printf .) ||
-    { printf -v "$destination" '%s' 'cannot enter TMPDIR'; return 1; }
-  candidate=${candidate%$'\n.'}
-  case "$candidate" in
-    /private/var/folders/?*|/var/folders/?*) printf -v "$destination" '%s' "$candidate" ;;
-    *) printf -v "$destination" '%s' 'TMPDIR resolves outside /var/folders'; return 1 ;;
-  esac
-}
+def skip(label):
+    print(f"\033[2m·\033[0m {label}")
 
-sweep_tmpdir() {
-  local dry="${1:-}" linux_root="${2:-}" root listing tag count size verb=removed summary=
-  local -a scan=(lsof -nP -u "$UID" -Fn)
-  local removed=0 kb=0 failed=0 changed=0 opened=0 foreign=0 other=0 reasons=
-  [[ "$dry" == --dry-run ]] && verb="would remove"
-  if [[ -n $linux_root ]]; then
-    (( EUID != 0 )) || { warn "Temp dir: run bench-clean as your regular user"; return 0; }
-    root=$linux_root
-    scan=(sudo -n /usr/bin/lsof -nP -Fn)
-  else
-    resolve_tmpdir root || { warn "Temp dir: $root, nothing swept"; return 0; }
-  fi
 
-  # The subshell's cwd must appear in lsof, as in the Claude sweep.
-  listing=$(cd -- "$root" && LC_ALL=C "${scan[@]}" 2>/dev/null) ||
-    { warn "Temp dir: lsof failed, nothing swept"; return 0; }
-  [[ $'\n'"$listing"$'\n' == *$'\n'"n$root"$'\n'* ]] ||
-    { warn "Temp dir: open-file control failed, nothing swept"; return 0; }
+class Output:
+    def __init__(self):
+        self.log = None
+        self.warned = False
+        self.ledger = os.environ.get("WARN_LOG")
 
-  while IFS= read -r -d '' tag && IFS= read -r -d '' count && IFS= read -r -d '' size; do
-    case "$tag" in
-      failed)
-        printf -v count '%q' "$count"
-        warn "Temp dir: removing $count failed"
-        ((failed += 1))
-        ;;
-      changed) changed=$count ;;
-      opened) opened=$count ;;
-      foreign) foreign=$count ;;
-      other) other=$count ;;
-      done) summary=1 ;;
-      *) ok "Temp dir: $verb $count $tag ($size KB)"; ((removed += count, kb += size)) ;;
-    esac
-  done < <(
-    cd -- "$root" && perl -MFcntl=:mode,O_RDONLY,O_DIRECTORY,O_NOFOLLOW -e '
-      my ($root, $uid, $dry, $linux) = @ARGV;
-      my $cutoff = time - ($linux ? 7 : 2) * 86400;
-      my $device = (stat("."))[0];
-      my @shapes = $linux ? (
-        ["Linux tool temp entries", qr/\A(?:playwright.*|pi-codemode.*|pi-mcp.*|node-compile-cache)\z/],
-      ) : (
-        # Chrome names per-launch profiles with this prefix.
-        ["Chrome for Testing launch folders", qr/\Acom\.google\.chrome\.for\.testing\./],
-        # Rust tempfile adds six random alphanumerics to its default prefix.
-        ["Rust tempfile entries", qr/\A\.tmp[A-Za-z0-9]{6}\z/],
-        # mktemp uses tmp. for its default template.
-        ["mktemp entries", qr/\Atmp\./],
-        # Ruby appends the date, PID and a random base-36 suffix.
-        ["Ruby Dir.mktmpdir folders", qr/[0-9]{8}-[0-9]+-[a-z0-9]+\z/],
-        # Node fs.mkdtemp suffixes exclude role names like -access and -Helper.
-        ["node fs.mkdtemp entries", qr/-[A-Za-z0-9](?=[A-Za-z0-9]{0,4}[A-Z0-9])[A-Za-z0-9]{5}\z/],
-      );
-      my %open;
-      while (<STDIN>) {
-        if (m{\An\Q$root\E/([^/\n]+)}) { $open{$1} = 1; }
-      }
+    def warn(self, message):
+        self.warned = True
+        print(f"\033[33m⚠\033[0m {message}")
+        if self.ledger:
+            with open(self.ledger, "a") as file:
+                print(message, file=file)
 
-      # In the C locale, lsof escapes the path bytes that cannot print literally.
-      my %escape = ("\\" => "\\\\", "\n" => "\\n", "\r" => "\\r", "\t" => "\\t",
-                    "\b" => "\\b", "\f" => "\\f");
-      sub lsof_name {
-        my ($name) = @_;
-        $name =~ s{([\\\x01-\x1f\x7f-\xff])}{
-          $escape{$1} // (ord($1) < 32 ? "^" . chr(ord($1) + 64) : sprintf("\\x%02x", ord $1))
-        }ge;
-        return $name;
-      }
+    @contextmanager
+    def maintenance(self, dry):
+        mode = os.environ.get("BENCH_OUTPUT") or "auto"
+        if dry:
+            self.ledger = None
+        elif mode == "quiet" or (mode == "auto" and sys.stdout.isatty()):
+            path = Path(__file__).resolve().parents[1] / ".bench-logs/bench-clean.log"
+            try:
+                path.parent.mkdir(exist_ok=True)
+                self.log = path.open("w+")
+            except OSError:
+                self.warn("Cannot create a maintenance log; streaming output")
+        elif mode not in ("auto", "stream"):
+            self.warn(f"Unknown BENCH_OUTPUT={mode}; streaming output")
+        try:
+            yield
+        finally:
+            if self.log:
+                self.log.close()
+                self.log = None
+                print(f"\nLog: {path}")
 
-      sub entries {
-        my ($path) = @_;
-        opendir(my $dir, $path) or return;
-        local $! = 0;
-        my @names = readdir($dir);
-        return if $!;
-        closedir($dir) or return;
-        return [grep { $_ ne "." && $_ ne ".." } @names];
-      }
+    def report(self, label, action, tool=False):
+        if not self.log:
+            step(label)
+            if action() and tool:
+                self.warn(f"{label} failed (continuing)")
+            elif tool:
+                ok(label)
+            return
+        self.warned = False
+        started = time.monotonic()
+        with redirect_stdout(self.log), redirect_stderr(self.log):
+            step(label)
+            offset = self.log.tell()
+            status = action()
+            self.log.flush()
+        elapsed = f"({int(time.monotonic() - started)}s)"
+        if status:
+            self.warn(f"{label} failed (continuing) {elapsed}")
+        elif self.warned:
+            print(f"\033[33m⚠\033[0m {label} {elapsed}")
+        else:
+            ok(f"{label} {elapsed}")
+        if not tool or status:
+            self.log.seek(offset)
+            text = self.log.read()
+            if tool:
+                text = "".join(f"    {line}" for line in text.splitlines(keepends=True)[-12:])
+            print(text, end="")
 
-      sub old_blocks {
-        my ($path, @stat) = @_;
-        my $blocks = 0;
-        my @pending;
-        while (1) {
-          return if !@stat || $stat[9] >= $cutoff;
-          return if $linux && ($stat[0] != $device || $stat[4] != $uid);
-          $blocks += $stat[12];
-          if (S_ISDIR($stat[2])) {
-            my $children = entries($path) or return;
-            push @pending, map { "$path/$_" } @$children;
-          }
-          last unless @pending;
-          $path = pop @pending;
-          @stat = lstat($path);
-        }
-        return $blocks;
-      }
+    def tool(self, label, *args):
+        def action():
+            try:
+                return sp.run(args, check=False, stdout=sys.stdout, stderr=sys.stderr).returncode
+            except OSError as error:
+                print(error, file=sys.stderr)
+                return 1
 
-      sub remove_temp_entry {
-        my ($name, $parent, $expected) = @_;
-        return unlink($name) unless S_ISDIR($expected->[2]);
+        self.report(label, action, tool=True)
 
-        # Only directories need write permission to unlink their children.
-        # Open without following links and chmod the verified directory handle.
-        sysopen(my $dir, $name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or return;
-        my @actual = stat($dir);
-        return unless @actual && $actual[0] == $expected->[0] && $actual[1] == $expected->[1];
-        chdir($dir) or return;
-        my $mode = $actual[2] & 07777;
-        my $needs_write = $actual[4] == $uid && !($mode & S_IWUSR);
-        my $ok = !$needs_write || chmod($mode | S_IWUSR, $dir);
-        if ($ok) {
-          my $children = entries(".");
-          $ok = defined $children;
-          for my $child (@{$children // []}) {
-            my @child_stat = lstat($child);
-            $ok = 0 unless @child_stat && remove_temp_entry($child, $dir, \@child_stat);
-          }
-          $ok = 0 if $needs_write && !chmod($mode, $dir);
-        }
-        chdir($parent) or die "cannot return to temp entry parent: $!\n";
-        my @remaining = lstat($name);
-        return $ok && @remaining && $remaining[0] == $actual[0] && $remaining[1] == $actual[1]
-          && rmdir($name);
-      }
 
-      sub report { print join("\0", @_), "\0"; }
-      my $names = entries(".") or exit 1;
-      my $root_dir;
-      sysopen($root_dir, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1 unless $dry;
-      my (%counts, %blocks, %kept);
-      for my $name (@$names) {
-        my ($shape) = grep { $name =~ $_->[1] } @shapes;
-        if (!$shape || $name =~ /\Acom\.apple\./) { $kept{other}++; next; }
-        my $path = "./$name";
-        my @stat = lstat($path);
-        if (!@stat || $stat[4] != $uid || !(S_ISREG($stat[2]) || S_ISDIR($stat[2]))) {
-          $kept{foreign}++; next;
-        }
-        if ($open{$name} || $open{lsof_name($name)}) { $kept{opened}++; next; }
-        my $blocks = old_blocks($path, @stat);
-        if (!defined $blocks) { $kept{changed}++; next; }
-        if (!$dry) {
-          # Check identity and mtime again before passing the entry to the remover.
-          my @now = lstat($path);
-          if (!@now || grep { $now[$_] != $stat[$_] } (0, 1, 2, 4, 9, 10)) {
-            $kept{changed}++; next;
-          }
-          if ($linux && !defined old_blocks($path, @now)) { $kept{changed}++; next; }
-          my $removed = remove_temp_entry($path, $root_dir, \@now);
-          if (!$removed || lstat($path)) { report("failed", $name, 0); next; }
-        }
-        $counts{$shape->[0]}++;
-        $blocks{$shape->[0]} += $blocks;
-      }
-      for my $shape (@shapes) {
-        my $label = $shape->[0];
-        report($label, $counts{$label}, int(($blocks{$label} + 1) / 2)) if $counts{$label};
-      }
-      report($_, $kept{$_} // 0, 0) for qw(changed opened foreign other done);
-    ' "$root" "$UID" "$dry" "$linux_root" <<<"$listing"
-  )
-  [[ -n "$summary" ]] || { warn "Temp dir: could not complete the temp scan"; return 0; }
-  local days=2
-  [[ -n $linux_root ]] && days=7
-  (( changed )) && reasons+=", $changed changed within $days days or unreadable"
-  (( opened )) && reasons+=", $opened files open"
-  (( foreign )) && reasons+=", $foreign not the user's plain file or folder"
-  (( failed )) && reasons+=", $failed removal failed"
-  [[ -n "$reasons" ]] && reasons=" (${reasons:2})"
-  ok "Temp dir: $verb $removed ($kb KB), kept $((changed + opened + foreign + failed))$reasons, $other other entries left alone"
-}
+OUTPUT = Output()
+warn = OUTPUT.warn
 
-sweep_codex_sessions() {
-  local root="$1" dry="$2" rollout="$3" uuid="$4" minutes=$((30 * 1440)) verb=removed
-  local file id count index newer protected size group_kb scan_error='' files=() complete=0 removed=0 kb=0
-  [[ "$dry" == --dry-run ]] && verb="would remove"
-  {
-    if ! IFS= read -r -d '' scan_error || [[ -n "$scan_error" ]] ||
-      ! IFS= read -r -d '' newer || ! IFS= read -r -d '' protected; then
-      warn "Codex sessions: ${scan_error:-could not complete the session scan}, nothing swept"
-      return 1
-    fi
-    [[ -d "$root" ]] || { skip "Codex sessions: no folder yet"; return 0; }
-    if [[ -z "$dry" ]] && { ! have codex || ! have gtimeout; }; then
-      warn "Codex sessions: codex or gtimeout missing, no sessions deleted"
-    else
-      while IFS= read -r -d '' id; do
-        [[ -n "$id" ]] || { complete=1; break; }
-        IFS= read -r -d '' count || break
-        files=()
-        group_kb=0
-        for ((index = 0; index < count; index++)); do
-          IFS= read -r -d '' file || break 2
-          files+=("$file")
-          size=$(allocated_kb "$file")
-          ((group_kb += ${size:-0}))
-        done
-        # A session can resume while earlier deletions are in progress.
-        for file in "${files[@]}"; do
-          [[ -n "$(find "$file" -type f -mmin "+$minutes" -print 2>/dev/null)" ]] || continue 2
-        done
-        if [[ -z "$dry" ]]; then
-          if ! CODEX_HOME="${root%/*}" gtimeout --signal=KILL 60s codex delete --force "$id" </dev/null >/dev/null 2>&1; then
-            warn "Codex sessions: deleting $id failed, stopping session sweep"
-            complete=1
-            break
-          fi
-          for file in "${files[@]}"; do
-            if [[ -e "$file" || -L "$file" ]]; then
-              warn "Codex sessions: deleting $id failed, stopping session sweep"
-              complete=1
-              break 2
-            fi
-          done
-        fi
-        ((removed += count, kb += group_kb))
-      done
-      (( complete )) || warn "Codex sessions: could not complete the deletion scan"
-    fi
-  } < <(codex_session_plan "$root" "$minutes" "$rollout" "$uuid")
-  ok "Codex sessions: $verb $removed ($kb KB), kept $newer newer than 30 days, $protected with a newer subagent session"
-}
 
-codex_session_plan() {
-  local root="$1" archive="${1%/*}/archived_sessions" stores=()
-  if [[ -L "$archive" || ( -e "$archive" && ! -d "$archive" ) ]]; then
-    printf 'cannot list rollouts\0'
-    return 1
-  fi
-  [[ -d "$root" ]] && stores+=("$root")
-  [[ -d "$archive" ]] && stores+=("$archive")
-  # Codex deletes the entire spawned subtree in one call. Validate the full graph before emitting any groups.
-  { { [[ -z "${stores[0]-}" ]] || find "${stores[@]}" -type f -name 'rollout-*.jsonl' -print0 2>/dev/null; } &&
-    printf '\0'; } |
-    /usr/bin/perl -MJSON::PP=decode_json -0e '
-      sub invalid_scan { print $_[0], "\0"; exit 1; }
-      my ($root, $minutes, $rollout, $uuid) = @ARGV;
-      my (%path, %parent, %old, %named, %protected, %groups, @ids, $complete);
-      my $cutoff = time - $minutes * 60; # BSD find rounds the age up to the next minute.
-      while (my $file = <STDIN>) {
-        chomp $file;
-        if ($file eq "") { $complete = 1; last; }
-        my $invalid = "cannot read session_meta for $file";
-        open my $handle, "<", $file or invalid_scan($invalid);
-        my ($line, @stat);
-        { local $/ = "\n"; $line = <$handle>; }
-        @stat = stat($handle);
-        defined $line && @stat or invalid_scan($invalid);
-        my $meta = eval { decode_json($line) };
-        ref($meta) eq "HASH" && ($meta->{type} // "") eq "session_meta" &&
-          ref($meta->{payload}) eq "HASH" or invalid_scan($invalid);
-        my ($id, $parent_id) = @{$meta->{payload}}{qw(id parent_thread_id)};
-        defined $id && $id =~ /\A$uuid\z/ &&
-          (!defined $parent_id || $parent_id =~ /\A$uuid\z/) or invalid_scan($invalid);
-        $id = lc $id;
-        !exists $parent{$id} or invalid_scan($invalid);
-        push @ids, $id;
-        $parent{$id} = defined $parent_id ? lc $parent_id : "";
-        $old{$id} = $stat[9] < $cutoff;
-        # Archived rollouts inform the graph without contributing paths to deletion groups.
-        next unless index($file, "$root/") == 0;
-        $path{$id} = $file;
-        my ($name) = $file =~ m{([^/]+)\z};
-        if ($name =~ /$rollout/) {
-          lc($1) eq $id or invalid_scan($invalid);
-          $named{$id} = 1;
-        }
-      }
-      $complete or invalid_scan("cannot list rollouts");
+def cmd(*args, **kwargs):
+    return sp.run(args, check=False, capture_output=True, **kwargs)
 
-      for my $id (@ids) {
-        my %seen;
-        for (my $ancestor = $id; exists $parent{$ancestor}; $ancestor = $parent{$ancestor}) {
-          !$seen{$ancestor}++ or invalid_scan("parent cycle at $ancestor");
-          $protected{$ancestor} = 1 unless $old{$id};
-        }
-      }
-      my ($newer, $kept) = (0, 0);
-      for my $id (@ids) {
-        next unless exists $path{$id};
-        if ($protected{$id}) {
-          if ($named{$id}) { $old{$id} ? $kept++ : $newer++; }
-          next;
-        }
-        my $target;
-        for (my $ancestor = $id; exists $parent{$ancestor} && !$protected{$ancestor}; $ancestor = $parent{$ancestor}) {
-          $target = $ancestor if $named{$ancestor};
-        }
-        push @{$groups{$target}}, $path{$id} if defined $target;
-      }
-      print "\0$newer\0$kept\0";
-      for my $id (@ids) {
-        next unless exists $groups{$id};
-        my @files = @{$groups{$id}};
-        print join("\0", $id, scalar @files, @files), "\0";
-      }
-      print "\0";
-    ' "$root" "$2" "$3" "$4"
-}
 
-sweep_codex_images() {
-  local root="$1" dry="$2" uuid="$3" rollout="$4" age=+$((30 * 1440)) verb=removed
-  local dir changed size complete=0 removed=0 kb=0 recent=0 linked=0 other=0 failed=0 reasons=
-  local store file id rollout_ids='|' stores=() LC_ALL=C
-  [[ "$dry" == --dry-run ]] && verb="would remove"
-  [[ -d "$root" ]] || { skip "Codex images: no folder yet"; return 0; }
-  [[ -r "$root" && -x "$root" ]] ||
-    { warn "Codex images: cannot read folder, nothing swept"; return 0; }
+def strict_exists(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
 
-  for store in "${root%/*}/sessions" "${root%/*}/archived_sessions"; do
-    if [[ -L "$store" || ( -e "$store" && ! -d "$store" ) ]]; then
-      warn "Codex images: cannot list rollouts, nothing swept"; return 0
-    fi
-    [[ -d "$store" ]] && stores+=("$store")
-  done
-  # A partial listing cannot prove a UUID has no session.
-  if [[ -n "${stores[0]-}" ]]; then
-    while IFS= read -r -d '' file; do
-      [[ -n "$file" ]] || { complete=1; break; }
-      [[ "${file##*/}" =~ $rollout ]] || continue
-      id=${BASH_REMATCH[1]}
-      if [[ "$id" == *[A-F]* ]] && ! id=$(tr 'A-F' 'a-f' <<<"$id"); then
-        warn "Codex images: cannot list rollouts, nothing swept"; return 0
-      fi
-      rollout_ids+="$id|"
-    done < <(find "${stores[@]}" -type f -name 'rollout-*.jsonl' -print0 2>/dev/null && printf '\0')
-    (( complete )) || { warn "Codex images: cannot list rollouts, nothing swept"; return 0; }
-  fi
 
-  complete=0
-  while IFS= read -r -d '' dir; do
-    [[ -n "$dir" ]] || { complete=1; break; }
-    if ! [[ "${dir##*/}" =~ ^$uuid$ && -d "$dir" && ! -L "$dir" ]]; then ((other += 1)); continue; fi
-    if ! changed=$(find "$dir" ! -mmin "$age" -print -quit 2>/dev/null) || [[ -n "$changed" ]]; then
-      ((recent += 1)); continue
-    fi
-    id=${dir##*/}
-    if [[ "$id" == *[A-F]* ]] && ! id=$(tr 'A-F' 'a-f' <<<"$id"); then
-      warn "Codex images: cannot normalize UUID ${dir##*/}, stopping image sweep"; return 0
-    fi
-    if [[ "$rollout_ids" == *"|$id|"* ]]; then
-      ((linked += 1)); continue
-    fi
-    size=$(allocated_kb "$dir")
-    if [[ "$dry" == --dry-run ]] || rm -rf -- "$dir"; then
-      ((removed += 1, kb += ${size:-0}))
-    else
-      warn "Codex images: removing ${dir##*/} failed"; ((failed += 1))
-    fi
-  done < <(find "$root" -mindepth 1 -maxdepth 1 -print0 2>/dev/null && printf '\0')
-  (( complete )) || warn "Codex images: could not complete the image scan"
-  (( recent )) && reasons+=", $recent changed within 30 days or unreadable"
-  (( linked )) && reasons+=", $linked session still exists"
-  (( other )) && reasons+=", $other not a UUID folder"
-  (( failed )) && reasons+=", $failed removal failed"
-  [[ -n "$reasons" ]] && reasons=" (${reasons:2})"
-  ok "Codex images: $verb $removed ($kb KB), kept $((recent + linked + other + failed))$reasons"
-}
+def stamp(info):
+    return info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_mtime_ns, info.st_ctime_ns
 
-sweep_codex() {
-  local dry="${1:-}" base="$HOME/.codex" folder
-  local uuid='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
-  local rollout="^rollout-.*-($uuid)\.jsonl$"
-  for folder in "$base" "$base/sessions" "$base/generated_images"; do
-    [[ ! -L "$folder" ]] || { warn "Codex: $folder is a symlink, nothing swept"; return 0; }
-  done
-  [[ -d "$base" ]] || { skip "Codex: no folder yet"; return 0; }
-  sweep_codex_sessions "$base/sessions" "$dry" "$rollout" "$uuid" || return 0
-  sweep_codex_images "$base/generated_images" "$dry" "$uuid" "$rollout"
-}
 
-sweep_t3_logs() {
-  local dry="${1:-}" base="$HOME/.t3" root folder
-  local file size verb=removed complete=0 removed=0 kb=0 total=0 failed=0 reason=
-  root="$base/userdata/logs/provider"
-  [[ "$dry" == --dry-run ]] && verb="would remove"
-  for folder in "$base" "$base/userdata" "$base/userdata/logs" "$root"; do
-    [[ ! -L "$folder" ]] || { warn "T3 provider logs: $folder is a symlink, nothing swept"; return 0; }
-  done
-  [[ -d "$root" ]] || { skip "T3 provider logs: no folder yet"; return 0; }
-  while IFS= read -r -d '' file; do
-    [[ -n "$file" ]] || { complete=1; break; }
-    ((total += 1))
-  done < <(find "$root" -mindepth 1 -maxdepth 1 -print0 2>/dev/null && printf '\0')
-  (( complete )) || { warn "T3 provider logs: cannot list folder, nothing swept"; return 0; }
-  complete=0
-  while IFS= read -r -d '' file; do
-    [[ -n "$file" ]] || { complete=1; break; }
-    [[ -f "$file" && ! -L "$file" ]] || continue
-    size=$(allocated_kb "$file")
-    if [[ "$dry" == --dry-run ]] || rm -- "$file"; then
-      ((removed += 1, kb += ${size:-0}))
-    else
-      warn "T3 provider logs: removing ${file##*/} failed"; ((failed += 1))
-    fi
-  done < <(find "$root" -mindepth 1 -maxdepth 1 -type f -mmin "+$((14 * 1440))" \
-    -print0 2>/dev/null && printf '\0')
-  (( complete )) || warn "T3 provider logs: could not complete the log scan"
-  (( failed )) && reason=" ($failed removal failed)"
-  ok "T3 provider logs: $verb $removed ($kb KB), kept $((total - removed))$reason"
-}
+def tree_blocks(path, cutoff, device=None, owner=None):
+    """Return allocated blocks only if the entire tree is eligible and readable."""
+    def visit(name, parent=None):
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if info.st_mtime >= cutoff or (device is not None and info.st_dev != device) or (
+            owner is not None and info.st_uid != owner
+        ):
+            raise ValueError("recent or foreign entry")
+        blocks = info.st_blocks
+        if stat.S_ISDIR(info.st_mode):
+            fd = os.open(name, DIR_FLAGS, dir_fd=parent)
+            try:
+                if stamp(os.fstat(fd)) != stamp(info):
+                    raise ValueError("entry changed during scan")
+                blocks += sum(visit(child, fd) for child in os.listdir(fd))
+            finally:
+                os.close(fd)
+        return blocks
 
-allocated_kb() {
-  du -sk -- "$1" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ { print $1 }'
-}
+    try:
+        return visit(path)
+    except (OSError, ValueError, RecursionError):
+        return None
 
-# Leave the Bun install cache alone on both systems: the Chrome DevTools MCP
-# launcher can hold its files open during a Claude session.
-clean_linux() {
-  local dry="${1:-}" elevate=()
-  maintenance_report "Claude Code temp folders" sweep_cc_tmp "$dry"
-  maintenance_report "Linux temp entries older than 7 days" sweep_tmpdir "$dry" /tmp
-  if (( EUID != 0 )); then elevate=(sudo -n); fi
-  if [[ "$dry" == --dry-run ]]; then
-    printf '%s\n' 'Would clear package cache (pacman or apt) and mise cache where installed' \
-      'Would clear Docker builder cache if the daemon is reachable'
-    return
-  fi
-  if (( EUID != 0 )) && ! have sudo; then
-    skip "Package cache: requires root or non-interactive sudo"
-  elif have pacman; then
-    run "Pacman cache" "${elevate[@]}" pacman -Sc --noconfirm
-  elif have apt-get; then
-    run "APT cache" "${elevate[@]}" apt-get clean
-  fi
-  have mise && run "mise cache" mise cache clear
-  if have docker && docker info >/dev/null 2>&1; then
-    run "Docker builder cache" docker builder prune --force
-  fi
-}
 
-sweep_python() {
-  local python=python3 script="$1"
-  shift
-  if [[ $OSTYPE == darwin* && -x /opt/homebrew/bin/python3 ]]; then
-    python=/opt/homebrew/bin/python3
-  fi
-  "$python" -I "$REPO_ROOT/bin/$script" "$@"
-}
+def remove_entry(path, info, device=None, owner=None, writable=False):
+    """Delete through verified directory handles without following symlinks."""
+    def remove(name, parent, expected):
+        if stamp(os.stat(name, dir_fd=parent, follow_symlinks=False)) != stamp(expected):
+            raise ValueError("entry changed before removal")
+        if (device is not None and expected.st_dev != device) or (owner is not None and expected.st_uid != owner):
+            raise ValueError("foreign device or owner")
+        if not stat.S_ISDIR(expected.st_mode):
+            os.unlink(name, dir_fd=parent)
+            return
+        fd = os.open(name, DIR_FLAGS, dir_fd=parent)
+        try:
+            if stamp(os.fstat(fd)) != stamp(expected):
+                raise ValueError("directory changed before removal")
+            mode = stat.S_IMODE(expected.st_mode)
+            adjust = writable and expected.st_uid == UID and not mode & stat.S_IWUSR
+            if adjust:
+                os.fchmod(fd, mode | stat.S_IWUSR)
+            try:
+                for child in os.listdir(fd):
+                    remove(child, fd, os.stat(child, dir_fd=fd, follow_symlinks=False))
+            finally:
+                if adjust:
+                    os.fchmod(fd, mode)
+            now = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if (now.st_dev, now.st_ino) != (expected.st_dev, expected.st_ino):
+                raise ValueError("directory replaced during removal")
+            os.rmdir(name, dir_fd=parent)
+        finally:
+            os.close(fd)
 
-if [[ ( ${1:-} == --agent-stores-only || ${1:-} == --puppeteer-only ) &&
-      ( $# == 1 || ( $# == 2 && $2 == --dry-run ) ) ]]; then
-  case "$1" in
-    --agent-stores-only) sweep_python _clean_agent_stores.py "${@:2}" ;;
-    --puppeteer-only) sweep_python _clean_puppeteer.py "${@:2}" ;;
-  esac
-  exit $?
-fi
+    try:
+        parent = os.open(path.parent, DIR_FLAGS)
+        try:
+            remove(path.name, parent, info)
+        finally:
+            os.close(parent)
+        return True
+    except (OSError, ValueError, RecursionError):
+        return False
 
-case "${1:-}" in
-  "") maintenance_output bench-clean ;;
-  --dry-run) ;;
-  *) fail "usage: bench-clean [--agent-stores-only | --puppeteer-only] [--dry-run]"; exit 2 ;;
-esac
-maintenance_report "Stale agent project stores" sweep_python _clean_agent_stores.py "${1:-}"
-maintenance_report "Puppeteer browser cache" sweep_python _clean_puppeteer.py "${1:+--dry-run}"
-if [[ $OSTYPE == linux* ]]; then
-  clean_linux "${1:-}"
-  exit 0
-fi
-case "${1:-}" in
-  --dry-run)
-    WARN_LOG=/dev/null
-    maintenance_report "Claude Code temp folders (dry run)" sweep_cc_tmp --dry-run
-    maintenance_report "Temp folder leftovers (dry run)" sweep_tmpdir --dry-run
-    maintenance_report "Codex sessions and images (dry run)" sweep_codex --dry-run
-    maintenance_report "T3 provider logs (dry run)" sweep_t3_logs --dry-run
-    exit 0
-    ;;
-esac
 
-brew_ready && run "Homebrew cleanup" brew cleanup -s
-# No uv cache clean. It needs the cache lock, and this machine's Claude sessions hold it through
-# their uv-launched MCP children, so from inside one the step cannot succeed by construction: every
-# scheduled run reported the timeout. Clean it by hand from a plain shell if it ever needs it.
-# /Volumes and ~/OrbStack are shares other machines use. fd hides permission errors, and rm -f
-# passes a file that vanished mid-walk, so a non-zero exit is a file it could not delete. Excludes
-# are anchored at the search root. ~/dev is spared: client repositories track .DS_Store files.
-have fd && run "Sweep .DS_Store" fd -H -I -t f -g '.DS_Store' / \
-  --exclude '*BACKUP*' --exclude '*timemachine*' --exclude '*TimeMachine*' \
-  --exclude '/System/Volumes/Data' --exclude '/Volumes' --exclude "$HOME/OrbStack" \
-  --exclude "$HOME/dev" -X rm -f
+def open_names(root, label):
+    args = ("sudo", "-n", "/usr/bin/lsof", "-nP", "-Fn") if LINUX else ("lsof", "-nP", "-u", str(UID), "-Fn")
+    try:
+        result = cmd(*args, cwd=root, env={**os.environ, "LC_ALL": "C"})
+    except OSError:
+        result = None
+    if result is None or result.returncode:
+        return None, "open-file control failed (lsof could not scan)" if label == "Claude temp" else "lsof failed"
+    lines = result.stdout.split(b"\n")
+    control = b"n" + os.fsencode(root)
+    if b"\n" in control or control not in lines:
+        return None, "open-file control failed"
+    return [line[len(control) + 1:] for line in lines if line.startswith(control + b"/")], None
 
-run "Claude HTTP cache"  rm -rf "$HOME/Library/Application Support/Claude/Cache"
 
-maintenance_report "Claude Code temp folders" sweep_cc_tmp
-maintenance_report "Temp folder leftovers" sweep_tmpdir
-maintenance_report "Codex sessions and images" sweep_codex
-maintenance_report "T3 provider logs" sweep_t3_logs
+def proc_start(pid):
+    if LINUX:
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        except (OSError, IndexError, UnicodeError):
+            return ""
+    result = cmd("ps", "-o", "lstart=", "-p", str(pid), env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+    return os.fsdecode(result.stdout).replace(" ", "").strip() if not result.returncode else ""
 
-step "Done"
+
+def claude_records(home):
+    pgrep = ("pgrep", "-x") if LINUX else ("pgrep", "-ax")
+    try:
+        processes = cmd(*pgrep, "claude")
+    except OSError as error:
+        raise ValueError("pgrep failed") from error
+    if processes.returncode not in (0, 1) or any(not pid.isdigit() for pid in processes.stdout.split()):
+        raise ValueError("pgrep failed")
+    own = str(os.getpid())
+    try:
+        probe = cmd("ps", "-o", "comm=", "-p", own)
+        comm = os.fsdecode(probe.stdout).strip().rsplit("/", 1)[-1]
+        control = cmd(*pgrep, re.escape(comm))
+        if probe.returncode or not comm or control.returncode or own.encode() not in control.stdout.split():
+            raise ValueError("pgrep or ps control failed")
+    except OSError as error:
+        raise ValueError("pgrep or ps control failed") from error
+    live, pids, versions = set(), set(), set()
+    records = sorted((home / ".claude/sessions").glob("*.json"))
+    records += sorted((home / ".claude-swap-backup/sessions").glob("*/sessions/*.json"))
+    for record in records:
+        try:
+            if not record.is_file():
+                continue
+            data = json.loads(record.read_bytes())
+            pid, start, sid, version = (data.get(key) for key in ("pid", "procStart", "sessionId", "version"))
+            if not str(pid).isascii() or not str(pid).isdigit() or start is None or not str(start) or not re.fullmatch(UUID, sid or ""):
+                raise ValueError("invalid record")
+        except FileNotFoundError:
+            continue
+        except (OSError, TypeError, AttributeError, ValueError) as error:
+            raise ValueError(f"unreadable record {record}") from error
+        start = str(start) if LINUX else str(start).replace(" ", "")
+        if not start or proc_start(pid) != start:
+            continue
+        live.add(sid)
+        pids.add(str(pid).encode())
+        versions.add(version if isinstance(version, str) and version else None)
+    for pid in processes.stdout.split():
+        if pid not in pids and not cmd("ps", "-p", pid).returncode:
+            raise ValueError(f"running claude {pid.decode()} has no matching record")
+    return live, versions
+
+
+def summary(label, dry, removed, kb, kept, reasons, suffix=""):
+    parts = [f"{count} {reason}" for count, reason in reasons if count]
+    explanation = f" ({', '.join(parts)})" if parts else ""
+    ok(f"{label}: {'would remove' if dry else 'removed'} {removed} ({kb} KB), kept {kept}{explanation}{suffix}")
+
+
+def sweep_cc_tmp(dry=False):
+    label = "Claude temp"
+    if LINUX and os.geteuid() == 0:
+        warn(f"{label}: run bench-clean as your regular user")
+        return
+    home = Path.home()
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") if LINUX else home / "Library/Caches"
+    base = Path(os.environ.get("CLAUDE_CODE_TMPDIR") or cache / "claude-code-tmp")
+    root = base / f"claude-{UID}"
+    if not root.is_dir():
+        skip(f"{label}: no folder yet")
+        return
+    if base.is_symlink() or root.is_symlink():
+        warn(f"{label}: {root} is a symlink, nothing swept")
+        return
+    try:
+        root = root.resolve(strict=True)
+        if not os.access(root, os.X_OK | os.R_OK):
+            raise PermissionError(root)
+    except OSError:
+        warn(f"{label}: cannot enter {root}, nothing swept")
+        return
+    try:
+        live, versions = claude_records(home)
+    except (OSError, ValueError) as error:
+        warn(f"{label}: {error}, nothing swept")
+        return
+    opened, failure = open_names(root, label)
+    if failure:
+        warn(f"{label}: {failure}, nothing swept")
+        return
+    open_keys = {b"/".join(name.split(b"/", 2)[:2]).rstrip(b"/") for name in opened}
+    days = 7 if LINUX else 14
+    cutoff = time.time() - days * DAY
+    counts = Counter()
+    removed = kb = others = 0
+    try:
+        entries = []
+        for entry in sorted(root.iterdir()):
+            if entry.name.startswith("cache-break-state-") and entry.suffix == ".json":
+                entries.append(entry)
+            elif entry.name == "bundled-skills" or entry.name.startswith("-"):
+                if entry.is_symlink():
+                    counts["links"] += 1
+                elif entry.is_dir():
+                    entries.extend(sorted(entry.iterdir()))
+                elif entry.name != "bundled-skills":
+                    others += 1
+            else:
+                others += 1
+        device = root.stat().st_dev if LINUX else None
+    except OSError as error:
+        warn(f"{label}: cannot list {root}: {error}, nothing swept")
+        return
+    for entry in entries:
+        key = str(entry.relative_to(root))
+        encoded = os.fsencode(key)
+        if LINUX and (not all(32 <= byte < 127 for byte in encoded) or b"\\" in encoded or b"|" in encoded):
+            counts["unfinished"] += 1
+            continue
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            counts["changed"] += 1
+            continue
+        if stat.S_ISLNK(info.st_mode) or entry.parent.is_symlink():
+            counts["links"] += 1
+            continue
+        ident = entry.name
+        if entry.parent == root:
+            ident = ident.removeprefix("cache-break-state-").removesuffix(".json")
+            eligible = stat.S_ISREG(info.st_mode) and re.fullmatch(UUID, ident)
+        elif entry.parent.name == "bundled-skills":
+            eligible = stat.S_ISDIR(info.st_mode) and None not in versions and ident not in versions
+        else:
+            eligible = stat.S_ISDIR(info.st_mode) and re.fullmatch(UUID, ident)
+        if not eligible:
+            counts["unfinished"] += 1
+        elif ident in live:
+            counts["live"] += 1
+        elif encoded in open_keys or escaped_lsof(encoded) in open_keys:
+            counts["opened"] += 1
+        elif (blocks := tree_blocks(entry, cutoff, device)) is None:
+            counts["changed"] += 1
+        elif dry or remove_entry(entry, info, device):
+            size = (blocks + 1) // 2
+            ok(f"{label}: {'would remove' if dry else 'removed'} {key} ({size} KB)")
+            removed += 1
+            kb += size
+        else:
+            counts["failed"] += 1
+            warn(f"{label}: removing {key} failed")
+    summary(label, dry, removed, kb, sum(counts.values()), [
+        (counts["changed"], f"changed within {days} days or unreadable"), (counts["live"], "live session"),
+        (counts["opened"], "files open"), (counts["links"], "symlink"),
+        (counts["unfinished"], "not a finished session's entry"), (counts["failed"], "removal failed"),
+    ], f", {others} other top-level entries left alone")
+
+
+def resolve_tmpdir():
+    if "TMPDIR" not in os.environ:
+        raise ValueError("TMPDIR is unset")
+    if not os.environ["TMPDIR"]:
+        raise ValueError("TMPDIR is empty")
+    path = Path(os.environ["TMPDIR"])
+    if path.is_symlink():
+        raise ValueError("TMPDIR is a symlink")
+    try:
+        path = path.resolve(strict=True)
+        if not path.is_dir() or not os.access(path, os.X_OK):
+            raise OSError(path)
+    except OSError as error:
+        raise ValueError("cannot enter TMPDIR") from error
+    if not str(path).startswith(("/private/var/folders/", "/var/folders/")):
+        raise ValueError("TMPDIR resolves outside /var/folders")
+    return path
+
+
+def escaped_lsof(name):
+    escapes = dict(zip(b"\\\n\r\t\b\f", (b"\\\\", b"\\n", b"\\r", b"\\t", b"\\b", b"\\f")))
+    return b"".join(escapes.get(byte, b"^" + bytes([byte + 64]) if byte < 32 else
+                                bytes([byte]) if byte < 127 else f"\\x{byte:02x}".encode()) for byte in name)
+
+
+def sweep_tmpdir(dry=False, linux_root=Path("/tmp")):
+    label = "Temp dir"
+    if LINUX and os.geteuid() == 0:
+        warn(f"{label}: run bench-clean as your regular user")
+        return
+    try:
+        root = linux_root if LINUX else resolve_tmpdir()
+        if root.is_symlink():
+            raise ValueError(f"{root} is a symlink")
+    except (OSError, ValueError) as error:
+        warn(f"{label}: {error}, nothing swept")
+        return
+    opened, failure = open_names(root, label)
+    if failure:
+        warn(f"{label}: {failure}, nothing swept")
+        return
+    try:
+        entries = list(root.iterdir())
+        device = root.stat().st_dev if LINUX else None
+    except OSError:
+        warn(f"{label}: could not complete the temp scan")
+        return
+    open_keys = {name.split(b"/", 1)[0] for name in opened}
+    days = 7 if LINUX else 2
+    cutoff = time.time() - days * DAY
+    counts, shapes, allocated = Counter(), Counter(), Counter()
+    for entry in entries:
+        kind = next((name for name, pattern in TEMP_SHAPES if re.search(pattern, entry.name, re.DOTALL)), None)
+        if not kind or entry.name.startswith("com.apple."):
+            counts["other"] += 1
+            continue
+        try:
+            info = entry.lstat()
+        except OSError:
+            counts["foreign"] += 1
+            continue
+        encoded = os.fsencode(entry.name)
+        if info.st_uid != UID or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            counts["foreign"] += 1
+        elif encoded in open_keys or escaped_lsof(encoded) in open_keys:
+            counts["opened"] += 1
+        elif (blocks := tree_blocks(entry, cutoff, device, UID if LINUX else None)) is None:
+            counts["changed"] += 1
+        elif dry or remove_entry(entry, info, device, UID if LINUX else None, writable=True):
+            shapes[kind] += 1
+            allocated[kind] += blocks
+        else:
+            counts["failed"] += 1
+            warn(f"{label}: removing {shlex.quote(entry.name)} failed")
+    kb = 0
+    for kind, _ in TEMP_SHAPES:
+        if shapes[kind]:
+            size = (allocated[kind] + 1) // 2
+            ok(f"{label}: {'would remove' if dry else 'removed'} {shapes[kind]} {kind} ({size} KB)")
+            kb += size
+    summary(label, dry, sum(shapes.values()), kb, sum(counts.values()) - counts["other"], [
+        (counts["changed"], f"changed within {days} days or unreadable"), (counts["opened"], "files open"),
+        (counts["foreign"], "not the user's plain file or folder"), (counts["failed"], "removal failed"),
+    ], f", {counts['other']} other entries left alone")
+
+
+def rollouts(base):
+    def fail(error):
+        raise error
+
+    try:
+        for root in (base / "sessions", base / "archived_sessions"):
+            if root.is_symlink() or (strict_exists(root) and not root.is_dir()):
+                raise OSError(root)
+            if not root.is_dir():
+                continue
+            for folder, _, files in os.walk(root, onerror=fail):
+                for name in files:
+                    if name.startswith("rollout-") and name.endswith(".jsonl"):
+                        file = Path(folder, name)
+                        if stat.S_ISREG(file.lstat().st_mode):
+                            yield file, root.name == "sessions"
+    except OSError as error:
+        raise ValueError("cannot list rollouts") from error
+
+
+def codex_plan(base, cutoff):
+    parents, paths, old, named, protected = {}, {}, set(), set(), set()
+    for file, active in rollouts(base):
+        try:
+            fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as handle:
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("not a file")
+                meta = json.loads(handle.readline())
+            payload = meta["payload"]
+            ident, parent = payload["id"], payload.get("parent_thread_id")
+            if meta["type"] != "session_meta" or not re.fullmatch(UUID, ident, re.IGNORECASE) or (
+                parent is not None and not re.fullmatch(UUID, parent, re.IGNORECASE)
+            ):
+                raise ValueError("invalid metadata")
+            ident = ident.lower()
+            match = ROLLOUT.fullmatch(file.name)
+            if ident in parents or (active and match and match[1].lower() != ident):
+                raise ValueError("duplicate or inconsistent id")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise ValueError(f"cannot read session_meta for {file}") from error
+        parents[ident] = parent.lower() if parent else None
+        if active:
+            paths[ident] = file, info
+            if match:
+                named.add(ident)
+        if info.st_mtime < cutoff:
+            old.add(ident)
+    for ident in parents:
+        seen = set()
+        ancestor = ident
+        while ancestor in parents:
+            if ancestor in seen:
+                raise ValueError(f"parent cycle at {ancestor}")
+            seen.add(ancestor)
+            ancestor = parents[ancestor]
+        if ident not in old:
+            protected.update(seen)
+    groups = defaultdict(list)
+    for ident, path in paths.items():
+        ancestor, target = ident, None
+        while ancestor in parents and ancestor not in protected:
+            if ancestor in named:
+                target = ancestor
+            ancestor = parents[ancestor]
+        if target is not None:
+            groups[target].append(path)
+    blocked = named & protected
+    return groups, len(blocked - old), len(blocked & old)
+
+
+def sweep_codex(dry=False):
+    base = Path.home() / ".codex"
+    root = base / "generated_images"
+    for path in (base, base / "sessions", root):
+        if path.is_symlink():
+            warn(f"Codex: {path} is a symlink, nothing swept")
+            return
+    if not base.is_dir():
+        skip("Codex: no folder yet")
+        return
+    cutoff = time.time() - 30 * DAY
+    try:
+        groups, newer, blocked = codex_plan(base, cutoff)
+    except ValueError as error:
+        warn(f"Codex sessions: {error}, nothing swept")
+        return
+    removed = kb = 0
+    if not (base / "sessions").is_dir():
+        skip("Codex sessions: no folder yet")
+    elif not dry and not all(shutil.which(command) for command in ("codex", "gtimeout")):
+        warn("Codex sessions: codex or gtimeout missing, no sessions deleted")
+    else:
+        for ident, files in groups.items():
+            try:
+                if any(stamp(file.lstat()) != stamp(info) for file, info in files):
+                    continue
+            except OSError:
+                continue
+            if not dry:
+                result = sp.run(["gtimeout", "--signal=KILL", "60s", "codex", "delete", "--force", ident],
+                                check=False, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                                env={**os.environ, "CODEX_HOME": str(base)})
+                if result.returncode or any(strict_exists(file) for file, _ in files):
+                    warn(f"Codex sessions: deleting {ident} failed, stopping session sweep")
+                    break
+            removed += len(files)
+            kb += sum((info.st_blocks + 1) // 2 for _, info in files)
+    ok(f"Codex sessions: {'would remove' if dry else 'removed'} {removed} ({kb} KB), kept {newer} newer than 30 days, {blocked} with a newer subagent session")
+    if not root.is_dir():
+        skip("Codex images: no folder yet")
+        return
+    try:
+        linked = {match[1].lower() for file, _ in rollouts(base) if (match := ROLLOUT.fullmatch(file.name))}
+        entries = list(root.iterdir())
+    except (OSError, ValueError) as error:
+        warn(f"Codex images: {error}, nothing swept")
+        return
+    counts = Counter()
+    removed = kb = 0
+    for entry in entries:
+        try:
+            info = entry.lstat()
+        except OSError:
+            counts["recent"] += 1
+            continue
+        if not stat.S_ISDIR(info.st_mode) or not re.fullmatch(UUID, entry.name, re.IGNORECASE):
+            counts["other"] += 1
+        elif (blocks := tree_blocks(entry, cutoff)) is None:
+            counts["recent"] += 1
+        elif entry.name.lower() in linked:
+            counts["linked"] += 1
+        elif dry or remove_entry(entry, info):
+            removed += 1
+            kb += (blocks + 1) // 2
+        else:
+            counts["failed"] += 1
+            warn(f"Codex images: removing {entry.name} failed")
+    summary("Codex images", dry, removed, kb, sum(counts.values()), [
+        (counts["recent"], "changed within 30 days or unreadable"), (counts["linked"], "session still exists"),
+        (counts["other"], "not a UUID folder"), (counts["failed"], "removal failed"),
+    ])
+
+
+def sweep_t3_logs(dry=False):
+    label = "T3 provider logs"
+    root = Path.home() / ".t3"
+    for part in ("", "userdata", "logs", "provider"):
+        root /= part
+        if root.is_symlink():
+            warn(f"{label}: {root} is a symlink, nothing swept")
+            return
+    if not root.is_dir():
+        skip(f"{label}: no folder yet")
+        return
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        warn(f"{label}: could not list folder, nothing swept")
+        return
+    cutoff = time.time() - 14 * DAY
+    removed = kb = failed = 0
+    for entry in entries:
+        try:
+            info = entry.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_mtime >= cutoff:
+            continue
+        if dry or remove_entry(entry, info):
+            removed += 1
+            kb += (info.st_blocks + 1) // 2
+        else:
+            failed += 1
+            warn(f"{label}: removing {entry.name} failed")
+    summary(label, dry, removed, kb, len(entries) - removed, [(failed, "removal failed")])
+
+
+def clean_linux(dry=False):
+    OUTPUT.report("Claude Code temp folders", lambda: sweep_cc_tmp(dry))
+    OUTPUT.report("Linux temp entries older than 7 days", lambda: sweep_tmpdir(dry))
+    if dry:
+        print("Would clear package cache (pacman) and mise cache where installed")
+        print("Would clear Docker builder cache if the daemon is reachable")
+        return
+    elevate = ["sudo", "-n"] if os.geteuid() else []
+    if elevate and not shutil.which("sudo"):
+        skip("Package cache: requires root or non-interactive sudo")
+    elif shutil.which("pacman"):
+        OUTPUT.tool("Pacman cache", *elevate, "pacman", "-Sc", "--noconfirm")
+    if shutil.which("mise"):
+        OUTPUT.tool("mise cache", "mise", "cache", "clear")
+    if shutil.which("docker") and not cmd("docker", "info").returncode:
+        OUTPUT.tool("Docker builder cache", "docker", "builder", "prune", "--force")
+
+
+def brew_ready():
+    if not shutil.which("brew"):
+        return False
+    repository = os.fsdecode(cmd("brew", "--repository").stdout).strip()
+    try:
+        data = (Path(repository) / "Library/Homebrew/macos_version.rb").read_text()
+        newest = max(map(int, re.findall(r"^[ \t]*[a-z0-9_]+:[ \t]*[\"']?(\d+)", data, re.MULTILINE | re.IGNORECASE)))
+        major = int(cmd("sw_vers", "-productVersion").stdout.split(b".", 1)[0])
+    except (OSError, ValueError):
+        return True
+    if major <= newest:
+        return True
+    warn(f"Homebrew has no bottles for macOS {major} yet (newest: {newest}) — skipping brew steps")
+    skip("tag is arm64_dunno; formulae.brew.sh 404s until Homebrew ships macOS support")
+    return False
+
+
+def clean_mac(dry):
+    home = Path.home()
+    if not dry:
+        if brew_ready():
+            OUTPUT.tool("Homebrew cleanup", "brew", "cleanup", "-s")
+        if shutil.which("fd"):
+            # Skip shares, backups and client repos that track these files.
+            excludes = ["*BACKUP*", "*timemachine*", "*TimeMachine*", "/System/Volumes/Data", "/Volumes", home / "OrbStack", home / "dev"]
+            OUTPUT.tool("Sweep .DS_Store", "fd", "-H", "-I", "-t", "f", "-g", ".DS_Store", "/",
+                        *(arg for path in excludes for arg in ("--exclude", path)), "-X", "rm", "-f")
+        OUTPUT.tool("Claude HTTP cache", "rm", "-rf", home / "Library/Application Support/Claude/Cache")
+    for label, sweep in [("Claude Code temp folders", sweep_cc_tmp), ("Temp folder leftovers", sweep_tmpdir),
+                         ("Codex sessions and images", sweep_codex), ("T3 provider logs", sweep_t3_logs)]:
+        OUTPUT.report(label + (" (dry run)" if dry else ""), partial(sweep, dry))
+    if not dry:
+        step("Done")
+
+
+def puppeteer(dry):
+    try:
+        sweep_puppeteer_cache(Path.home().resolve(), dry)
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        print(f"Puppeteer: stopped cleanup: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    choices = parser.add_mutually_exclusive_group()
+    choices.add_argument("--agent-stores-only", action="store_true")
+    choices.add_argument("--puppeteer-only", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    if args.puppeteer_only:
+        return puppeteer(args.dry_run)
+    os.environ["PATH"] = str(Path.home() / ".local/share/mise/shims") + os.pathsep + os.environ.get("PATH", "")
+    os.environ["NPM_CONFIG_FUND"] = "false"
+    if args.agent_stores_only:
+        return _clean_agent_stores.main()
+    with OUTPUT.maintenance(args.dry_run):
+        OUTPUT.report("Stale agent project stores", _clean_agent_stores.main)
+        OUTPUT.report("Puppeteer browser cache", lambda: puppeteer(args.dry_run))
+        (clean_linux if LINUX else clean_mac)(args.dry_run)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        sys.exit(f"bench-clean: {error}")

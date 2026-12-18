@@ -56,8 +56,27 @@ missing_fonts() { comm -23 <(sort "$1") <(ls "$2" 2>/dev/null | sort); }
 # Decode only URLs: a plain path may contain a literal %. Expand the
 # snapshot's leading $HOME token for the current user.
 parse_dock() {
-  awk -F'\t' '$2 ~ /^(file:\/\/|\/|\$HOME)/ { print $2 }' "$1" \
-    | perl -pe 's{^file://}{} and s/%([0-9A-Fa-f]{2})/chr hex $1/ge; s{/$}{}; s{^\$HOME}{$ENV{HOME}}'
+  python3 -I - "$1" 3<&0 <<'PY'
+import os
+import sys
+from urllib.parse import unquote_to_bytes
+
+# The code heredoc uses stdin; fd 3 retains the piped dockutil snapshot.
+with open(3 if sys.argv[1] == "/dev/stdin" else sys.argv[1], "rb") as snapshot:
+    for line in snapshot:
+        fields = line.rstrip(b"\n").split(b"\t")
+        if len(fields) < 2:
+            continue
+        path = fields[1]
+        if path.startswith(b"file://"):
+            path = unquote_to_bytes(path[7:])
+        elif not path.startswith((b"/", b"$HOME")):
+            continue
+        path = path.removesuffix(b"/")
+        if path.startswith(b"$HOME"):
+            path = os.environb[b"HOME"] + path[5:]
+        sys.stdout.buffer.write(path + b"\n")
+PY
 }
 # `mysides list` ("Name -> URL") -> "name<TAB>url", $HOME token expanded (see
 # parse_dock). Finder built-ins (iCloud, AirDrop: non-file URLs) are dropped;

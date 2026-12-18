@@ -30,7 +30,7 @@ macos/home/           # Client Stow overlay: Git alias, pi and mise additions (c
 macos/calcopy/        # Swift EventKit helper; the signed bundle stays in .calcopy/
 macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
 linux/                # Workstation/server: install.sh sets up tools via pacman, then runs the
-                      # three steps below when .bench-linux exists; packages-arch.txt (packages-debian.txt unused)
+                      # three steps below when .bench-linux exists; packages-arch.txt
 linux/system.py       # Opt-in Arch policy from .bench-linux (SSH, ufw, boot, power, logging), run as root
 linux/services.py     # T3 and cswap user services, T3 Connect, LAN rule; writes ~/.t3/service.env from service.env.example
                       # and its runtime cache variables into ~/.codex/config.toml

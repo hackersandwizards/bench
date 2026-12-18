@@ -112,6 +112,11 @@ def puppeteer_candidates(root, now, pins):
     return [candidate for candidate in candidates if candidate[0] not in keep]
 
 
+def stamp(path):
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
 def sweep_puppeteer_cache(home, dry):
     cache = home / ".cache/puppeteer"
     if any(path.is_symlink() for path in (cache.parent, cache)):
@@ -126,19 +131,29 @@ def sweep_puppeteer_cache(home, dry):
         except (OSError, ValueError) as error:
             print(f"Puppeteer: keeping builds; pin scan failed: {error}", file=sys.stderr)
     for root in roots:
+        root_stamp = stamp(root)
         candidates = puppeteer_candidates(root, now, pins[root.name] if pins is not None else None)
+        candidates = [candidate for candidate in candidates if puppeteer_tree_old(candidate[0], candidate[2])]
+        if not candidates:
+            continue
+        names = {path.name for path in root.iterdir()}
+        if stamp(root) != root_stamp or root.is_symlink():
+            continue
+        # All candidates share this controlled snapshot. Stop using it if the
+        # directory changes apart from the entries we removed ourselves.
+        opened = puppeteer_open_entries(root)
+        if any(name.startswith(".install-tmp-") for name in opened):
+            continue
         for entry, version, cutoff, info in candidates:
-            root_stamp = root.lstat()
+            if stamp(root) != root_stamp or root.is_symlink():
+                break
             if not puppeteer_tree_old(entry, cutoff):
                 continue
-            opened = puppeteer_open_entries(root)
-            if any(name.startswith(".install-tmp-") for name in opened):
-                break
             # An open archive protects its output directory, and vice versa.
             if any(name.startswith(version + "-") or name.endswith("-" + version) for name in opened):
                 continue
             current = entry.lstat()
-            if (root.lstat().st_ctime_ns != root_stamp.st_ctime_ns or root.is_symlink()
+            if (stamp(root) != root_stamp or root.is_symlink()
                     or (current.st_dev, current.st_ino, current.st_ctime_ns) != (info.st_dev, info.st_ino, info.st_ctime_ns)):
                 continue
             if not dry:
@@ -146,7 +161,14 @@ def sweep_puppeteer_cache(home, dry):
                     shutil.rmtree(entry)
                 else:
                     entry.unlink()
+                names.remove(entry.name)
             print(f"{'would remove' if dry else 'removed'} {entry}")
+            if not dry:
+                changed_root = stamp(root)
+                if (changed_root[:2] != root_stamp[:2] or root.is_symlink()
+                        or {path.name for path in root.iterdir()} != names):
+                    break
+                root_stamp = changed_root
 
 
 if __name__ == "__main__":

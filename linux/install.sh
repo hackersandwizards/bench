@@ -117,7 +117,7 @@ fi
 step 'Shell startup'
 quoted_repo=${REPO_ROOT//\'/\'\\\'\'}
 # shellcheck disable=SC2016
-# Arch's /etc/profile.d/perlbin.sh adds the perl dirs (shasum) for login shells only.
+# Arch's /etc/profile.d/perlbin.sh adds the directory holding shasum for login shells only.
 profile_line='export PATH='"'$quoted_repo/bin'"':"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/mise/shims:$PATH:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl"'
 # ~/.profile serves sh and bash logins; zsh reads only ~/.zshenv for `ssh host command`.
 cache_line='export NODE_DISABLE_COMPILE_CACHE=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0'

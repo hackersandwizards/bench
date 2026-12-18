@@ -21,27 +21,33 @@ def replace_line(text, pattern, value, path):
     return result
 
 
-def limine(menu, entry):
-    # Entry numbers include expanded directories, but not children of closed ones.
-    headers = re.findall(r"^[ \t]*(/+)(\+?)", menu, re.MULTILINE)
+def limine_entry(menu, entry):
+    """Return the body of a numbered visible Limine leaf, or reject the menu."""
+    headers = list(re.finditer(r"^[ \t]*(/+)(\+?)[^\n]*", menu, re.MULTILINE))
     ancestors = []
-    visible = 0
-    for i, (slashes, expanded) in enumerate(headers):
-        depth = len(slashes)
+    visible = []
+    for i, header in enumerate(headers):
+        depth = len(header[1])
         if depth > len(ancestors) + 1:
-            sys.exit("Check the entry nesting in /boot/limine.conf.")
-        ancestors = ancestors[: depth - 1]
+            raise ValueError("Check the entry nesting in /boot/limine.conf.")
+        ancestors = ancestors[:depth - 1]
         if all(ancestors):
-            visible += 1
-            if visible == entry:
-                if i + 1 < len(headers) and len(headers[i + 1][0]) > depth:
-                    sys.exit("Choose a boot entry, not a directory, in .bench-linux.")
-                break
-        ancestors.append(bool(expanded))
-    else:
-        sys.exit(
-            "Choose a visible limine_entry from /boot/limine.conf in .bench-linux."
-        )
+            visible.append(i)
+        ancestors.append(bool(header[2]))
+    if not 1 <= entry <= len(visible):
+        raise ValueError("Choose a visible limine_entry from /boot/limine.conf in .bench-linux.")
+    i = visible[entry - 1]
+    following = headers[i + 1] if i + 1 < len(headers) else None
+    if following and len(following[1]) > len(headers[i][1]):
+        raise ValueError("Choose a boot entry, not a directory, in .bench-linux.")
+    return menu[headers[i].end():following.start() if following else len(menu)]
+
+
+def limine(menu, entry):
+    try:
+        limine_entry(menu, entry)
+    except ValueError as error:
+        sys.exit(str(error))
     pattern = r"^default_entry:.*$"
     updated = replace_line(
         menu, pattern, f"default_entry: {entry}", "/boot/limine.conf"

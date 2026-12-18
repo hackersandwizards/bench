@@ -1,183 +1,23 @@
-#!/usr/bin/env bash
-# List, plan or rewrite every reference to a folder before or after it moves.
-# Usage: bench-paths <old>                 list references and live processes
-#        bench-paths <old> <new>           print the rewrite plan
-#        bench-paths --apply <old> <new>   rewrite what is safe now, list the rest
-# The stores and why each is handled the way it is: docs/path-stores.md.
-# Moving the folder stays with the caller, and --apply runs after it: a
-# symlinked config resolves only once the link points at the moved tree.
-set -uo pipefail
+#!/usr/bin/env python3
+"""List, plan or rewrite path references after a move. See docs/path-stores.md."""
 
-# shellcheck source-path=SCRIPTDIR
-# shellcheck source=_lib.sh
-. "$(dirname "$0")/_lib.sh"
+import argparse
+import json
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess as sp
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
 
-apply=0
-[[ ${1:-} == --apply ]] && { apply=1; shift; }
-(( $# == 1 || $# == 2 )) || { echo "usage: bench-paths [--apply] <old> [<new>]" >&2; exit 2; }
-# The logical $PWD, so /var stays /var where macOS links it to /private/var.
-abspath() { python3 -I -c 'import os,sys; print(os.path.normpath(os.path.join(os.environ["PWD"], os.path.expanduser(sys.argv[1]))))' "$1"; }
-old=$(abspath "$1"); new=${2:+$(abspath "$2")}
-[[ $old == "$new" ]] && { echo "old and new are the same path" >&2; exit 2; }
-(( apply )) && [[ -z $new ]] && { echo "--apply needs <new>" >&2; exit 2; }
-(( apply )) && { [[ -e $new && ! -e $old ]] || { echo "--apply runs after the move: $new must exist and $old must not" >&2; exit 2; }; }
+sys.dont_write_bytecode = True
+from _clean_agent_stores import encode
 
-# Every spelling a store uses for the same folder, as O0..O$NK/N0..N$NK for perl.
-# O5 is the transcript folder that Codex's import ledger names; the projects
-# step below adds one pair per subfolder project from O6 on.
-enc() { printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
-O5="/.claude/projects/$(enc "$old")/" N5="/.claude/projects/$(enc "$new")/" NK=5
-export O0="$old" N0="$new" O5 N5 NK
-if [[ $old == "$HOME"/* ]]; then
-  rel=${old#"$HOME"/} nrel=${new#"$HOME"/}
-  [[ $new == "$HOME"/* ]] || nrel=""
-  i=1
-  # shellcheck disable=SC2088,SC2016  # literal spellings, never expanded
-  for pre in '~/' '$HOME/' '${HOME}/'; do
-    export "O$i=$pre$rel"
-    # A new path outside $HOME has no relative spelling: write it absolute.
-    if [[ -n $nrel ]]; then export "N$i=$pre$nrel"; else export "N$i=$new"; fi
-    i=$((i + 1))
-  done
-fi
-# shellcheck disable=SC2016  # perl code
-PL='BEGIN { @f = map { my $o = $ENV{"O$_"}; [$o =~ m{/$} ? qr/\Q$o\E/ : qr/\Q$o\E(?![\w-]|\.\w)/, $ENV{"N$_"}] } grep { defined $ENV{"O$_"} } 0..$ENV{NK} }'
-# On stdin: perl -n would run a file name ending in | as a command.
-count_refs() { perl -ne "$PL"' my $l = $_; $c += () = $l =~ /$_->[0]/g for @f; END { print $c + 0 }' < "$1"; }
-# shellcheck disable=SC2016  # perl code
-REPL='for my $x (@f) { my $n = $x->[1]; s/$x->[0]/$n/g }'
-# perl -i only warns and exits 0 where it cannot replace the file: the warning has to die.
-rewrite_file() { perl -i.bench-paths-bak -pe 'BEGIN { $SIG{__WARN__} = sub { die @_ } } '"$PL$REPL" "$1"; }
-# A live Claude Code session re-reads its config before it writes it, so the
-# file may change under it as long as no reader ever sees half a file: write a
-# private copy beside it and rename it over the original.
-rewrite_atomic() (
-  umask 077
-  cp "$1" "$1.bench-paths-bak" && chmod 600 "$1.bench-paths-bak" || exit 1
-  tmp=$(mktemp "$1.bench-paths-XXXXXX") || exit 1
-  { perl -pe "$PL$REPL" < "$1" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$1"; } || { rm -f "$tmp"; exit 1; }
-)
-pats() { local i v; for ((i = 0; i <= NK; i++)); do v="O$i"; [[ -n ${!v:-} ]] && printf '%s\n' "${!v}"; done; }
-
-# ps, not pgrep: pgrep leaves out its own ancestors, so a run from inside a
-# Claude Code session or an app's terminal would miss that session or app.
-# comm is the executable's path, spaces included: the name follows the last slash.
-procs=$(ps -axo pid=,comm= | sed -E 's|^ *([0-9]+) +(.*/)?|\1 |')
-# The listing must hold this script itself, or an empty one would read as every app quit.
-grep -q "^$$ " <<< "$procs" || { echo "bench-paths: ps listed no process, not even this one; cannot tell which apps run" >&2; exit 1; }
-running() {  # running "a,b": the first of these process names that runs
-  local n names; IFS=, read -ra names <<< "$1"
-  for n in "${names[@]}"; do
-    grep -qxF -- "$n" < <(cut -d' ' -f2- <<< "$procs") || continue
-    printf '%s' "$n"; return 0
-  done
-  return 1
-}
-inside() { [[ $1 == "$old" || $1 == "$old"/* ]]; }
-moved() { printf '%s' "$new${1#"$old"}"; }
-# A moved transcript folder names its new path, so the next move finds it.
-recwd() { find "$1" -name '*.jsonl' -type f -exec perl -pi -e 's/"cwd":"\Q$ENV{O0}\E(?=["\/])/"cwd":"$ENV{N0}/g' {} +; }
-say() { printf '  %-9s %s\n' "$1" "$2"; }
-manual=()
-
-# A process that sat in old when it moved now reports the new path. lsof runs
-# from / so neither it nor this script's subshells count as processes inside
-# the folder.
-step "Processes with a working directory inside $old${new:+ or $new}"
-live=0 nproc=0
-claudes=" $(awk '$2 == "claude" && NF == 2 {printf "%s ", $1}' <<< "$procs") "
-cwds=$(cd / && lsof -d cwd -Fpcn 2>/dev/null | awk '/^p/{p=substr($0,2)} /^c/{c=substr($0,2)} /^n/{print p "\t" c "\t" substr($0,2)}')
-while IFS=$'\t' read -r pid cmd dir; do
-  [[ $pid == "$$" ]] && continue
-  inside "$dir" || { [[ -n $new ]] && [[ $dir == "$new" || $dir == "$new"/* ]]; } || continue
-  nproc=1
-  if [[ $claudes == *" $pid "* ]]; then live=1; say "$pid" "Claude Code session  $dir"; else say "$pid" "$cmd  $dir"; fi
-done <<< "$cwds"
-(( live )) && manual+=("close the Claude Code sessions listed under Processes, then rerun with --apply: they keep writing to the old project folder")
-(( nproc )) || say "none" ""
-
-step "Claude Code projects (~/.claude/projects/<encoded path>)"
-projects="$HOME/.claude/projects"
-e=$(enc "$old")
-for d in "$projects/$e" "$projects/$e"-*; do
-  [[ -d $d ]] || continue
-  cwd=$(rg -m1 -o -N --no-filename '"cwd":"[^"]*"' "$d" -g '*.jsonl' 2>/dev/null | head -1 | sed 's/^"cwd":"//; s/"$//')
-  if [[ -z $cwd ]]; then
-    [[ $d == "$projects/$e" ]] || { say "check" "${d#"$projects"/} (no transcript names its folder)"; continue; }
-    cwd=$old
-  fi
-  inside "$cwd" || continue
-  if [[ $d != "$projects/$e" ]]; then
-    NK=$((NK + 1)); export "O$NK=/.claude/projects/${d#"$projects"/}/"
-    [[ -z $new ]] || export "N$NK=/.claude/projects/$(enc "$(moved "$cwd")")/"
-  fi
-  if [[ -z $new ]]; then say "found" "${d#"$projects"/}"; continue; fi
-  target="$projects/$(enc "$(moved "$cwd")")"
-  if [[ -e $target ]]; then manual+=("merge $d into existing $target by hand")
-  elif (( live )); then manual+=("mv '$d' '$target' (after the listed sessions close)")
-  elif (( apply )); then mv "$d" "$target" && recwd "$target" && say "renamed" "${d#"$projects"/} -> ${target#"$projects"/}"
-  else say "rename" "${d#"$projects"/} -> ${target#"$projects"/}"; fi
-done
-
-step "pi sessions (~/.pi/agent/sessions/--<path with / as ->--)"
-pisessions="$HOME/.pi/agent/sessions"
-pienc() { local p=${1#/}; printf -- '--%s--' "${p//\//-}"; }
-pe=$(pienc "$old")
-for d in "$pisessions/$pe" "$pisessions/${pe%--}"-*--; do
-  [[ -d $d ]] || continue
-  # The session header names the folder; a sibling sharing the prefix fails inside.
-  cwd=$(rg -m1 -o -N --no-filename '"cwd":"[^"]*"' "$d" -g '*.jsonl' 2>/dev/null | head -1 | sed 's/^"cwd":"//; s/"$//')
-  [[ -n $cwd ]] || { say "check" "${d#"$pisessions"/} (no session names its folder)"; continue; }
-  inside "$cwd" || continue
-  if [[ -z $new ]]; then say "found" "${d#"$pisessions"/}"; continue; fi
-  target="$pisessions/$(pienc "$(moved "$cwd")")"
-  if [[ -e $target ]]; then manual+=("merge $d into existing $target by hand")
-  elif (( live )); then manual+=("mv '$d' '$target' (after the listed sessions close)")
-  elif (( apply )); then mv "$d" "$target" && recwd "$target" && say "renamed" "${d#"$pisessions"/} -> ${target#"$pisessions"/}"
-  else say "rename" "${d#"$pisessions"/} -> ${target#"$pisessions"/}"; fi
-done
-
-step "Symlinks pointing into $old"
-while IFS=$'\t' read -r l t abs; do
-  inside "$abs" || continue
-  if [[ -z $new ]]; then say "found" "$l -> $t"; continue; fi
-  nt=$(moved "$abs")
-  [[ $t == /* ]] || nt=$(python3 -I -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$nt" "$(dirname "$l")")
-  if (( apply )); then ln -sfn "$nt" "$l" && say "relinked" "$l -> $nt"; else say "relink" "$l -> $nt"; fi
-done < <(
-  { find "$HOME" -maxdepth 3 \( -path "$HOME/Library" -o -path "$HOME/dev" -o -path "$HOME/opt" \) -prune -o -type l -print
-    find "$projects" "$HOME/.claude-swap-backup/sessions" -mindepth 2 -maxdepth 2 -type l
-  } 2>/dev/null | python3 -I -c '
-import os, sys
-for l in sys.stdin.read().splitlines():
-    t = os.readlink(l)
-    print(l, t, os.path.normpath(os.path.join(os.path.dirname(l), t)), sep="\t")'
-)
-for f in "$HOME"/.local/state/mise/trusted-configs/*; do
-  [[ -L $f ]] || continue
-  c=$(readlink "$f"); inside "$c" || continue
-  if [[ -z $new ]]; then say "mise" "trusted: $c"; else manual+=("mise trust '$(moved "$c")'"); fi
-done
-
-# Store table: kind|apps that must be quit|path|rg glob. text rewrites in
-# place; atomic rewrites a copy and renames it over the file, mode 600; sqlite rewrites the named table.column list; launchd is text plus a
-# reload; zoxide goes through its CLI; source is a copy whose source must
-# change; binary is listed only.
-AS="$HOME/Library/Application Support"
-zoxide_db() {
-  local legacy=${_ZO_DATA_DIR-$AS/zoxide}/db.zo xdg=${XDG_DATA_HOME:-} current version
-  [[ $xdg == /* ]] || xdg="$HOME/.local/share"
-  current=${_ZO_DATA_DIR-$xdg/zoxide}/db.txt
-  version=$(zoxide --version 2>/dev/null)
-  if [[ -e $current && ! $version =~ ^zoxide\ 0\.([0-9]|10)\. ]]; then
-    printf '%s\n' "$current"
-  else
-    printf '%s\n' "$legacy"
-  fi
-}
-
-stores() {
-  cat <<EOF
+STORE_TABLE = """
 atomic||$HOME/.claude.json|
 atomic||$HOME/.claude/.claude.json|
 text|claude|$HOME/.claude-swap-backup/configs|*.json
@@ -212,174 +52,470 @@ text||$HOME/.zshrc|
 text||$HOME/.zshenv|
 text||$HOME/.zprofile|
 sqlite||$HOME/.local/share/atuin|history.db history.cwd
-zoxide||$(zoxide_db)|
+zoxide||{zoxide_db}|
 launchd||$HOME/Library/LaunchAgents|*.plist
-EOF
-}
+"""
 
-# Counts or rewrites the given table.column list with the same end-of-path
-# rule as the perl above. argv: count|apply db old new table.column...
-SQLPY=$(cat <<'PY'
-import os, re, sqlite3, sys
-mode, db, old, new, *cols = sys.argv[1:]
-rx = re.compile(re.escape(old) + r"(?![\w-]|\.\w)")
-if mode == "apply":
-    con = sqlite3.connect(db)
-else:
+
+def run(*args, check=False, **kwargs):
+    return sp.run(args, check=check, capture_output=True, **kwargs)
+
+
+def step(label):
+    print(f"\n\033[1;36m▸ {label}\033[0m")
+
+
+def say(action, detail):
+    print(f"  {action:<9} {detail}")
+
+
+def warn(message):
+    print(f"\033[33m!\033[0m {message}", file=sys.stderr)
+
+
+def pi_encode(folder):
+    return f"--{folder.removeprefix('/').replace('/', '-')}--"
+
+
+def boundary(value):
+    if isinstance(value, bytes):
+        return re.escape(value) + (b"" if value.endswith(b"/") else rb"(?![\w-]|\.\w)")
+    return re.escape(value) + ("" if value.endswith("/") else r"(?![\w-]|\.\w)")
+
+
+def atomic_write(path, data, mode, check=None):
+    fd, tmp = tempfile.mkstemp(prefix=f"{path.name}.bench-paths-", dir=path.parent)
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        con.execute("select 1 from sqlite_master")
-    except sqlite3.Error:  # some live WAL databases refuse mode=ro: count the main file, WAL rows unseen
-        con = sqlite3.connect(f"file:{db}?immutable=1", uri=True)
-con.create_function("bp", 1, lambda s: rx.sub(lambda _: new, s) if isinstance(s, str) else s)
-have = {(t, c) for (t,) in con.execute("select name from sqlite_master where type='table'")
-        for (c,) in con.execute(f'select name from pragma_table_info("{t}")')}
-if mode == "apply":
-    os.umask(0o077)  # a backup of a private database stays private, even while it is written
-    con.backup(sqlite3.connect(db + ".bench-paths-bak"))
-total = 0
-for tc in cols:
-    t, c = tc.split(".")
-    if (t, c) not in have:
-        continue
-    if mode == "count":
-        total += sum(len(rx.findall(v)) for (v,) in con.execute(f'select "{c}" from "{t}" where instr("{c}", ?)', (old,)) if isinstance(v, str))
+        with os.fdopen(fd, "wb") as file:
+            os.fchmod(file.fileno(), mode)
+            file.write(data)
+        if check is not None and path.stat().st_ctime_ns != check:
+            raise OSError(f"file changed during rewrite: {path}")
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def sqlite_references(path, specs, rx, new=None):
+    def connection():
+        if new is not None:
+            return sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)
+        con = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            con.execute("select 1 from sqlite_master")
+        except sqlite3.Error:
+            con.close()
+            return sqlite3.connect(path.as_uri() + "?immutable=1", uri=True)
+        return con
+
+    with closing(connection()) as con, con:
+        if new is not None:
+            fd, tmp = tempfile.mkstemp(prefix=f"{path.name}.bench-paths-", dir=path.parent)
+            os.close(fd)
+            try:
+                with closing(sqlite3.connect(tmp)) as backup:
+                    con.backup(backup)
+                os.replace(tmp, path.with_name(path.name + ".bench-paths-bak"))
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+            con.create_function("matches_path", 1, lambda value: isinstance(value, str) and bool(rx.search(value)))
+            con.create_function("bp", 1, lambda value: rx.sub(lambda _: new, value) if isinstance(value, str) else value)
+        total = 0
+        for spec in specs:
+            table, column = spec.split(".")
+            if not con.execute("select 1 from pragma_table_info(?) where name = ?", (table, column)).fetchone():
+                continue
+            if new is None:
+                rows = con.execute(f'select "{column}" from "{table}"')
+                total += sum(len(rx.findall(row)) for (row,) in rows if isinstance(row, str))
+            else:
+                con.execute(f'update "{table}" set "{column}" = bp("{column}") where matches_path("{column}")')
+        return total
+
+
+def zoxide_db(home):
+    xdg = Path(os.environ.get("XDG_DATA_HOME", ""))
+    if not xdg.is_absolute():
+        xdg = home / ".local/share"
+    override = os.environ.get("_ZO_DATA_DIR")
+    current = (Path(override) if override is not None else xdg / "zoxide") / "db.txt"
+    if current.exists() and shutil.which("zoxide"):
+        version = run("zoxide", "--version").stdout
+        if not re.match(rb"zoxide 0\.([0-9]|10)\.", version):
+            return current
+    return (Path(override) if override is not None else home / "Library/Application Support/zoxide") / "db.zo"
+
+
+def zoxide_rows(path):
+    args = ("zoxide", "query", "--list", "--all", "--score")
+    if path.name == "db.txt":
+        result = run(*args)
     else:
-        total += con.execute(f'update "{t}" set "{c}" = bp("{c}") where instr("{c}", ?)', (old,)).rowcount
-con.commit()
-print(total)
-PY
-)
+        # A query may otherwise migrate and remove the legacy database.
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copyfile(path, Path(tmp) / "db.zo")
+            result = run(*args, env={**os.environ, "_ZO_DATA_DIR": tmp})
+    if result.returncode:
+        raise OSError(os.fsdecode(result.stderr).strip())
+    return [line.split(maxsplit=1) for line in os.fsdecode(result.stdout).splitlines() if line.strip()]
 
-zoxide_rows() (
-  if [[ $1 == */db.txt ]]; then
-    zoxide query --list --all --score
-    return
-  fi
-  # zoxide 0.11 migrates and removes db.zo even during a query.
-  local scratch output
-  scratch=$(mktemp -d) || return 1
-  trap 'rm -rf -- "$scratch"' EXIT
-  cp "$1" "$scratch/db.zo" || return 1
-  output=$(_ZO_DATA_DIR="$scratch" zoxide query --list --all --score 2>"$scratch/stderr") || {
-    cat "$scratch/stderr" >&2
-    return 1
-  }
-  printf '%s\n' "$output"
-)
 
-# zoxide entries inside old, as "<score> <path>", from the $zo_rows the store
-# loop read with one query.
-zo_inside() {
-  local s p
-  while read -r s p; do
-    inside "$p" && printf '%s %s\n' "$s" "$p"
-  done <<< "$zo_rows"
-}
-# The CLI exposes frecency, not rank, and add stamps now: a quarter of the
-# score matches the old score at this moment only.
-rewrite_zoxide() {
-  local rows r p t
-  rows=$(zo_inside)
-  cp "$1" "$1.bench-paths-bak" || return 1
-  while read -r r p; do
-    t=$(moved "$p")
-    if [[ -d $t ]]; then zoxide add -s "$(awk -v r="$r" 'BEGIN { print r / 4 }')" "$t" || return 1
-    else say "dropped" "$p"; fi
-    zoxide remove "$p" || return 1
-  done <<< "$rows"
-}
+def rg_files(roots, patterns, *options):
+    args = ["rg", "-l", "-0", "-F", *options]
+    for value, _ in patterns:
+        args.extend(["-e", value])
+    return [Path(os.fsdecode(name)) for name in run(*args, "--", *roots).stdout.split(b"\0") if name]
 
-step "Stores"
-pf=$(mktemp); trap 'rm -f "$pf"' EXIT
-pats > "$pf"
-while IFS='|' read -r kind apps path glob; do
-  [[ -e $path ]] || continue
-  if [[ $kind == sqlite ]]; then
-    read -r dbglob cols <<< "$glob"
-    # shellcheck disable=SC2086  # dbglob is a glob by design
-    files=$(shopt -s nullglob; printf '%s\n' "$path"/$dbglob)
-  elif [[ $kind == zoxide ]]; then
-    zo_rows=$(zoxide_rows "$path" 2>&1) || { warn "zoxide cannot read $path: $zo_rows"; continue; }
-    files=$path
-  else
-    # -L: Stow links configs under ~/.config into a repo; rg skips links otherwise.
-    args=(-l -L -F -f "$pf" --hidden --no-ignore --max-filesize 50M -g '!*.bench-paths-bak' "$path")
-    [[ $kind == binary ]] && args=(-a "${args[@]}")
-    [[ -n $glob ]] && args+=(-g "$glob")
-    files=$(rg "${args[@]}" 2>/dev/null)
-  fi
-  [[ -n $files ]] || continue
-  act=rewrite
-  if [[ -z $new ]]; then act=list
-  elif [[ $kind == source ]]; then act=manual; why="a copy: change the source it is synced from, then sync"
-  elif [[ $kind == binary ]]; then act=manual; why="app-internal state, not rewritten: open the folder in $apps after the move and check it"
-  elif [[ -n $apps ]] && busy=$(running "$apps"); then act=manual; why="quit every $busy process, then rerun with --apply"
-  fi
-  nf=0 nr=0 bad=0
-  while IFS= read -r f; do
-    if [[ $kind == sqlite ]]; then
-      # shellcheck disable=SC2086  # cols is a word list by design
-      n=$(python3 -I -c "$SQLPY" count "$f" "$old" "" $cols) || { warn "cannot read $f: not counted, not rewritten"; bad=$((bad + 1)); continue; }
-    elif [[ $kind == zoxide ]]; then
-      n=$(zo_inside | grep -c '')
-      # Before the move a folder sits at old, after it at new; at neither it is dropped.
-      if [[ -n $new ]] && (( !apply )); then
-        while read -r _ p; do [[ -d $p || -d $(moved "$p") ]] || say "drop" "$p"; done < <(zo_inside)
-      fi
-    else n=$(count_refs "$f"); fi
-    (( n )) || [[ $kind == binary ]] || continue
-    nf=$((nf + 1)) nr=$((nr + n))
-    if [[ $act == rewrite ]] && (( apply )); then
-      real=$(realpath "$f")
-      # shellcheck disable=SC2086
-      if [[ $kind == sqlite ]]; then python3 -I -c "$SQLPY" apply "$real" "$old" "$new" $cols >/dev/null
-      elif [[ $kind == zoxide ]]; then rewrite_zoxide "$real"
-      elif [[ $kind == atomic ]]; then rewrite_atomic "$real"
-      else rewrite_file "$real"; fi || { warn "rewrite failed: $f"; bad=$((bad + 1)); }
-    fi
-  done <<< "$files"
-  (( nf + bad )) || continue
-  where=$path; [[ -n $glob ]] && where="$path [$glob]"
-  label="$where: $nf file(s), $nr ref(s)"; [[ $kind == binary ]] && label="$where: $nf file(s)"
-  case $act in
-    list)    say "$kind" "$label${apps:+  (app: $apps)}" ;;
-    manual)  manual+=("$label — $why") ;;
-    rewrite) if (( bad )); then manual+=("$label — $bad file(s) not rewritten: clear what the warn above names, then rerun with --apply")
-             elif (( apply )); then say "rewrote" "$label"; else say "rewrite" "$label"; fi ;;
-  esac
-  [[ $act == rewrite && $kind == launchd ]] && manual+=("reload each rewritten agent under $path: launchctl bootout gui/$UID <plist>; launchctl bootstrap gui/$UID <plist>")
-done < <(stores)
 
-step "Git worktrees (absolute links between a repo and its worktrees)"
-tree=$old; [[ -d $tree || -z $new ]] || tree=$new
-while IFS= read -r g; do
-  repo=$(dirname "$g")
-  # A submodule's .git file points relative and moves with it; a worktree's is absolute.
-  if [[ -f $g ]]; then grep -q '^gitdir: /.*/worktrees/' "$g" || continue
-  else [[ -n $(ls -A "$g/worktrees" 2>/dev/null) ]] || continue; fi
-  if [[ -z $new ]]; then say "found" "$repo"; continue; fi
-  [[ $tree == "$old" ]] && repo=$(moved "$repo")
-  manual+=("after the move: git -C '$repo' worktree repair")
-done < <([[ -d $tree ]] && find "$tree" -maxdepth 6 -name node_modules -prune -o -name .git -print 2>/dev/null)
+def walk(root, depth=None, prune=()):
+    for folder, dirs, files in os.walk(root):
+        path = Path(folder)
+        level = len(path.relative_to(root).parts)
+        dirs[:] = [name for name in dirs if name not in prune and path / name not in prune]
+        if depth is not None and level >= depth:
+            dirs.clear()
+            continue
+        yield from (path / name for name in sorted(dirs + files))
 
-step "Containers with a mount inside $old"
-if ! have docker; then :
-elif ! ids=$(docker ps -aq 2>/dev/null); then
-  say "skipped" "docker does not answer: containers not checked"
-  [[ -z $new ]] || manual+=("start Docker and rerun: containers were not checked for a mount inside $old")
-elif [[ -n $ids ]]; then
-  # shellcheck disable=SC2086
-  while read -r name srcs; do
-    for s in $srcs; do inside "$s" || continue; say "mount" "$name $s"; manual+=("recreate container $name: its mount $s keeps the old source"); done
-  done < <(docker inspect -f '{{.Name}}{{range .Mounts}} {{.Source}}{{end}}' $ids 2>/dev/null)
-fi
 
-step "Files in other repositories under ~/dev and ~/opt (their owners change them)"
-rg -l -F -f "$pf" "$HOME/dev" "$HOME/opt" --hidden --max-filesize 1M -g '!**/node_modules/**' -g '!.git' 2>/dev/null \
-  | while IFS= read -r f; do inside "$f" || [[ -n $new && ( $f == "$new" || $f == "$new"/* ) ]] || say "repo" "$f"; done
+class Move:
+    def __init__(self, old, new, apply):
+        self.old, self.new, self.apply = old, new, apply
+        self.home = Path.home()
+        self.projects = self.home / ".claude/projects"
+        self.manual = []
+        self.live = False
+        self.patterns = [(old, new)]
+        if old.startswith(f"{self.home}/"):
+            for prefix in ("~/", "$HOME/", "${HOME}/"):
+                self.patterns.append((prefix + old[len(str(self.home)) + 1:],
+                                      prefix + new[len(str(self.home)) + 1:] if new.startswith(f"{self.home}/") else new))
+        self.patterns.append((f"/.claude/projects/{encode(old)}/", f"/.claude/projects/{encode(new)}/"))
 
-if [[ -n $new ]]; then
-  step "Manual steps"
-  if ((${#manual[@]})); then printf '  - %s\n' "${manual[@]}"; else say "none" ""; fi
-fi
+    def inside(self, value, root=None):
+        root = self.old if root is None else root
+        return bool(root) and (value == root or value.startswith(root + "/"))
+
+    def moved(self, value):
+        return self.new + value[len(self.old):]
+
+    def processes(self):
+        result = run("ps", "-axo", "pid=,comm=")
+        self.procs = {}
+        for line in os.fsdecode(result.stdout).splitlines():
+            fields = line.strip().split(maxsplit=1)
+            if len(fields) == 2 and fields[0].isdigit():
+                self.procs[fields[0]] = fields[1].rsplit("/", 1)[-1]
+        own = str(os.getpid())
+        if result.returncode or own not in self.procs:
+            raise OSError("ps listed no process, not even this one; cannot tell which apps run")
+        step(f"Processes with a working directory inside {self.old}" + (f" or {self.new}" if self.new else ""))
+        pid = cmd = ""
+        found = False
+        claudes = {pid for pid, command in self.procs.items() if command == "claude"}
+        result = run("lsof", "-d", "cwd", "-Fpcn", cwd="/")
+        for line in os.fsdecode(result.stdout).splitlines():
+            tag, value = line[:1], line[1:]
+            if tag == "p":
+                pid, cmd = value, ""
+            elif tag == "c":
+                cmd = value
+            elif tag == "n" and pid != own:
+                claudes.discard(pid)
+                if self.inside(value) or self.inside(value, self.new):
+                    found = True
+                    if self.procs.get(pid) == "claude":
+                        self.live = True
+                        label = "Claude Code session"
+                    else:
+                        label = cmd
+                    say(pid, f"{label}  {value}")
+        if not found:
+            say("none", "")
+        if self.live:
+            self.manual.append("close the Claude Code sessions listed under Processes, then rerun with --apply: they keep writing to the old project folder")
+        if claudes:
+            self.live = True
+            self.manual.append("close Claude Code processes whose working directory lsof could not verify, then rerun with --apply")
+
+    def transcripts(self, root, encoder, pi=False):
+        name = encoder(self.old)
+        if not root.is_dir():
+            return
+        for folder in sorted(root.iterdir()):
+            if not folder.is_dir() or not (folder.name == name or
+                    (folder.name.startswith(name.removesuffix("--") + "-") and (not pi or folder.name.endswith("--")))):
+                continue
+            paths = [path for path in walk(folder) if path.suffix == ".jsonl" and path.is_file()]
+            cwd = ""
+            for path in paths:
+                with path.open("rb") as file:
+                    for line in file:
+                        if match := re.search(rb'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")', line):
+                            cwd = json.loads(match[1])
+                            break
+                if cwd:
+                    break
+            if not cwd:
+                if pi or folder.name != name:
+                    say("check", f"{folder.name} (no {'session' if pi else 'transcript'} names its folder)")
+                    continue
+                cwd = self.old
+            if not self.inside(cwd):
+                continue
+            new_name = encoder(self.moved(cwd)) if self.new else ""
+            if not pi and folder.name != name:
+                self.patterns.append((f"/.claude/projects/{folder.name}/", f"/.claude/projects/{new_name}/"))
+            target = root / new_name
+            if not self.new:
+                say("found", folder.name)
+            elif target.exists() or target.is_symlink():
+                self.manual.append(f"merge {folder} into existing {target} by hand")
+            elif self.live:
+                self.manual.append(f"mv '{folder}' '{target}' (after the listed sessions close)")
+            elif not self.apply:
+                say("rename", f"{folder.name} -> {new_name}")
+            elif folder.is_symlink():
+                self.manual.append(f"move linked transcript folder {folder} by hand")
+            else:
+                folder.rename(target)
+                for path in paths:
+                    path = target / path.relative_to(folder)
+                    if path.is_symlink():
+                        continue
+                    pattern = rb'("cwd"\s*:\s*)("(?:[^"\\]|\\.)*")'
+
+                    def replace(match):
+                        value = json.loads(match[2])
+                        if self.inside(value):
+                            return match[1] + json.dumps(self.moved(value), ensure_ascii=False).encode()
+                        return match[0]
+
+                    info = path.stat()
+                    data = path.read_bytes()
+                    updated = re.sub(pattern, replace, data)
+                    if updated != data:
+                        atomic_write(path, updated, stat.S_IMODE(info.st_mode), info.st_ctime_ns)
+                say("renamed", f"{folder.name} -> {new_name}")
+
+    def symlinks(self):
+        step(f"Symlinks pointing into {self.old}")
+        roots = [self.projects, self.home / ".claude-swap-backup/sessions"]
+        links = list(walk(self.home, 3, tuple(self.home / name for name in ("Library", "dev", "opt"))))
+        for root in roots:
+            links.extend(link for link in walk(root, 2) if link.parent != root)
+        for link in links:
+            if not link.is_symlink():
+                continue
+            target = os.readlink(link)
+            absolute = os.path.normpath(os.path.join(link.parent, target))
+            if not self.inside(absolute):
+                continue
+            if not self.new:
+                say("found", f"{link} -> {target}")
+                continue
+            new_target = self.moved(absolute)
+            if not os.path.isabs(target):
+                new_target = os.path.relpath(new_target, link.parent)
+            if self.apply:
+                with tempfile.TemporaryDirectory(dir=link.parent) as tmp:
+                    replacement = Path(tmp) / "link"
+                    replacement.symlink_to(new_target)
+                    if link.is_symlink() and os.readlink(link) == target:
+                        replacement.replace(link)
+                    else:
+                        warn(f"link changed during rewrite: {link}")
+                        continue
+            say("relinked" if self.apply else "relink", f"{link} -> {new_target}")
+        for link in (self.home / ".local/state/mise/trusted-configs").glob("*"):
+            if link.is_symlink() and self.inside(target := os.readlink(link)):
+                if self.new:
+                    self.manual.append(f"mise trust '{self.moved(target)}'")
+                else:
+                    say("mise", f"trusted: {target}")
+
+    def stores(self):
+        step("Stores")
+        rx = [(re.compile(boundary(os.fsencode(old))), os.fsencode(new)) for old, new in self.patterns]
+        sqlrx = re.compile(boundary(self.old))
+        application_support = self.home / "Library/Application Support"
+        for line in STORE_TABLE.strip().splitlines():
+            kind, apps, name, glob = line.split("|")
+            path = (zoxide_db(self.home) if kind == "zoxide" else
+                    Path(name.replace("$HOME", str(self.home)).replace("$AS", str(application_support))))
+            if not path.exists():
+                continue
+            specs = []
+            rows = []
+            if kind == "sqlite":
+                pattern, *specs = glob.split()
+                files = sorted(path.glob(pattern))
+            elif kind == "zoxide":
+                try:
+                    rows = [(score, folder) for score, folder in zoxide_rows(path) if self.inside(folder)]
+                except (OSError, ValueError) as error:
+                    warn(f"zoxide cannot read {path}: {error}")
+                    continue
+                files = [path]
+            else:
+                flags = ["-L", "--hidden", "--no-ignore", "--max-filesize", "50M", "-g", "!*.bench-paths-bak"]
+                if kind == "binary":
+                    flags.append("-a")
+                if glob:
+                    flags.extend(["-g", glob])
+                files = rg_files([path], self.patterns, *flags)
+            why = ""
+            if kind == "source":
+                why = "a copy: change the source it is synced from, then sync"
+            elif kind == "binary":
+                why = f"app-internal state, not rewritten: open the folder in {apps} after the move and check it"
+            elif busy := next((app for app in apps.split(",") if app in self.procs.values()), None):
+                why = f"quit every {busy} process, then rerun with --apply"
+            nf = nr = bad = 0
+            for file in files:
+                try:
+                    if kind == "sqlite":
+                        count = sqlite_references(file.resolve(strict=True), specs, sqlrx)
+                    elif kind == "zoxide":
+                        count = len(rows)
+                        if self.new and not self.apply:
+                            for _, folder in rows:
+                                if not Path(folder).is_dir() and not Path(self.moved(folder)).is_dir():
+                                    say("drop", folder)
+                    else:
+                        real = file.resolve(strict=True)
+                        info = real.stat()
+                        data = real.read_bytes()
+                        count = sum(len(pattern.findall(data)) for pattern, _ in rx)
+                except (OSError, sqlite3.Error) as error:
+                    warn(f"cannot read {file}: not counted, not rewritten ({error})")
+                    bad += 1
+                    continue
+                if not count and kind != "binary":
+                    continue
+                nf += 1
+                nr += count
+                if not self.apply or why:
+                    continue
+                try:
+                    real = file.resolve(strict=True)
+                    backup = real.with_name(real.name + ".bench-paths-bak")
+                    if kind == "sqlite":
+                        sqlite_references(real, specs, sqlrx, self.new)
+                    elif kind == "zoxide":
+                        atomic_write(backup, real.read_bytes(), 0o600)
+                        for score, folder in rows:
+                            target = self.moved(folder)
+                            if Path(target).is_dir():
+                                run("zoxide", "add", "-s", f"{float(score) / 4:g}", target, check=True)
+                            else:
+                                say("dropped", folder)
+                            run("zoxide", "remove", folder, check=True)
+                    else:
+                        updated = data
+                        for pattern, replacement in rx:
+                            updated = pattern.sub(lambda _, value=replacement: value, updated)
+                        mode = 0o600 if kind == "atomic" else stat.S_IMODE(info.st_mode)
+                        atomic_write(backup, data, mode)
+                        atomic_write(real, updated, mode, info.st_ctime_ns)
+                except (OSError, ValueError, sqlite3.Error, sp.SubprocessError) as error:
+                    warn(f"rewrite failed: {file}: {error}")
+                    bad += 1
+            if not (nf or bad):
+                continue
+            label = str(path) + (f" [{glob}]" if glob else "") + f": {nf} file(s)"
+            if kind != "binary":
+                label += f", {nr} ref(s)"
+            if not self.new:
+                say(kind, label + (f"  (app: {apps})" if apps else ""))
+            elif why:
+                self.manual.append(f"{label} — {why}")
+            elif bad:
+                self.manual.append(f"{label} — {bad} file(s) not rewritten: clear what the warn above names, then rerun with --apply")
+            else:
+                say("rewrote" if self.apply else "rewrite", label)
+            if self.new and not why and kind == "launchd":
+                self.manual.append(f"reload each rewritten agent under {path}: launchctl bootout gui/{os.getuid()} <plist>; launchctl bootstrap gui/{os.getuid()} <plist>")
+
+    def remaining(self):
+        step("Git worktrees (absolute links between a repo and its worktrees)")
+        tree = Path(self.old if Path(self.old).is_dir() or not self.new else self.new)
+        for git in walk(tree, 6, ("node_modules",)):
+            if git.name != ".git":
+                continue
+            if git.is_file():
+                if not re.search(rb"^gitdir: /.*/worktrees/", git.read_bytes(), re.MULTILINE):
+                    continue
+            elif not (git / "worktrees").is_dir() or not any((git / "worktrees").iterdir()):
+                continue
+            folder = str(git.parent)
+            if not self.new:
+                say("found", folder)
+            else:
+                self.manual.append(f"after the move: git -C '{self.moved(folder) if str(tree) == self.old else folder}' worktree repair")
+        step(f"Containers with a mount inside {self.old}")
+        if shutil.which("docker"):
+            ids = run("docker", "ps", "-aq")
+            if ids.returncode:
+                say("skipped", "docker does not answer: containers not checked")
+                if self.new:
+                    self.manual.append(f"start Docker and rerun: containers were not checked for a mount inside {self.old}")
+            elif ids.stdout.strip():
+                result = run("docker", "inspect", *ids.stdout.decode().split())
+                if result.returncode:
+                    warn("docker inspect failed: container mounts not checked")
+                else:
+                    for container in json.loads(result.stdout):
+                        name = container["Name"]
+                        for mount in container.get("Mounts", []):
+                            source = mount.get("Source", "")
+                            if self.inside(source):
+                                say("mount", f"{name} {source}")
+                                self.manual.append(f"recreate container {name}: its mount {source} keeps the old source")
+        step("Files in other repositories under ~/dev and ~/opt (their owners change them)")
+        for file in rg_files([self.home / "dev", self.home / "opt"], self.patterns,
+                             "--hidden", "--max-filesize", "1M", "-g", "!**/node_modules/**", "-g", "!.git"):
+            if not (self.inside(str(file)) or self.inside(str(file), self.new)):
+                say("repo", str(file))
+        if self.new:
+            step("Manual steps")
+            if self.manual:
+                for item in self.manual:
+                    print(f"  - {item}")
+            else:
+                say("none", "")
+
+
+def main():
+    parser = argparse.ArgumentParser(usage="bench-paths [--apply] <old> [<new>]", allow_abbrev=False)
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("old")
+    parser.add_argument("new", nargs="?")
+    args = parser.parse_args()
+
+    def abspath(value):
+        return os.path.normpath(os.path.join(os.environ.get("PWD", os.getcwd()), os.path.expanduser(value)))
+
+    old, new = abspath(args.old), abspath(args.new) if args.new else ""
+    if old == new:
+        parser.error("old and new are the same path")
+    if args.apply and not new:
+        parser.error("--apply needs <new>")
+    if args.apply and (not Path(new).exists() or Path(old).exists() or Path(old).is_symlink()):
+        parser.error(f"--apply runs after the move: {new} must exist and {old} must not")
+    move = Move(old, new, args.apply)
+    move.processes()
+    step("Claude Code projects (~/.claude/projects/<encoded path>)")
+    move.transcripts(move.projects, encode)
+    step("pi sessions (~/.pi/agent/sessions/--<path with / as ->--)")
+    move.transcripts(move.home / ".pi/agent/sessions", pi_encode, pi=True)
+    move.symlinks()
+    move.stores()
+    move.remaining()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(f"bench-paths: {error}")
