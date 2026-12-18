@@ -26,9 +26,34 @@ The Mac wizard uses [macos/Brewfile](../macos/Brewfile), the same list as `brew 
 
 static.adguard.com drops TLS handshakes on some routes, so the adguard cask download hangs. The wizard's `brew bundle` step works around it and pre-seeds brew's cache from AdGuard's adtidy.org mirror. A manual `brew bundle` run skips that workaround.
 
-Accept Stow before installing mise tools. Both installers link `home/` and their own overlay, `macos/home/` or `linux/home/`. The shared mise config supplies Bun, Node, uv and the `cswap` CLI. The Mac adds `yt-dlp` and temporarily `mtplx` for local model evaluation. Linux adds its development tools, including Ruby, npm, Ruff and Scrapling. Both install pi, Codex, `gws`, `chrome-devtools-mcp` and `mcp-remote` from [docs/buns.txt](buns.txt).
+Accept Stow before installing mise tools. Both installers link `home/` and their own overlay, `macos/home/` or `linux/home/`. The shared mise config supplies Bun, Node, uv and the `cswap` CLI. The Mac adds `yt-dlp`. Linux adds its development tools, including Ruby, npm, Ruff and Scrapling. Both install pi, Codex, `gws`, `chrome-devtools-mcp` and `mcp-remote` from [docs/buns.txt](buns.txt).
 
 On an existing machine, `bench-update` refreshes those links before updating mise. If Stow reports a conflict, move the named file aside and rerun `bench-update`.
+
+## Local inference on macOS
+
+Homebrew installs Splash. Run Qwen4-35B-A3B in the foreground as `macbook/qwen4-35b-a3b` (text and images):
+
+```bash
+splash serve --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M \
+  --served-model-name qwen4-35b-a3b --announce-served-name \
+  --host 127.0.0.1 --port 8001 --max-context 1048576 \
+  --kv-format nvfp4 --strict-thinking auto --persistent-cache --no-webui --offline
+```
+
+Omit `--offline` on the first run to download the model. Press Ctrl+C to stop the server. No LaunchAgent starts it.
+
+To use the other machine's model, run this from the Mac in a separate terminal. Replace `my-linux-host` with the workstation's SSH alias from your untracked `~/.ssh/config.local`:
+
+```bash
+ssh -N -S none -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:8002:127.0.0.1:8002 \
+  -R 127.0.0.1:8001:127.0.0.1:8001 my-linux-host
+```
+
+The Mac's port 8002 reaches [Strata on Linux](linux.md#local-inference-on-amd-rx-9070-xt); the workstation's port 8001 reaches Splash on the Mac. The SSH server must allow TCP forwarding and keep remote forwards on loopback (`GatewayPorts no`). Keep the tunnel open only while needed; Ctrl+C closes both forwards without stopping either model server.
+
+Pi and Zed use the same provider names on both hosts. Check the listeners with `curl -fsS http://127.0.0.1:8001/v1/models` and `curl -fsS http://127.0.0.1:8002/v1/models`. Each running, reachable server should list `qwen4-35b-a3b`.
 
 ## Claude Code temp directory
 
@@ -43,7 +68,7 @@ The Linux T3 service does not read `exports.zsh`. With services enabled in `.ben
 - [ ] **Agent logins**: run `bench-doctor` and follow its sign-in instructions.
 - [ ] **Commercial fonts**: the wizard lists fonts from `docs/fonts.txt` that `fonts/` doesn't ship (no redistribution rights, the repo is public). Restore them from a `~/Library/Fonts` backup. Never commit them.
 - [ ] **Account switching**: run `cswap` when you need to switch Claude accounts.
-- [ ] **Apps without a cask**: Reachy Mini Control from Pollen Robotics; oMLX from its [GitHub release DMG](https://github.com/jundot/omlx/releases), whose app ships the custom Metal kernels the Homebrew formula builds only with full Xcode; the Safari web apps Calendar, Chat and Toggl Track via Safari -> File -> Add to Dock.
+- [ ] **Apps without a cask**: Reachy Mini Control from Pollen Robotics; the Safari web apps Calendar, Chat and Toggl Track via Safari -> File -> Add to Dock.
 - [ ] **Widgets**: rebuild desktop + Notification Center widgets by hand (right-click desktop -> Edit Widgets). macOS has no supported export.
 - [ ] **Default-app cleanup**: Apple system apps live in `/System/Applications` and are SIP-protected, so they cannot be deleted. The Dock replay already hides the unwanted ones. Delete unwanted App Store installs from `/Applications`.
 - [ ] **App settings outside this repo**: GUI app preferences other than Moom's are not synced. Licensed apps restore their own settings after sign-in.

@@ -201,6 +201,8 @@
         "google-ai-ultra/gemini-4-neon",
         "anthropic/claude-fable-5-2",
         "anthropic/claude-opus-5-5",
+        "workstation/qwen4-35b-a3b",
+        "macbook/qwen4-35b-a3b",
         "openai-codex/gpt-6-luna",
         "default",
         "anthropic/claude-fable-5",

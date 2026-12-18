@@ -1,4 +1,2 @@
 [tools]
 "pypi:yt-dlp" = "latest"
-# Temporary for local model evaluation.
-"pypi:mtplx" = { version = "latest", extras = "server" }

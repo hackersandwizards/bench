@@ -117,7 +117,7 @@ def setup_strata(user, home, data):
         with env.open("x") as stream:
             stream.write('# Bash configuration, read as the service user.\n'
                          'STRATA_PROFILE=\n'
-                         'STRATA_EXTRA_ARGS=() # For example: (--parallel 1)\n')
+                         'STRATA_EXTRA_ARGS=(--parallel 1 --offline)\n')
     except FileExistsError:
         pass
 

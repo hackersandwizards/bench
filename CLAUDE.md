@@ -31,7 +31,7 @@ bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/
                       # test_migrate_linux.py covers Linux-to-Linux migration
                       # Mac commands: bench-prefs-diff, safari-favorites and transcribe
 macos/                # Client wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
-macos/home/           # Client Stow overlay: Git alias, pi and mise additions (yt-dlp, temporary mtplx)
+macos/home/           # Client Stow overlay: Git alias and mise additions (yt-dlp)
 macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
 linux/                # Workstation/server: install.sh sets up tools via pacman, then runs the
                       # steps below when .bench-linux exists; packages-arch.txt
@@ -69,6 +69,7 @@ docs/                 # setup.md (Mac), linux.md, migrate.md, commands.md, path-
 - Internal paths use `$ZSH_SETTINGS_DIR` (set by `init.zsh` self-discovery, no hardcoded install location)
 - Stow `home/` and exactly one platform's `home/`. Keep Bun, Node, uv and settings in `home/.config/mise/config.toml`, additions in each overlay's `.config/mise/conf.d/platform-tools.toml` without overrides. Use project configs for Java, Go and Rust.
 - Keep desktop apps, shell and GNU tools, four on-demand agent providers and `cswap` on macOS. Project checkouts, development toolchains, Docker, the T3 service and maintenance schedules belong on Linux. `bin/bench-test` checks the package lists, Stow links, installer and doctor boundaries and read-only export.
+- Keep Pi and Zed's Qwen4 providers in shared `home/`: Splash on macOS loopback port 8001, Strata on Linux loopback port 8002. `bin/bench-test` checks both configs. Cross-host access uses the [on-demand SSH tunnel](docs/setup.md#local-inference-on-macos), not a Mac LaunchAgent.
 - After an authorized restow, verify the live links with `bench-doctor`, the loaded files with `mise config ls`, and the Mac CLI with `cd ~ && yt-dlp --version`.
 - Keep Apple Silicon Homebrew paths in `macos/` and Mac snapshots in `docs/` (review). Intel Macs are not supported.
 

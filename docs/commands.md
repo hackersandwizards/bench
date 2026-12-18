@@ -4,7 +4,7 @@ Every command in `bin/` and `linux/bin/`, and what it does on each system. Flags
 
 ## Both systems
 
-- `bench-doctor`: verify the machine setup and see the sign-in command for any missing login. On macOS it checks the client Brewfile and desktop settings. On Linux it also checks T3 maintenance tasks and SSH for GitHub or GitLab remotes under `~/dev`.
+- `bench-doctor`: verify the machine setup and see the sign-in command for any missing login. On macOS it checks the client Brewfile, Splash and desktop settings. On Linux it also checks T3 maintenance tasks and SSH for GitHub or GitLab remotes under `~/dev`.
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow. On Linux it leaves system upgrades to the package manager.
 - `bench-export` is read-only. On macOS it lists installed Homebrew leaves and casks outside the client Brewfile. On Linux it prints the package, mise and Bun inventories.
 - `bench-clean` (`cleanup`) prunes stale Claude and Codex project entries and Claude file-watcher probes older than one day. Use `bench-clean --agent-stores-only` to run just that sweep. A full clean on either OS also sweeps stale Codex images (30 days) and T3 provider logs (14 days). It deletes a Codex session only when the session and all its descendants are older than 30 days. Add `--dry-run` to preview the sweeps without writing a log.
@@ -25,9 +25,11 @@ In a terminal, `bench-update` and `bench-clean` show each step's result and dura
 - `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.
 - `transcribe <file>` writes a transcript and subtitles using T3 Code's Parakeet Ultra model. [Transcription guide](transcription.md).
 - `safari-favorites`: export or merge the Safari favorites bar.
+- `splash serve` and `ssh -N`: start Qwen4-35B-A3B and connect to the workstation on demand. [Local inference on macOS](setup.md#local-inference-on-macos).
 
 ## Linux
 
 - `bench-clean` also clears package, mise and Docker builder caches and sweeps owned Playwright, Pi and Node temp entries older than seven days only when neither the entry nor its contents are recent or open. It also sweeps finished Claude temp entries under `~/.cache/claude-code-tmp` (or `CLAUDE_CODE_TMPDIR` or `XDG_CACHE_HOME`) only after seven days without changes. Both temp sweeps need non-interactive sudo for an all-user open-file scan. The Claude sweep also stops if a running Claude process has no matching session record. Use `bench-clean --dry-run` to preview the savings.
 - `bench-system-update check-boot` verifies Limine's default kernel and boot images without updating packages or changing restart state. The daily schedule runs the full update: [linux.md](linux.md#maintenance-schedules).
-- `bench-install-chrome`, `bench-install-strata` and `bench-remote-browser`: [linux.md](linux.md).
+- `bench-install-chrome` and `bench-remote-browser`: [Linux setup](linux.md#chrome-and-the-remote-browser).
+- `bench-install-strata`: install the Qwen4-35B-A3B runtime and system unit without starting it. [Local inference on Linux](linux.md#local-inference-on-amd-rx-9070-xt).

@@ -300,6 +300,8 @@ class InstallTest(unittest.TestCase):
                 "google-ai-ultra/gemini-4-neon",
                 "anthropic/claude-fable-5-2",
                 "anthropic/claude-opus-5-5",
+                "workstation/qwen4-35b-a3b",
+                "macbook/qwen4-35b-a3b",
                 "openai-codex/gpt-6-luna",
             ])
 
@@ -566,7 +568,11 @@ class StrataTest(unittest.TestCase):
             patch("strata.install_archive") as install,
         ):
             strata.setup_strata("fixture", self.home, self.data)
-            self.assertEqual(self.env.read_text().splitlines()[1], "STRATA_PROFILE=")
+            self.assertEqual(self.env.read_text(), (
+                "# Bash configuration, read as the service user.\n"
+                "STRATA_PROFILE=\n"
+                "STRATA_EXTRA_ARGS=(--parallel 1 --offline)\n"
+            ))
             self.env.write_text("STRATA_PROFILE=fixture\n")
             strata.setup_strata("fixture", self.home, self.data)
         self.assertEqual(groups.call_args_list, [call("id", "-nG", "fixture")] * 2)

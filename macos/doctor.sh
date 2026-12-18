@@ -3,7 +3,7 @@ check_mac_client() {
   echo
   echo "=== Mac client ==="
   local cmd
-  for cmd in yt-dlp mtplx; do
+  for cmd in yt-dlp splash; do
     check "$cmd" command -v "$cmd"
   done
   if ! have brew; then

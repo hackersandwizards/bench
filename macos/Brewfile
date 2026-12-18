@@ -2,6 +2,7 @@
 brew "git"
 brew "stow"
 brew "mise"
+brew "just"
 brew "mas"
 brew "dockutil"
 brew "duti"
@@ -58,11 +59,9 @@ brew "watch"
 brew "ffmpeg"
 brew "wireguard-tools"
 
-# Optional: remove this block when local model testing ends.
+# Local LLM
 tap "incoai/tap"
-brew "just"
 brew "jq"
-brew "hf"
 brew "incoai/tap/splash"
 
 cask "adguard"

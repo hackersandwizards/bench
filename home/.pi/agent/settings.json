@@ -9,7 +9,8 @@
   "quietStartup": false,
   "defaultProjectTrust": "always",
   "enabledModels": [
-    "local-mlx/inkling-2-mini",
+    "workstation/qwen4-35b-a3b",
+    "macbook/qwen4-35b-a3b",
     "google-ai-ultra/gemini-4-neon",
     "anthropic/claude-opus-5-5",
     "openai-codex/gpt-6.2-sol",

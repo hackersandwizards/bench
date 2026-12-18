@@ -720,7 +720,7 @@ assert_eq "client keeps exactly the shell, media, VPN, hook and model tools" \
   "$(printf '%s\n' git stow mise mas dockutil duti mole ykman rsync unzip p7zip curl wget less nano vim \
     zsh bash file-formula diffutils gzip rename tree parallel git-delta git-lfs git-filter-repo shellcheck \
     betterleaks antidote starship atuin fzf zoxide eza bat fd bfs ripgrep ugrep jaq xh coreutils findutils \
-    gnu-sed gnu-tar gnu-which gawk grep watch ffmpeg wireguard-tools just jq hf incoai/tap/splash | sort)" \
+    gnu-sed gnu-tar gnu-which gawk grep watch ffmpeg wireguard-tools just jq incoai/tap/splash | sort)" \
   "$(awk -F'"' '/^brew / {print $2}' "$brewfile" | sort)"
 assert_eq "client keeps all desktop casks except OrbStack and Azure, only Moom and the model tap" \
   "$( { printf 'cask "font-%s"\n' fira-sans input jetbrains-mono martian-mono meslo-for-powerline monoid \
@@ -754,14 +754,53 @@ assert core["settings"]["idiomatic_version_file_enable_tools"] == ["ruby", "node
 assert core["settings"]["github"]["credential_command"] == 'gh auth token --hostname "$MISE_CREDENTIAL_HOST"'
 def tools(platform):
     return tomllib.loads((root / platform / "home/.config/mise/conf.d/platform-tools.toml").read_text())["tools"]
-assert tools("macos") == {
-    "pypi:yt-dlp": "latest", "pypi:mtplx": {"version": "latest", "extras": "server"},
-}
+assert tools("macos") == {"pypi:yt-dlp": "latest"}
 assert tools("linux") == {
     **dict.fromkeys(["npm:npm", "ruff", "pypi:websockify", "jaq", "xh", "pandoc",
                      "shellcheck", "betterleaks", "terraform"], "latest"),
     "ruby": "4", "pypi:scrapling": {"version": "latest", "extras": "shell"},
 }
+PY
+step "Shared local inference models"
+assert_ok "keep Pi and Zed on the same two loopback Qwen4 endpoints" python3 - "$REPO_ROOT" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+pi_root = root / "home/.pi/agent"
+zed_path = root / "home/.config/zed/settings.json"
+zed = json.loads("\n".join(line for line in zed_path.read_text().splitlines() if not line.startswith("//")))
+pi = json.loads((pi_root / "models.json").read_text())["providers"]
+enabled = json.loads((pi_root / "settings.json").read_text())["enabledModels"]
+zed_models = zed["language_models"]["openai_compatible"]
+model_id = "qwen4-35b-a3b"
+assert set(pi) == set(zed_models) == {"workstation", "macbook"}
+assert zed["agent"]["default_model"] == {"provider": "workstation", "model": model_id}
+for provider, port, context, images, label in [
+    ("workstation", 8002, 262144, False, "Workstation · Strata"),
+    ("macbook", 8001, 1048576, True, "MacBook · Splash"),
+]:
+    url = f"http://127.0.0.1:{port}/v1"
+    name = f"Qwen4 35B ({label})"
+    assert pi[provider] == {
+        "baseUrl": url, "api": "openai-completions", "apiKey": "local",
+        "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": True, "thinkingFormat": "qwen"},
+        "models": [{
+            "id": model_id, "name": name, "contextWindow": context, "maxTokens": 32768,
+            "input": ["text", "image"] if images else ["text"], "reasoning": True,
+            "cost": dict.fromkeys(["input", "output", "cacheRead", "cacheWrite"], 0),
+        }],
+    }
+    assert f"{provider}/{model_id}" in enabled
+    assert zed_models[provider] == {
+        "api_url": url,
+        "available_models": [{
+            "name": model_id, "display_name": name, "max_tokens": context,
+            "capabilities": {
+                "tools": True, "images": images, "parallel_tool_calls": True, "prompt_cache_key": False,
+                "chat_completions": True, "interleaved_reasoning": True,
+            },
+        }],
+    }
 PY
 step "Mac client install, doctor, export and update"
 
@@ -803,7 +842,7 @@ esac
 SH
 chmod +x "$tdir/stub/tool"
 for tool in brew sudo pmset launchctl curl gh glab claude agy codex pi t3 gws bun npm pip python3 mise zsh defaults dockutil mysides \
-    cswap yt-dlp mtplx uv node chrome-devtools-mcp mcp-remote qonto; do
+    cswap yt-dlp splash uv node chrome-devtools-mcp mcp-remote qonto; do
   ln -s tool "$tdir/stub/$tool"
 done
 ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/stub/jaq"
@@ -845,7 +884,7 @@ assert_fail "doctor skips workstation checks" grep -Ei 'T3 maintenance|default r
 for tool in Claude Codex 'pi (anthropic)' agy gws; do
   assert_ok "doctor checks $tool" grep -qF " $tool" <<<"$out"
 done
-for tool in bun node uv cswap yt-dlp mtplx chrome-devtools-mcp mcp-remote; do
+for tool in bun node uv cswap yt-dlp splash chrome-devtools-mcp mcp-remote; do
   assert_ok "client doctor finds $tool" grep -Fx $'\033[32m✓\033[0m '"$tool" <<<"$out"
 done
 : > "$tdir/home/calls"
