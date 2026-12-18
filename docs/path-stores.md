@@ -26,6 +26,7 @@ Measured on 08.11.2026 with three sample paths (`~/dev/hackersandwizards/interna
 | `~/.claude/.claude.json` (the file `exports.zsh` selects by default when it exists and stdout is a TTY) | JSON, absolute | every Claude Code session | text |
 | `~/.claude-swap-backup/configs/*.json` (cswap's copy of `.claude.json` per account, restored on switch) | JSON, absolute | every Claude Code session | text |
 | `~/.claude/projects/<encoded>/` (transcripts, `memory` symlink) | folder name, encoded | the sessions inside the folder | rename; a name already taken becomes a manual merge |
+| `~/.pi/agent/sessions/--<path, / as ->--/` (pi transcripts; the header's `cwd` tells a sibling apart) | folder name, encoded | the sessions inside the folder | rename; a name already taken becomes a manual merge |
 | `~/.claude/plugins/known_marketplaces.json`, `installed_plugins.json` | JSON, absolute | none | text |
 | `~/.claude/scheduled-tasks/*/SKILL.md` | Markdown, absolute | none | text |
 | `~/.claude/schedules/*.md` | Markdown, absolute | none | text |

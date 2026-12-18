@@ -106,6 +106,24 @@ for d in "$projects/$e" "$projects/$e"-*; do
   else say "rename" "${d#"$projects"/} -> ${target#"$projects"/}"; fi
 done
 
+step "pi sessions (~/.pi/agent/sessions/--<path with / as ->--)"
+pisessions="$HOME/.pi/agent/sessions"
+pienc() { local p=${1#/}; printf -- '--%s--' "${p//\//-}"; }
+pe=$(pienc "$old")
+for d in "$pisessions/$pe" "$pisessions/${pe%--}"-*--; do
+  [[ -d $d ]] || continue
+  # The session header names the folder; a sibling sharing the prefix fails inside.
+  cwd=$(rg -m1 -o -N --no-filename '"cwd":"[^"]*"' "$d" -g '*.jsonl' 2>/dev/null | head -1 | sed 's/^"cwd":"//; s/"$//')
+  [[ -n $cwd ]] || { say "check" "${d#"$pisessions"/} (no session names its folder)"; continue; }
+  inside "$cwd" || continue
+  if [[ -z $new ]]; then say "found" "${d#"$pisessions"/}"; continue; fi
+  target="$pisessions/$(pienc "$(moved "$cwd")")"
+  if [[ -e $target ]]; then manual+=("merge $d into existing $target by hand")
+  elif (( live )); then manual+=("mv '$d' '$target' (after the listed sessions close)")
+  elif (( apply )); then mv "$d" "$target" && say "renamed" "${d#"$pisessions"/} -> ${target#"$pisessions"/}"
+  else say "rename" "${d#"$pisessions"/} -> ${target#"$pisessions"/}"; fi
+done
+
 step "Symlinks pointing into $old"
 while IFS=$'\t' read -r l t abs; do
   inside "$abs" || continue
