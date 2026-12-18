@@ -5,6 +5,7 @@
   "wifi_interface": "",
   "zram_max_mib": null,
   "headless": false,
+  "local_llm": false,
   "limine_entry": null,
   "t3_account": "",
   "lan": "",

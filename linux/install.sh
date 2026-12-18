@@ -214,6 +214,7 @@ if [[ -f $settings ]]; then
     jaq '.' "$settings" | sudo -n --preserve-env=SSH_CONNECTION,SSH_CLIENT \
       /usr/bin/python -I "$REPO_ROOT/linux/system.py"
   fi
+  "$REPO_ROOT/linux/bin/bench-install-strata" --from-config < "$settings"
   /usr/bin/python -B "$REPO_ROOT/linux/services.py" < "$settings"
   /usr/bin/python -B "$REPO_ROOT/linux/hub.py" < "$settings"
 fi

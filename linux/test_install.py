@@ -1,23 +1,34 @@
+import hashlib
 import io
 import json
 import os
+import shlex
 import socket
 import subprocess as sp
 import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
 from configparser import ConfigParser
 from ipaddress import IPv4Address
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 import hub
 import services
+import strata
 import system
 
 
 class InstallTest(unittest.TestCase):
+    def test_linux_installer_runs_opt_in_strata_before_t3_activation(self):
+        script = (services.HERE / "install.sh").read_text()
+        invocation = '"$REPO_ROOT/linux/bin/bench-install-strata" --from-config < "$settings"'
+        self.assertIn(invocation, script, "Linux setup never invokes the opt-in Strata installer")
+        self.assertLess(script.index(invocation), script.index('"$REPO_ROOT/linux/services.py" <'))
+
     def test_diverged_hub_stops_before_sync(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder).resolve()
@@ -480,6 +491,135 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(files, system.files(settings, "fixture", files.__getitem__))
         with self.assertRaises(ValueError):
             system.files({"router": "bad"}, "fixture", base.__getitem__)
+
+
+class StrataTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.data = self.home / ".local/share/strata"
+        self.env = self.home / ".config/strata/service.env"
+
+    def test_config_is_opt_in_and_standalone_does_not_read_config(self):
+        for config in ({}, {"local_llm": False}, {"local_llm": "strata"}, None):
+            with (
+                self.subTest(config=config),
+                patch("sys.stdin", io.StringIO(json.dumps(config)) if config is not None else None),
+                patch("sys.platform", "linux"),
+                patch("strata.platform.machine", return_value="x86_64"),
+                patch("strata.os.getuid", return_value=1000),
+                patch("strata.pwd.getpwuid", return_value=SimpleNamespace(
+                    pw_name="fixture", pw_dir=str(self.home),
+                )),
+                patch.dict(os.environ, {}, clear=True),
+                patch("strata.setup_strata") as setup,
+            ):
+                strata.main(["--from-config"] if config is not None else [])
+                if config is None or config == {"local_llm": "strata"}:
+                    setup.assert_called_once_with("fixture", self.home, self.data)
+                else:
+                    setup.assert_not_called()
+        with (
+            patch("sys.stdin", io.StringIO('{"local_llm": true}')),
+            patch("sys.stderr", new_callable=io.StringIO) as stderr,
+            self.assertRaises(SystemExit),
+        ):
+            strata.main(["--from-config"])
+        self.assertIn('set local_llm to false or "strata"', stderr.getvalue())
+
+    def test_archive_sha256_before_extraction_and_rerun_skips_download(self):
+        fixture = self.home / "fixture.tar.gz"
+        with tarfile.open(fixture, "w:gz") as archive:
+            executable = tarfile.TarInfo("bin/strata")
+            executable.mode = 0o755
+            executable.size = 3
+            archive.addfile(executable, io.BytesIO(b"cli"))
+        body = fixture.read_bytes()
+        digest = hashlib.sha256(body).hexdigest()
+        target = self.data / "terminal/fixture"
+        asset = (strata.CONTROL[0], digest)
+
+        def download(*args):
+            self.assertEqual(args[-1], f"{strata.RELEASE}/{asset[0]}")
+            Path(args[args.index("--output") + 1]).write_bytes(body)
+
+        with patch("strata.run", side_effect=download) as curl:
+            with self.assertRaisesRegex(SystemExit, "SHA256 mismatch"):
+                strata.install_archive((asset[0], "0" * 64), target, "bin/strata")
+            self.assertFalse(target.exists())
+            strata.install_archive(asset, target, "bin/strata")
+            strata.install_archive(asset, target, "bin/strata")
+            self.assertEqual(curl.call_count, 2)
+        self.assertEqual((target / "bin/strata").read_bytes(), b"cli")
+        self.assertEqual((target / ".bench-sha256").read_text(), digest)
+        self.assertTrue(os.access(target / "bin/strata", os.X_OK))
+
+    def test_setup_only_installs_unit_adds_render_when_missing_and_preserves_env(self):
+        units = []
+
+        def system_call(*args):
+            if args[2] == "install":
+                units.append(Path(args[-2]).read_text())
+
+        with (
+            patch("strata.output", side_effect=["fixture video", "fixture video render"]) as groups,
+            patch("strata.run", side_effect=system_call) as run,
+            patch("strata.install_archive") as install,
+        ):
+            strata.setup_strata("fixture", self.home, self.data)
+            self.assertEqual(self.env.read_text().splitlines()[1], "STRATA_PROFILE=")
+            self.env.write_text("STRATA_PROFILE=fixture\n")
+            strata.setup_strata("fixture", self.home, self.data)
+        self.assertEqual(groups.call_args_list, [call("id", "-nG", "fixture")] * 2)
+        self.assertEqual(install.call_args_list, [
+            call(strata.CONTROL, self.data / "terminal/0.1.84", "bin/strata"),
+            call(strata.ENGINE, self.data / "components/engine/0.1.84-linux-x86_64-hip-rx9070", "strata"),
+        ] * 2)
+        self.assertEqual((self.home / ".local/bin/strata").readlink(), self.data / "terminal/current/bin/strata")
+        self.assertEqual((self.data / "terminal/current").readlink(), self.data / "terminal/0.1.84")
+        self.assertEqual(self.env.read_text(), "STRATA_PROFILE=fixture\n")
+        install_calls = [c.args for c in run.call_args_list if c.args[2] == "install"]
+        self.assertEqual(len(install_calls), 2)
+        for args in install_calls:
+            self.assertEqual(args[:-2], ("sudo", "-n", "install", "-o", "root", "-g", "root", "-m", "0644"))
+            self.assertEqual(args[-1], "/etc/systemd/system/strata.service")
+        self.assertEqual([c for c in run.call_args_list if c.args[2] != "install"], [
+            call("sudo", "-n", "usermod", "-aG", "render", "fixture"),
+            call("sudo", "-n", "systemctl", "daemon-reload"),
+            call("sudo", "-n", "systemctl", "daemon-reload"),
+        ])
+        self.assertEqual(units, [strata.service_unit("fixture", self.data)] * 2)
+
+    def test_service_skips_blank_profile_and_locks_endpoint_after_extra_flags(self):
+        unit = ConfigParser(interpolation=None)
+        unit.read_string(strata.service_unit("fixture", self.data))
+        service = unit["Service"]
+        self.assertEqual(service["User"], "fixture")
+        self.assertEqual(service["ManagedOOMPreference"], "avoid")
+        self.assertEqual(service["Restart"], "on-failure")
+        self.assertEqual(service["RestartSec"], "5")
+        executable = self.data / "terminal/0.1.84/bin/strata"
+        executable.parent.mkdir(parents=True)
+        executable.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        executable.chmod(0o755)
+        self.env.parent.mkdir(parents=True)
+        launch = shlex.split(service["ExecStart"].removeprefix(":"))
+        env = {"HOME": str(self.home), "BENCH_STRATA_DATA": str(self.data)}
+        configured = (
+            'STRATA_PROFILE="example model"\n'
+            'STRATA_EXTRA_ARGS=(--host localhost --port 9000 --parallel 2)\n'
+        )
+        for config in (None, "STRATA_PROFILE=\n", configured):
+            with self.subTest(config=config):
+                if config is not None:
+                    self.env.write_text(config)
+                result = sp.run(launch, env=env, text=True, capture_output=True, check=True)
+                if config and "example model" in config:
+                    self.assertEqual(result.stdout.splitlines(), [
+                        "serve", "--host", "localhost", "--port", "9000", "--parallel", "2",
+                        "--profile", "example model", "--host", "127.0.0.1", "--port", "8002",
+                    ])
+                else:
+                    self.assertIn("Set STRATA_PROFILE", result.stdout)
 
 
 class WifiPolicyTest(unittest.TestCase):

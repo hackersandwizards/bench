@@ -70,6 +70,14 @@ After signing in to Git, set `hub` to the URL of your trusted agent configuratio
 
 The Linux installer checks the T3 tasks `update-bench-daily` and `cleanup-bench-weekly`. If either is missing, it starts a setup thread in the running T3 environment. This needs an authenticated pi provider and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched.
 
+### Local inference on AMD RX 9070 XT
+
+On x86_64 Arch or CachyOS, set `"local_llm": "strata"` in `.bench-linux` to install Strata with the regular setup. It is off by default. To install just Strata, run `linux/bin/bench-install-strata` from the checkout as your regular user. The standalone command needs passwordless sudo for the `render` group and system unit. It leaves T3, the firewall and systemd-oomd alone. Open a new login session before using GPU tools from your shell if the installer added you to `render`.
+
+Bench verifies the Control and HIP engine archives from Strata v0.2.34 (both 0.1.84). Run `strata launch` to prepare a model, then stop that foreground or interactive server before starting the system service. Edit `~/.config/strata/service.env` and set `STRATA_PROFILE` to a saved profile name or the absolute path to its run-config JSON. Optional serve flags go in a Bash array, for example `STRATA_EXTRA_ARGS=(--parallel 1)`. The service always binds to `127.0.0.1:8002`.
+
+The installer neither starts nor enables the service. Use `sudo systemctl start strata` and `sudo systemctl stop strata` for benchmarks. After changing profiles, use `sudo systemctl restart strata`. Once ready to run it at boot, use `sudo systemctl enable --now strata`. Check startup with `journalctl -u strata -b`.
+
 ### T3 latency and batch jobs on Linux
 
 On an existing IPv4-only T3 host, use `sudo ufw reject from ::/0 to any port 3773 proto tcp comment bench-t3-ipv6` to apply just the IPv6 fix. No T3 restart or SSH change is needed. Check `sudo ufw status numbered` for `3773/tcp (v6) REJECT IN` and the existing IPv4 LAN allow. Retest the `.local` URL from the Mac.
