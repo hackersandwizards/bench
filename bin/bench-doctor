@@ -5,6 +5,22 @@ set -u
 # shellcheck source=_lib.sh
 . "$(dirname "$0")/_lib.sh"
 
+# A non-interactive shell, such as one over ssh, never sources init.zsh, so
+# its own environment says nothing about the shells Claude Code runs in.
+check_claude_tmpdir() {
+  local dir=${CLAUDE_CODE_TMPDIR:-} from=""
+  if [[ -z $dir ]] && have zsh; then
+    dir=$(zsh -ic 'print -r -- ${CLAUDE_CODE_TMPDIR:-}' 2>/dev/null | tail -1) from=" (interactive zsh)"
+  fi
+  if [[ -z $dir ]]; then
+    warn 'CLAUDE_CODE_TMPDIR unset even in an interactive zsh — is init.zsh sourced from ~/.zshrc?'
+  elif [[ ! -d $dir ]]; then
+    warn "CLAUDE_CODE_TMPDIR folder $dir is missing$from — run mkdir -p '$dir'"
+  else
+    ok "CLAUDE_CODE_TMPDIR is set and exists$from"
+  fi
+}
+
 # Neither the T3 service nor commands Codex runs read exports.zsh. Without
 # these variables, Node and Bun fill the temp folder with compile caches
 # without reporting an error.
@@ -79,13 +95,7 @@ else
   fi
 fi
 
-if [[ -z "${CLAUDE_CODE_TMPDIR:-}" ]]; then
-  warn 'CLAUDE_CODE_TMPDIR is unset — open a new shell that sources bench init.zsh'
-elif [[ ! -d "$CLAUDE_CODE_TMPDIR" ]]; then
-  warn "CLAUDE_CODE_TMPDIR folder is missing — run mkdir -p \"\$CLAUDE_CODE_TMPDIR\""
-else
-  ok "CLAUDE_CODE_TMPDIR is set and exists"
-fi
+check_claude_tmpdir
 
 check_runtime_caches
 
@@ -255,6 +265,8 @@ ssh_login_status() {
     local tool=gh
     [[ $host != gitlab.com ]] || tool=glab
     warn "SSH $host key not accepted — run: $tool ssh-key add ${pub/#$HOME/~} --title bench"
+  elif [[ $out == *'Host key verification failed'* ]]; then
+    warn "SSH $host host key unknown — restow bench home/, which links ~/.ssh/bench_known_hosts"
   else
     warn "SSH $host not verified — run: ssh -T git@$host"
   fi

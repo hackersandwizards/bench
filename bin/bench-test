@@ -1367,6 +1367,22 @@ assert_ok "doctor rejects a successful gws probe with no token" grep -qF 'gws no
 assert_ok "doctor accepts a JSON probe that reports a login" grep -qF 'T3 Connect signed in' <<<"$out"
 assert_ok "doctor names a missing CLI instead of its login" grep -qF 'Codex not installed' <<<"$out"
 
+printf '#!/bin/sh\necho "No ED25519 host key is known for github.com"; echo "Host key verification failed."; exit 255\n' > "$tdir/bin/ssh"
+chmod +x "$tdir/bin/ssh"
+out=$(HOME="$tdir/home" bash -c ". '$REPO_ROOT/bin/_lib.sh'; export PATH='$tdir/bin'
+  $(sed -n '/^ssh_login_status()/,/^}/p;/^first_file()/,/^}/p' "$REPO_ROOT/bin/bench-doctor"); ssh_login_status github.com")
+assert_ok "doctor names an unknown host key, not a login to retry" grep -qF 'SSH github.com host key unknown' <<<"$out"
+rm "$tdir/bin/ssh"
+printf '#!/bin/sh\necho "%s"\n' "$tdir/tmp" > "$tdir/bin/zsh"
+chmod +x "$tdir/bin/zsh"; mkdir "$tdir/tmp"
+tmpdir_check() { env -u CLAUDE_CODE_TMPDIR bash -c ". '$REPO_ROOT/bin/_lib.sh'; export PATH='$tdir/bin:/usr/bin:/bin'
+  $(sed -n '/^check_claude_tmpdir()/,/^}/p' "$REPO_ROOT/bin/bench-doctor"); check_claude_tmpdir"; }
+assert_ok "doctor run from a shell without init.zsh reads the interactive zsh's CLAUDE_CODE_TMPDIR" \
+  grep -qF "CLAUDE_CODE_TMPDIR is set and exists (interactive zsh)" <<<"$(tmpdir_check)"
+printf '#!/bin/sh\necho\n' > "$tdir/bin/zsh"
+assert_ok "and warns where the interactive zsh lacks it too" grep -qF "unset even in an interactive zsh" <<<"$(tmpdir_check)"
+rm "$tdir/bin/zsh"
+
 step "T3 maintenance schedule checks and setup handoff"
 t3_home="$tdir/t3 home"
 mkdir -p "$t3_home/userdata" "$tdir/home/.claude/schedules" "$tdir/home/.claude/skills/schedules"
