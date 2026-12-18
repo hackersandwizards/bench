@@ -441,6 +441,8 @@ HOME="$tdir/home" stow_home
 assert_eq "an empty home gets one link per tracked file, never a folder link" \
   "$( { stow_files; stow_files "$overlay"; } | sort)" \
   "$(cd "$tdir/home" && find . -type l | cut -c 3- | sort)"
+assert_ok "Stow links the shared Atuin defaults" diff -u \
+  <(printf 'enter_accept = true\n\n[sync]\nrecords = true\n') "$tdir/home/.config/atuin/config.toml"
 mkdir -p "$tdir/repo/home/.config/x" "$tdir/home/.config"
 echo keep > "$tdir/repo/home/.config/x/f"; echo foreign > "$tdir/home/.y"; echo keep > "$tdir/repo/home/.z"
 ln -s "$tdir/repo/home/.config/x" "$tdir/home/.config/x"
