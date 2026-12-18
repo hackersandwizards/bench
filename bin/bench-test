@@ -12,6 +12,10 @@ if [[ $OSTYPE == linux* ]]; then
   # shellcheck source=macos/lib.sh
   . "$REPO_ROOT/macos/lib.sh"
 fi
+# A fixture HOME turns the real ~/.config/mise/config.toml into a project
+# config above the working directory, which mise refuses as untrusted. Its
+# shims then fail, python3 among them once a checkout pins a mise Python.
+export MISE_CEILING_PATHS="$HOME"
 
 touch_stamp_days_ago() {
   if [[ $OSTYPE == darwin* ]]; then
@@ -375,11 +379,13 @@ rm -rf "$fdir"
 
 step "pre-commit secret gate"
 # The gate must fail closed: a hook that only warns about a missing scanner
-# lets the commit through unscanned. PATH without Homebrew hides
-# betterleaks; _lib.sh only prepends, so it cannot smuggle the binary back in.
+# lets the commit through unscanned. PATH without Homebrew and an empty HOME
+# hide betterleaks: _lib.sh prepends $HOME's mise shims, where Linux has it.
+nohome=$(mktemp -d)
 assert_eq "refuses to commit when betterleaks is missing" "1" \
-  "$(cd "$REPO_ROOT" && env PATH=/usr/bin:/bin .githooks/pre-commit 2>&1 | grep -c 'betterleaks not installed')"
-assert_fail "and exits non-zero" bash -c "cd '$REPO_ROOT' && env PATH=/usr/bin:/bin .githooks/pre-commit"
+  "$(cd "$REPO_ROOT" && env HOME="$nohome" PATH=/usr/bin:/bin .githooks/pre-commit 2>&1 | grep -c 'betterleaks not installed')"
+assert_fail "and exits non-zero" bash -c "cd '$REPO_ROOT' && env HOME='$nohome' PATH=/usr/bin:/bin .githooks/pre-commit"
+rmdir "$nohome"
 fixture_lib() {
   mkdir -p "$1/bin" "$1/macos" "$1/linux"
   cp "$REPO_ROOT/bin/_lib.sh" "$1/bin/"

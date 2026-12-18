@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess as sp
 import sys
+import tomllib
 from pathlib import Path
 
 from system import install, lan_rule, output, run
@@ -23,6 +24,29 @@ RestartSec=60
 WantedBy=default.target
 """
 
+# The values service.env sets for T3, for the commands Codex runs.
+CODEX_ENV = {"NODE_DISABLE_COMPILE_CACHE": "1", "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"}
+
+
+def codex_env(path):
+    text = path.read_text() if path.exists() else ""
+    current = tomllib.loads(text).get("shell_environment_policy", {}).get("set", {})
+    missing = {key: value for key, value in CODEX_ENV.items() if current.get(key) != value}
+    if not missing:
+        return False
+    for key in missing.keys() & current.keys():
+        sys.exit(f"Review {key} under [shell_environment_policy.set] in {path}.")
+    lines = "".join(f'{key} = "{value}"\n' for key, value in missing.items())
+    header = re.search(r"^\[shell_environment_policy\.set\][ \t]*\n", text, re.MULTILINE)
+    if header:
+        text = text[: header.end()] + lines + text[header.end() :]
+    else:
+        if text and not text.endswith("\n"):
+            text += "\n"
+        text += "\n[shell_environment_policy.set]\n" + lines
+    tomllib.loads(text)
+    return install(path, text, 0o600)
+
 
 def configure(home):
     cache = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")
@@ -38,6 +62,10 @@ def configure(home):
                 "/usr/local/bin",
                 "/usr/bin",
                 "/bin",
+                # Arch's /etc/profile.d/perlbin.sh adds these for login shells only.
+                "/usr/bin/site_perl",
+                "/usr/bin/vendor_perl",
+                "/usr/bin/core_perl",
             ],
         )
     )
@@ -59,6 +87,7 @@ def configure(home):
                 content += "\n"
             content += entry + "\n"
     env_changed = install(env, content, 0o600)
+    codex_env(home / ".codex/config.toml")
     config = home / ".config"
     path_changed = install(config / "environment.d/90-bench.conf", f'PATH="{path}"\n')
     unit_changed = install(config / "systemd/user/cswap.service", CSWAP)

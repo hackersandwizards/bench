@@ -31,6 +31,7 @@ linux/                # env.sh locates the Antidote clone; install.sh sets up to
                       # three steps below when .bench-linux exists; packages-arch.txt (packages-debian.txt unused)
 linux/system.py       # Opt-in Arch policy from .bench-linux (SSH, ufw, boot, power, logging), run as root
 linux/services.py     # T3 and cswap user services, T3 Connect, LAN rule; writes ~/.t3/service.env from service.env.example
+                      # and its runtime cache variables into ~/.codex/config.toml
 linux/hub.py          # Clones the agent configuration hub into ~/.claude, syncs it, grants checkout trust
 linux/test_install.py # Python tests for the three steps above, run by bench-test
 linux/bin/bench-system-update  # Arch news gate, pacman -Syu and restart decision for update-bench

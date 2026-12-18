@@ -136,6 +136,26 @@ class InstallTest(unittest.TestCase):
             path = (home / ".config/environment.d/90-bench.conf").read_text()
             self.assertIn(str(home / ".local/share/mise/shims"), path)
             self.assertIn(str(services.HERE.parent / "bin"), path)
+            self.assertIn(":/usr/bin/core_perl", path)
+
+    def test_codex_runtime_caches(self):
+        expected = {"NODE_DISABLE_COMPILE_CACHE": "1", "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0"}
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "config.toml"
+            self.assertTrue(services.codex_env(config))
+            self.assertEqual(tomllib.loads(config.read_text())["shell_environment_policy"]["set"], expected)
+            config.write_text(
+                '[shell_environment_policy.set]\nKEEP = "1"\n\n[projects."/x"]\ntrust_level = "trusted"\n'
+            )
+            self.assertTrue(services.codex_env(config))
+            self.assertFalse(services.codex_env(config))
+            data = tomllib.loads(config.read_text())
+            self.assertEqual(data["shell_environment_policy"]["set"], {"KEEP": "1", **expected})
+            self.assertEqual(data["projects"], {"/x": {"trust_level": "trusted"}})
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+            config.write_text('[shell_environment_policy.set]\nNODE_DISABLE_COMPILE_CACHE = "0"\n')
+            with self.assertRaises(SystemExit):
+                services.codex_env(config)
 
     def test_secret_service_setup_masks_and_stops_both_activation_paths(self):
         manager = ("systemctl", "--user")
