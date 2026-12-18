@@ -240,6 +240,41 @@
       "time": "19:00"
     }
   ],
-  "threadTitleInstructions": "Format: Area | Customer | Topic, in English.\nArea: Backoffice, Company, Marketing, Sales, Delivery, Finance, People, Product, Legal, Engineering, or Personal (then no customer).\nCustomer: the client's brand, Internal for internal work.\nTopic: a few words starting with a verb.\nExample: Delivery | Customer | Prepare the workshop",
-  "pullRequestMergeMethod": "rebase"
+  "threadTitleInstructions": "2-4 words, at most 25 characters, sentence case, in English.\nStart with the specific topic. Name an external client only where it tells threads apart.\nNever add the project or company name, an area prefix, quotes or trailing punctuation.",
+  "pullRequestMergeMethod": "rebase",
+  "defaultModelSelection": {
+    "instanceId": "claudeAgent",
+    "model": "claude-opus-5-5"
+  },
+  "fallbackModelSelection": {
+    "instanceId": "pi",
+    "model": "google-ai-ultra/gemini-4-neon",
+    "options": [
+      {
+        "id": "thinking",
+        "value": "medium"
+      }
+    ]
+  },
+  "textGenerationModelSelection": {
+    "instanceId": "pi",
+    "model": "openai-codex/gpt-6-luna",
+    "options": [
+      {
+        "id": "thinking",
+        "value": "minimal"
+      }
+    ]
+  },
+  "speechModelId": "handy-computer/parakeet-ultra-gguf",
+  "speechPostProcessingModelSelection": {
+    "instanceId": "pi",
+    "model": "openai-codex/gpt-6-luna",
+    "options": [
+      {
+        "id": "thinking",
+        "value": "minimal"
+      }
+    ]
+  }
 }
