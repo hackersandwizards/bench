@@ -20,6 +20,7 @@ docker-buildx
 postgresql-libs
 noto-fonts-emoji
 ripgrep
+words
 fd
 bfs
 ugrep
