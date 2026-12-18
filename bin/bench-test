@@ -1547,6 +1547,7 @@ printf '#!/bin/sh\nprintf "%%s" "$LSOF_OUT"\n' > "$tdir/bin/lsof"
 printf '#!/bin/sh\nexit 1\n' > "$tdir/bin/docker"
 chmod +x "$tdir/bin/"*
 printf '{"projects":{"%s/opt/repo":{},"%s/opt/repo-old":{},"%s/opt/repo/sub":{}}}\n' "$H" "$H" "$H" > "$H/.claude.json"
+printf '{"githubRepoPaths":{"o/r":["%s/opt/repo"]}}\n' "$H" > "$H/.claude/.claude.json"; chmod 644 "$H/.claude/.claude.json"
 printf '{"%s/opt/repo":true,"%s/opt/repo-old":false}\n' "$H" "$H" > "$H/.pi/agent/trust.json"
 printf 'Work in %s/opt/repo.\nKeep %s/opt/repo.bak\n' "$H" "$H" > "$H/.claude/scheduled-tasks/t/SKILL.md"
 printf 'Work in %s/opt/repo/sub\nKeep %s/opt/repo-old\n' "$H" "$H" > "$H/.claude/schedules/review.md"
@@ -1613,7 +1614,12 @@ assert_eq "a running app's store is left for its quit" "$H/opt/repo" \
   "$(sqlite3 "$H/Library/Application Support/Zed/db/0-stable/db.sqlite" 'select absolute_path from trusted_worktrees')"
 assert_eq "and named as a manual step" "1" "$(grep -c 'Zed/db.*quit every zed process' <<< "$out")"
 assert_eq "a database it cannot read is a manual step after --apply" "1" "$(grep -c 'state_\*.sqlite.*not rewritten' <<< "$out")"
-assert_ok "a live session also holds ~/.claude.json" grep -q "\.claude\.json.*quit every claude process" <<< "$out"
+assert_fail "a live session no longer holds ~/.claude.json for a manual step" grep -q "\.claude\.json.*quit every claude process" <<< "$out"
+assert_eq "both Claude configs are rewritten while it runs" \
+  "{\"projects\":{\"$H/opt/new\":{},\"$H/opt/repo-old\":{},\"$H/opt/new/sub\":{}}} {\"githubRepoPaths\":{\"o/r\":[\"$H/opt/new\"]}}" \
+  "$(cat "$H/.claude.json" "$H/.claude/.claude.json" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "by a private copy renamed over the file" "600 600" "$(file_mode "$H/.claude/.claude.json") $(file_mode "$H/.claude/.claude.json.bench-paths-bak")"
+assert_eq "which leaves no temporary file behind" "" "$(cd "$H/.claude" && find . -maxdepth 1 -name '.claude.json.bench-paths-??????')"
 assert_ok "containers left unchecked are a manual step" grep -q "start Docker and rerun" <<< "$out"
 assert_eq "Pi trust follows the checkout and leaves the sibling alone" \
   "{\"$H/opt/new\":true,\"$H/opt/repo-old\":false}" "$(cat "$H/.pi/agent/trust.json")"

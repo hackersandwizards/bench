@@ -44,8 +44,19 @@ fi
 PL='BEGIN { @f = map { my $o = $ENV{"O$_"}; [$o =~ m{/$} ? qr/\Q$o\E/ : qr/\Q$o\E(?![\w-]|\.\w)/, $ENV{"N$_"}] } grep { defined $ENV{"O$_"} } 0..$ENV{NK} }'
 # On stdin: perl -n would run a file name ending in | as a command.
 count_refs() { perl -ne "$PL"' my $l = $_; $c += () = $l =~ /$_->[0]/g for @f; END { print $c + 0 }' < "$1"; }
+# shellcheck disable=SC2016  # perl code
+REPL='for my $x (@f) { my $n = $x->[1]; s/$x->[0]/$n/g }'
 # perl -i only warns and exits 0 where it cannot replace the file: the warning has to die.
-rewrite_file() { perl -i.bench-paths-bak -pe 'BEGIN { $SIG{__WARN__} = sub { die @_ } } '"$PL"' for my $x (@f) { my $n = $x->[1]; s/$x->[0]/$n/g }' "$1"; }
+rewrite_file() { perl -i.bench-paths-bak -pe 'BEGIN { $SIG{__WARN__} = sub { die @_ } } '"$PL$REPL" "$1"; }
+# A live Claude Code session re-reads its config before it writes it, so the
+# file may change under it as long as no reader ever sees half a file: write a
+# private copy beside it and rename it over the original.
+rewrite_atomic() (
+  umask 077
+  cp "$1" "$1.bench-paths-bak" && chmod 600 "$1.bench-paths-bak" || exit 1
+  tmp=$(mktemp "$1.bench-paths-XXXXXX") || exit 1
+  { perl -pe "$PL$REPL" < "$1" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$1"; } || { rm -f "$tmp"; exit 1; }
+)
 pats() { local i v; for ((i = 0; i <= NK; i++)); do v="O$i"; [[ -n ${!v:-} ]] && printf '%s\n' "${!v}"; done; }
 
 # ps, not pgrep: pgrep leaves out its own ancestors, so a run from inside a
@@ -149,7 +160,7 @@ for f in "$HOME"/.local/state/mise/trusted-configs/*; do
 done
 
 # Store table: kind|apps that must be quit|path|rg glob. text rewrites in
-# place; sqlite rewrites the named table.column list; launchd is text plus a
+# place; atomic rewrites a copy and renames it over the file, mode 600; sqlite rewrites the named table.column list; launchd is text plus a
 # reload; zoxide goes through its CLI; source is a copy whose source must
 # change; binary is listed only.
 AS="$HOME/Library/Application Support"
@@ -167,8 +178,8 @@ zoxide_db() {
 
 stores() {
   cat <<EOF
-text|claude|$HOME/.claude.json|
-text|claude|$HOME/.claude/.claude.json|
+atomic||$HOME/.claude.json|
+atomic||$HOME/.claude/.claude.json|
 text|claude|$HOME/.claude-swap-backup/configs|*.json
 text||$HOME/.claude/plugins/known_marketplaces.json|
 text||$HOME/.claude/plugins/installed_plugins.json|
@@ -324,6 +335,7 @@ while IFS='|' read -r kind apps path glob; do
       # shellcheck disable=SC2086
       if [[ $kind == sqlite ]]; then python3 -I -c "$SQLPY" apply "$real" "$old" "$new" $cols >/dev/null
       elif [[ $kind == zoxide ]]; then rewrite_zoxide "$real"
+      elif [[ $kind == atomic ]]; then rewrite_atomic "$real"
       else rewrite_file "$real"; fi || { warn "rewrite failed: $f"; bad=$((bad + 1)); }
     fi
   done <<< "$files"

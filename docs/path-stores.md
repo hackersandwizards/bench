@@ -22,8 +22,8 @@ Measured on 08.11.2026 with three sample paths (`~/dev/hackersandwizards/interna
 
 | Store | Format, spelling | App to quit first | Method |
 |---|---|---|---|
-| `~/.claude.json` (`projects` keys, `githubRepoPaths`) | JSON, absolute | every Claude Code session | text |
-| `~/.claude/.claude.json` (the file `exports.zsh` selects by default when it exists and stdout is a TTY) | JSON, absolute | every Claude Code session | text |
+| `~/.claude.json` (`projects` keys, `githubRepoPaths`) | JSON, absolute | none | atomic: a mode-600 copy renamed over the file |
+| `~/.claude/.claude.json` (the file `exports.zsh` selects by default when it exists and stdout is a TTY) | JSON, absolute | none | atomic: a mode-600 copy renamed over the file |
 | `~/.claude-swap-backup/configs/*.json` (cswap's copy of `.claude.json` per account, restored on switch) | JSON, absolute | every Claude Code session | text |
 | `~/.claude/projects/<encoded>/` (transcripts, `memory` symlink) | folder name, encoded | the sessions inside the folder | rename; a name already taken becomes a manual merge |
 | `~/.pi/agent/sessions/--<path, / as ->--/` (pi transcripts; the header's `cwd` tells a sibling apart) | folder name, encoded | the sessions inside the folder | rename; a name already taken becomes a manual merge |
@@ -47,7 +47,7 @@ Measured on 08.11.2026 with three sample paths (`~/dev/hackersandwizards/interna
 | atuin: `~/.local/share/atuin/history.db` (`history.cwd`, read by directory-scoped search) | SQLite, absolute | none | SQL update, backup via SQLite's backup API. `atuin store rebuild history` refills this table from `records.db`, which keeps the old paths |
 | zoxide: `db.txt` in `$_ZO_DATA_DIR`, `$XDG_DATA_HOME/zoxide` or `~/.local/share/zoxide`. Legacy `db.zo` lives in `$_ZO_DATA_DIR` or `~/Library/Application Support/zoxide` | absolute paths, plain text since 0.11, legacy binary | none | `zoxide add -s` and `zoxide remove`. Listing and planning query a copy of the legacy database because zoxide 0.11 migrates it on first access. Apply backs up the source database before rewriting. The CLI stamps the access time on add, so an entry scores as before at the rewrite and an older one decays faster afterwards. The plan names entries it will drop because their folders are gone |
 
-Every gate reads the process names from one `ps` listing, since `pgrep` leaves out its own ancestors: a run from inside a Claude Code session always leaves `~/.claude.json` for later, and a run from an app's own terminal leaves that app's stores. That is a choice made without testing whether Claude Code re-reads the file before writing it: a session holding the old content could write it back.
+Every gate reads the process names from one `ps` listing, since `pgrep` leaves out its own ancestors: a run from an app's own terminal leaves that app's stores. The two `.claude.json` files need no gate: on 18.12.2026 project keys removed from `~/.claude/.claude.json` by a renamed copy while sessions ran stayed removed after a live session rewrote the file 7 minutes later, so Claude Code re-reads the file before it writes. A rename keeps any reader from seeing half a file.
 
 ## Stores bench-paths lists for a manual step
 
