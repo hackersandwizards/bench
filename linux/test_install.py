@@ -7,6 +7,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from configparser import ConfigParser
 from ipaddress import IPv4Address
 from pathlib import Path
 from unittest.mock import call, patch
@@ -343,6 +344,30 @@ class InstallTest(unittest.TestCase):
         for entry in (1, 3, 5):
             with self.assertRaises(SystemExit):
                 system.limine(menu, entry)
+
+    def test_t3_lan_firewall_keeps_ipv4_and_rejects_ipv6(self):
+        settings = {"lan": "192.168.10.0/24"}
+        allow = "ufw allow from 192.168.10.0/24 to any port 3773 proto tcp"
+        reject = "ufw reject from ::/0 to any port 3773 proto tcp comment bench-t3-ipv6"
+        shown_reject = "ufw reject 3773/tcp comment 'bench-t3-ipv6'"
+        for added, expected in (
+            ("", [allow, reject]),
+            (allow, [reject]),
+            (f"{allow}\n{shown_reject}", []),
+        ):
+            with (
+                self.subTest(added=added),
+                patch("services.output", side_effect=["Status: active\nDefault: deny (incoming)", added]),
+                patch("services.run") as run,
+            ):
+                services.configure_t3_firewall(system.lan_rule(settings))
+                self.assertEqual(run.call_args_list, [call("sudo", "-n", *rule.split()) for rule in expected])
+
+    def test_batch_slice_reserves_cpu_for_interactive_work(self):
+        path = services.HERE / "home/.config/systemd/user/app-benchbatch.slice"
+        config = ConfigParser(interpolation=None)
+        self.assertEqual(config.read(path), [str(path)], "Stow the batch slice through linux/home")
+        self.assertEqual(dict(config["Slice"]), {"cpuweight": "20", "cpuquota": "2400%"})
 
     def test_bad_sshd_config_rolls_back(self):
         with tempfile.TemporaryDirectory() as folder, patch("system.output") as check:

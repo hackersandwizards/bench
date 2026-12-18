@@ -59,11 +59,25 @@ For a dedicated Linux machine, copy `.bench-linux.example` to `.bench-linux` (ig
 
 Set `no_sleep` to block suspend or `headless` to boot without a desktop. Set `wifi_interface` to an existing interface to disable Wi-Fi power saving across NetworkManager, `zram_max_mib` to cap half of RAM in MiB, or `limine_entry` to an existing boot entry number. Leave unused settings as shown. Turning a switch off skips it, it doesn't undo an earlier run.
 
-To enable services, set both `t3_account` (verified email) and `lan` (private IPv4 subnet in CIDR notation). Apply T3 service changes from a shell outside T3. This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. The LAN gets TCP port 3773. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
+To enable services, set both `t3_account` (verified email) and `lan` (private IPv4 subnet in CIDR notation). Apply T3 service changes from a shell outside T3. This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. The private IPv4 LAN gets TCP port 3773; ufw rejects IPv6 on that port so clients can fall back to IPv4 without waiting on a dropped connection. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
 
 After signing in to Git, set `hub` to the URL of your trusted agent configuration repository. The installer clones it into `~/.claude`, installs its locked Bun dependencies and Git hooks, then runs its `scripts/sync-agent-config.sh`. That script can commit and push changes. Run with agents idle. Only enable this if you trust every checkout under `~/dev` and `~/opt`: the installer grants project trust to those checkouts, bench and the hub. Run `./install.sh` again after copying repositories.
 
 On both systems the final install step checks T3 maintenance schedules. If either task is missing, it starts a setup thread in the running T3 Code environment. That requires the bench project, an authenticated Claude provider, and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched.
+
+### T3 latency and batch jobs on Linux
+
+On an existing IPv4-only T3 host, use `sudo ufw reject from ::/0 to any port 3773 proto tcp comment bench-t3-ipv6` to apply just the IPv6 fix. No T3 restart or SSH change is needed. Check `sudo ufw status numbered` for `3773/tcp (v6) REJECT IN` and the existing IPv4 LAN allow. Retest the `.local` URL from the Mac.
+
+For a stable IPv4 address, open the workstation's device entry under **Home Network → Network** in the Fritz!Box and enable **Always assign this network device the same IPv4 address**. On the Mac, set `HostName` to that reserved IPv4 address in the workstation's existing `Host` block in `~/.ssh/config.local`. Keep the hostname alias, user and keys unchanged. Test a new SSH connection before closing the current one. This overrides SSH resolution only, not the T3 browser URL.
+
+Run heavy builds and tests in the shared batch slice:
+
+```sh
+systemd-run --user --scope --slice=app-benchbatch.slice -- bun run check
+```
+
+The slice drops CPU weight under contention and caps all wrapped jobs together at 24 logical CPUs' worth of time. It does not change runner settings, cap worker counts or affect unwrapped jobs. Use it for the top-level batch command so its children inherit the limit. To add it on an existing setup without restarting T3, run `stow --dir=linux --target="$HOME" --no-folding --restow home && systemctl --user daemon-reload` from the bench checkout. Once a wrapped job is running, `systemctl --user show app-benchbatch.slice -p CPUWeight -p CPUQuotaPerSecUSec` should show weight 20 and a 24-second CPU budget per second.
 
 ## Daily use
 
@@ -71,7 +85,7 @@ On both systems the final install step checks T3 maintenance schedules. If eithe
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow.
 - `bench-clean` (`cleanup`) on macOS clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.
 - `bench-export`: on macOS, check the Brewfile, update `docs/` snapshots and sync `home/` from `$HOME`. On Linux, print the package, mise and Bun inventories without writing snapshots.
-- On Linux, `bench-update` leaves system upgrades to the package manager. `bench-system-update check-boot` verifies Limine's default kernel and boot images without updating packages or changing restart state. `bench-clean` clears package, mise and Docker builder caches and sweeps owned Playwright, Pi and Node temp entries older than seven days only when neither the entry nor its contents are recent or open. The temp sweep needs non-interactive sudo for an all-user open-file scan.
+- On Linux, `bench-update` leaves system upgrades to the package manager. `bench-system-update check-boot` verifies Limine's default kernel and boot images without updating packages or changing restart state. `bench-clean` clears package, mise and Docker builder caches and sweeps owned Playwright, Pi and Node temp entries older than seven days only when neither the entry nor its contents are recent or open. It also sweeps finished Claude temp entries under `~/.cache/claude-code-tmp` (or `CLAUDE_CODE_TMPDIR` or `XDG_CACHE_HOME`) only after seven days without changes. Both temp sweeps need non-interactive sudo for an all-user open-file scan. The Claude sweep also stops if a running Claude process has no matching session record. Use `bench-clean --dry-run` to preview the savings.
 - On both systems, `bench-clean` prunes stale Claude and Codex project entries and Claude file-watcher probes older than one day. Use `bench-clean --agent-stores-only` to run just that sweep and add `--dry-run` to preview counts.
 - `bench-paths <old> [<new>]`: before moving a folder, list every reference to it; `--apply` after the move.
 - `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.

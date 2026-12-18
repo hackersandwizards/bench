@@ -9,7 +9,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from system import install, lan_rule, output, run
+from system import T3_IPV6_REJECT, install, lan_rule, output, run
 
 HERE = Path(__file__).resolve().parent
 CSWAP = """[Unit]
@@ -135,6 +135,21 @@ def require_outside_t3():
         sys.exit("T3 service changes deferred; run service setup from a shell outside T3.")
 
 
+def configure_t3_firewall(rule):
+    sudo = ("sudo", "-n")
+    ufw = output(*sudo, "ufw", "status", "verbose")
+    if "Status: active" not in ufw or "Default: deny (incoming)" not in ufw:
+        sys.exit(
+            "Enable system policy or configure ufw to deny incoming traffic before LAN access."
+        )
+    added = output(*sudo, "ufw", "show", "added").splitlines()
+    if rule not in added:
+        run(*sudo, *rule.split())
+    if T3_IPV6_REJECT not in added:
+        run(*sudo, "ufw", "reject", "from", "::/0", "to", "any", "port", "3773",
+            "proto", "tcp", "comment", "bench-t3-ipv6")
+
+
 def activate(user, home, rule, account, changes):
     require_outside_t3()
     t3 = shutil.which("t3")
@@ -145,13 +160,7 @@ def activate(user, home, rule, account, changes):
     env_changed, path_changed, unit_changed = changes
     sudo = ("sudo", "-n")
     manager = ("systemctl", "--user")
-    ufw = output(*sudo, "ufw", "status", "verbose")
-    if "Status: active" not in ufw or "Default: deny (incoming)" not in ufw:
-        sys.exit(
-            "Enable system policy or configure ufw to deny incoming traffic before LAN access."
-        )
-    if rule not in output(*sudo, "ufw", "show", "added").splitlines():
-        run(*sudo, *rule.split())
+    configure_t3_firewall(rule)
     if output("loginctl", "show-user", user, "-p", "Linger", "--value") != "yes":
         run(*sudo, "loginctl", "enable-linger", user)
     if sp.call(["systemctl", "is-enabled", "--quiet", "docker"]) or sp.call(

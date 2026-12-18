@@ -1,0 +1,6 @@
+[Unit]
+Description=Bench batch builds and tests
+
+[Slice]
+CPUWeight=20
+CPUQuota=2400%

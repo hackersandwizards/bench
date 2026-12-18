@@ -2048,6 +2048,46 @@ assert_eq "and no private install folder left" "" "$(find "$tdir/cache" -maxdept
 chmod 755 "$tdir/cache/chrome"; rm -rf "$tdir"
 
 if [[ $OSTYPE == linux* ]]; then
+  step "Linux Claude temp cleanup: finished sessions only"
+  tdir=$(mktemp -d); home="$tdir/home"; root="$home/.cache/claude-code-tmp/claude-$UID"
+  old=aaaaaaaa-0000-0000-0000-000000000000
+  recent=bbbbbbbb-0000-0000-0000-000000000000
+  opened=cccccccc-0000-0000-0000-000000000000
+  active=dddddddd-0000-0000-0000-000000000000
+  mkdir -p "$root/-fixture/"{"$old","$recent","$opened","$active"} "$home/.claude/sessions"
+  touch "$root/-fixture/$opened/fd" "$root/-fixture/$recent/new"
+  touch -t "$(touch_stamp_days_ago 8)" "$root/-fixture/"{"$old","$recent","$opened","$active"} "$root/-fixture/$opened/fd"
+  printf '{"pid":%s,"procStart":"%s","sessionId":"%s"}\n' \
+    "$$" "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$$")" "$active" > "$home/.claude/sessions/$$.json"
+  exec 9<"$root/-fixture/$opened/fd"
+  linux_claude_fixture() (
+    local_home=$HOME
+    export HOME="$home"
+    eval "$(sed -n '/^sweep_cc_tmp()/,/^}/p; /^clean_linux()/,/^}/p' "$REPO_ROOT/bin/bench-clean")"
+    # The cleanup functions loaded above call these fixture shims.
+    # shellcheck disable=SC2329
+    {
+      sweep_tmpdir() { :; }
+      have() { case "$1" in jaq|sudo) return 0 ;; *) return 1 ;; esac; }
+      jaq() { HOME="$local_home" command jaq "$@"; }
+      pgrep() { [[ ${!#} != claude ]] || return 1; command pgrep "$@"; }
+      sudo() { [[ ${2:-} == /usr/bin/lsof && ${NO_LSOF:-} != 1 ]] || return 1; shift; "$@"; }
+    }
+    clean_linux "$@"
+  )
+  out=$(NO_LSOF=1 linux_claude_fixture "")
+  assert_ok "Linux Claude sweep keeps stale entries when lsof is unavailable" bash -c \
+    '[[ $1 == *"nothing swept"* && -d $2 ]]' _ "$out" "$root/-fixture/$old"
+  out=$(linux_claude_fixture --dry-run)
+  assert_ok "Linux Claude dry run previews one stale session without deleting it" bash -c \
+    '[[ $1 == *"would remove 1 ("* && -d $2 ]]' _ "$out" "$root/-fixture/$old"
+  linux_claude_fixture ""
+  exec 9<&-
+  assert_eq "Linux Claude sweep removes stale sessions but keeps recent, open and live ones" \
+    "$recent $opened $active" "$(command ls "$root/-fixture" | xargs)"
+  unset -f linux_claude_fixture
+  rm -rf "$tdir"
+
   step "Linux temp cleanup: stale known entries only"
   tdir=$(mktemp -d); tmp="$tdir"; stub="$tdir/stub"
   mkdir "$stub"

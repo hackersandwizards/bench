@@ -150,6 +150,10 @@ def private_lan(settings):
     return lan
 
 
+# `ufw show added` omits the address family for an unrestricted source and destination.
+T3_IPV6_REJECT = "ufw reject 3773/tcp comment 'bench-t3-ipv6'"
+
+
 def lan_rule(settings):
     return f"ufw allow from {private_lan(settings)} to any port 3773 proto tcp"
 
@@ -281,7 +285,7 @@ def main():
             sys.exit("System policy requires SSH on port 22. Check sshd_config.")
         allowed = {"ufw allow 22", *ssh_rules(settings)}
         if settings.get("t3_account"):
-            allowed.add(lan_rule(settings))
+            allowed.update((lan_rule(settings), T3_IPV6_REJECT))
         for rule in output("ufw", "show", "added").splitlines():
             if rule.startswith("ufw ") and rule not in allowed:
                 sys.exit(
