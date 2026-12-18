@@ -2354,8 +2354,8 @@ cat > "$stub/codex" <<'SH'
 exec /bin/rm "$CODEX_HOME/sessions/rollout-fixture-$3.jsonl"
 SH
 chmod +x "$stub/timeout" "$stub/codex"
-python_bin=$(command -v python3)
-HOME="$home" PATH="$stub" "$python_bin" - "$REPO_ROOT/bin/bench-clean" <<'PYTHON'
+HOME="$home" python3 - "$REPO_ROOT/bin/bench-clean" "$stub" <<'PYTHON'
+import os
 import runpy
 import sys
 from pathlib import Path
@@ -2364,6 +2364,7 @@ script = Path(sys.argv[1])
 sys.path.insert(0, str(script.parent))
 clean = runpy.run_path(str(script))["clean_linux"]
 # Do not scan the real temp directories or run package/cache tools.
+os.environ["PATH"] = sys.argv[2]
 clean.__globals__.update(LINUX=True, sweep_cc_tmp=lambda dry: None, sweep_tmpdir=lambda dry: None)
 clean()
 PYTHON
