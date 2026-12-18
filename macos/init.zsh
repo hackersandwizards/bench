@@ -20,16 +20,3 @@ alias timeout=gtimeout
 alias nproc=gnproc
 alias shuf=gshuf
 alias sha256sum=gsha256sum
-
-# Deferred completions: lazy-loaded, ~10ms saved at startup.
-# Trade-off: tab-complete on gcloud is silent until the command is run once per
-# session, direct invocations always work.
-# Stub only when the SDK exists: on a fresh machine the stub's `source` would
-# error where the shell's own "command not found" is the honest answer.
-if [[ -f $BENCH_BREW/share/google-cloud-sdk/completion.zsh.inc ]]; then
-  function gcloud() {
-    unfunction gcloud
-    source "$BENCH_BREW/share/google-cloud-sdk/completion.zsh.inc"
-    gcloud "$@"
-  }
-fi

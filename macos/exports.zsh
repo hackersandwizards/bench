@@ -3,7 +3,6 @@ path=(
   "$HOME/.t3/bin"
   "$BENCH_BREW/opt/python@3.14/libexec/bin"
   "$BENCH_BREW/opt/unzip/bin"
-  "$BENCH_BREW/share/google-cloud-sdk/bin"
   "$BENCH_BREW/bin" "$BENCH_BREW/sbin"
   "${path[@]}"
 )

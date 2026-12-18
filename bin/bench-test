@@ -731,6 +731,15 @@ assert_eq "client keeps all desktop casks except OrbStack and Azure, only Moom a
      } | sort)" \
   "$(grep -E '^(cask|mas|tap) ' "$brewfile" | sort)"
 
+step "Mac client defaults"
+for finder_key in AppleShowAllFiles _FXShowPosixPathInTitle; do
+  assert_eq "set Finder $finder_key to false in macos/macos.sh" \
+    "defaults write com.apple.finder $finder_key -bool false" \
+    "$(grep -E "^defaults write com\.apple\.finder $finder_key " "$REPO_ROOT/macos/macos.sh")"
+done
+assert_eq "remove Google Cloud SDK and gcloud references from macos/" 1 \
+  "$(git -C "$REPO_ROOT" grep -niE 'google-cloud-sdk|gcloud' -- macos/ >&2; echo "$?")"
+
 step "Shared mise core and platform additions"
 assert_eq "remove rumps and cswap.menubar references from macos/ and home/" 1 \
   "$(git -C "$REPO_ROOT" grep -niE 'rumps|cswap\.menubar' -- macos/ home/ >&2; echo "$?")"
