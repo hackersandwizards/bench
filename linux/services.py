@@ -151,20 +151,36 @@ def activate(user, home, rule, account, changes):
 
 
 def providers(manager, home):
-    """Enable the pi and Antigravity providers, which T3 leaves off on a new machine."""
+    """Apply shared T3 preferences and enable pi and Antigravity."""
     path = home / ".t3/userdata/settings.json"
-    settings = json.loads(path.read_text()) if path.exists() else {}
-    instances = settings.setdefault("providerInstances", {})
-    names = {"pi": "Pi", "antigravity": "Antigravity"}
-    if all(instances.get(name, {}).get("enabled") for name in names):
+    bindings = path.with_name("keybindings.json")
+    current = json.loads(path.read_text()) if path.exists() else {}
+    baseline = json.loads((HERE / "t3-settings.json").read_text())
+    settings = {**current, **baseline}
+    instances = dict(current.get("providerInstances", {}))
+    for name, label in {"pi": "Pi", "antigravity": "Antigravity"}.items():
+        existing = instances.get(name, {})
+        if not existing.get("enabled"):
+            instances[name] = {
+                "driver": name, "displayName": label, **existing, "enabled": True,
+            }
+    settings["providerInstances"] = instances
+
+    shared_bindings = (HERE / "t3-keybindings.json").read_text()
+    bindings_changed = (
+        not bindings.exists() or json.loads(bindings.read_text()) != json.loads(shared_bindings)
+    )
+    if settings == current and not bindings_changed:
         return
-    for name, label in names.items():
-        default = {"driver": name, "displayName": label}
-        instances[name] = {**default, **instances.get(name, {}), "enabled": True}
     # T3 keeps its settings in memory: write them while the service is stopped.
     run(*manager, "stop", "t3code.service")
-    install(path, json.dumps(settings, indent=2) + "\n")
-    run(*manager, "start", "t3code.service")
+    try:
+        if settings != current:
+            install(path, json.dumps(settings, indent=2) + "\n")
+        if bindings_changed:
+            install(bindings, shared_bindings)
+    finally:
+        run(*manager, "start", "t3code.service")
 
 
 def main():

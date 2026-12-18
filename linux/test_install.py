@@ -9,7 +9,7 @@ import tomllib
 import unittest
 from ipaddress import IPv4Address
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import hub
 import services
@@ -136,6 +136,61 @@ class InstallTest(unittest.TestCase):
             path = (home / ".config/environment.d/90-bench.conf").read_text()
             self.assertIn(str(home / ".local/share/mise/shims"), path)
             self.assertIn(str(services.HERE.parent / "bin"), path)
+
+    def test_t3_baseline_preserves_local_settings_and_restarts_only_for_changes(self):
+        with tempfile.TemporaryDirectory() as folder, patch("services.run") as run:
+            home = Path(folder)
+            settings = home / ".t3/userdata/settings.json"
+            bindings = settings.with_name("keybindings.json")
+            settings.parent.mkdir(parents=True)
+            local = {
+                "other": {"keep": True},
+                "compactIdleThreads": False,
+                "providerInstances": {
+                    "pi": {"enabled": False, "environment": {"LOCAL_SETTING": "keep"}},
+                    "antigravity": {"enabled": True},
+                    "local": {"enabled": False},
+                },
+            }
+            settings.write_text(json.dumps(local))
+            bindings.write_text("[]")
+            manager = ("systemctl", "--user")
+            restart = [
+                call(*manager, "stop", "t3code.service"),
+                call(*manager, "start", "t3code.service"),
+            ]
+            baseline = json.loads((services.HERE / "t3-settings.json").read_text())
+            services.providers(manager, home)
+            expected = {
+                **local,
+                **baseline,
+                "providerInstances": {
+                    "pi": {
+                        "driver": "pi",
+                        "displayName": "Pi",
+                        "enabled": True,
+                        "environment": {"LOCAL_SETTING": "keep"},
+                    },
+                    "antigravity": {"enabled": True},
+                    "local": {"enabled": False},
+                },
+            }
+            self.assertEqual(json.loads(settings.read_text()), expected)
+            self.assertEqual(
+                json.loads(bindings.read_text()),
+                json.loads((services.HERE / "t3-keybindings.json").read_text()),
+            )
+            self.assertEqual(run.call_args_list, restart)
+            stamps = [path.stat().st_mtime_ns for path in (settings, bindings)]
+            run.reset_mock()
+            services.providers(manager, home)
+            run.assert_not_called()
+            self.assertEqual([path.stat().st_mtime_ns for path in (settings, bindings)], stamps)
+
+            bindings.write_text("[]")
+            services.providers(manager, home)
+            self.assertEqual(run.call_args_list, restart)
+            self.assertEqual(settings.stat().st_mtime_ns, stamps[0])
 
     def test_limine_visible_entries(self):
         menu = "default_entry: 3\n/+Expanded\n  //Linux\n/Closed\n  //Hidden\n/Other\n"
