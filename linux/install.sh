@@ -68,6 +68,8 @@ ok 'Git identity configured'
 if [[ -d /run/systemd/system ]]; then
   step 'Disable the user Secret Service'
   /usr/bin/python -B "$REPO_ROOT/linux/services.py" --disable-secret-service
+  step 'Disable the desktop portal GTK backend'
+  /usr/bin/python -B "$REPO_ROOT/linux/services.py" --disable-desktop-portal
 fi
 
 step 'mise and Bun tools'

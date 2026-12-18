@@ -227,9 +227,19 @@ def disable_secret_service():
     run(*manager, "stop", "dbus-*-org.freedesktop.secrets@*.service")
 
 
+def disable_desktop_portal():
+    # Without a signed-in display the GTK backend fails on every boot.
+    unit = "xdg-desktop-portal-gtk.service"
+    run("systemctl", "--user", "mask", "--now", unit)
+    run("systemctl", "--user", "reset-failed", unit)
+
+
 def main():
     if sys.argv[1:] == ["--disable-secret-service"]:
         disable_secret_service()
+        return
+    if sys.argv[1:] == ["--disable-desktop-portal"]:
+        disable_desktop_portal()
         return
     settings = json.load(sys.stdin)
     account = settings.get("t3_account")
