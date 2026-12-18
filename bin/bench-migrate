@@ -8,7 +8,7 @@ repair     reconnect copied worktrees and prune missing ones on the target
 deps       trust and install tools and run setup in trusted writable checkouts
 gws        stream the Mac sign-in over SSH (no local target)
 claude     copy Claude Code's user settings from ~/.claude/.claude.json
-cookies    merge Safari, Chrome and local T3 cookies into local T3 and the target
+cookies    merge Safari, Chrome and local T3 cookies into local T3 by default
 leftovers  list local Git work and ignored files differing from the copy
 
 Order: plan, copy, verify, repair, deps, leftovers. Copy replaces target
@@ -101,13 +101,25 @@ def arguments():
         choices=("mac-t3", "remote-t3", "remote-chrome"),
         help="limit cookies sync to specific targets",
     )
+    add("--domains", help="comma-separated cookie domains (also matches subdomains)")
     args = parser.parse_args()
     if args.step not in steps:
         parser.error(f"unknown migration step: {args.step}")
     if args.full and args.step != "leftovers":
         parser.error("--full requires leftovers")
-    if (args.dry_run or args.restart_browser or args.only_target) and args.step != "cookies":
-        parser.error("--dry-run, --restart-browser and --only-target require cookies")
+    if (args.dry_run or args.restart_browser or args.only_target or args.domains is not None) and args.step != "cookies":
+        parser.error("cookie options require the cookies step")
+    if args.step == "cookies":
+        import _cookies as C
+
+        args.only_target = list(dict.fromkeys(args.only_target or ["mac-t3"]))
+        remote = any(t != "mac-t3" for t in args.only_target)
+        if remote and (not args.target or args.target == "local" or args.domains is None):
+            parser.error("remote profiles need explicit --target SSH_ALIAS, --only-target and --domains")
+        if args.domains is not None:
+            args.domains = C.parse_domains(args.domains)
+        if not remote:
+            args.target = "local"
     if args.delete and (not args.only or args.step not in ("plan", "copy")):
         parser.error("--delete needs --only SRC with plan or copy")
     if args.only and args.step in ("repair", "gws", "claude", "cookies"):
@@ -144,10 +156,6 @@ def arguments():
     if args.step == "claude":
         return args, []
     if args.step == "cookies":
-        if args.target == "local" and args.only_target:
-            remote_only = [t for t in args.only_target if t != "mac-t3"]
-            if remote_only:
-                parser.error(f"{', '.join(remote_only)} requires an SSH --target")
         return args, []
     if not rows or any(len(row) != 4 for row in rows):
         parser.error("expected SRC DST EXCLUDES rw|ro for each mapping")
@@ -517,13 +525,8 @@ def sync_cookies(args):
         flush=True,
     )
 
-    if args.only_target:
-        targets = list(dict.fromkeys(args.only_target))
-    elif args.target == "local":
-        targets = ["mac-t3"]
-    else:
-        targets = ["mac-t3", "remote-t3", "remote-chrome"]
-
+    targets = args.only_target
+    merged = [c for c in merged if C._domain_matches(c["host_key"], args.domains)]
     results = []
     if "mac-t3" in targets:
         # Never write Mac Safari or Mac Chrome; only the local T3 server-browser.
@@ -536,6 +539,7 @@ def sync_cookies(args):
                 now_us=now_us,
                 dry_run=args.dry_run,
                 restart_browser=args.restart_browser,
+                domains=args.domains,
             )
         )
 
@@ -552,6 +556,7 @@ def sync_cookies(args):
         payload = json.dumps(
             {
                 "cookies": merged,
+                "domains": args.domains,
                 "targets": remote_targets,
                 "dry_run": args.dry_run,
                 "restart_browser": args.restart_browser,

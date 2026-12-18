@@ -63,7 +63,8 @@ else
 fi
 if [[ $name != "$old_name" ]]; then git config --file "$identity" --replace-all user.name "$name"; fi
 if [[ $email != "$old_email" ]]; then git config --file "$identity" --replace-all user.email "$email"; fi
-ok 'Git identity configured'
+git -C "$REPO_ROOT" config --local core.hooksPath .githooks
+ok 'Git identity and repository hooks configured'
 
 if [[ -d /run/systemd/system ]]; then
   step 'Disable the user Secret Service'
@@ -119,6 +120,7 @@ quoted_repo=${REPO_ROOT//\'/\'\\\'\'}
 # Arch's /etc/profile.d/perlbin.sh adds the perl dirs (shasum) for login shells only.
 profile_line='export PATH='"'$quoted_repo/bin'"':"$HOME/.local/bin:$HOME/.bun/bin:$HOME/.local/share/mise/shims:$PATH:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl"'
 # ~/.profile serves sh and bash logins; zsh reads only ~/.zshenv for `ssh host command`.
+cache_line='export NODE_DISABLE_COMPILE_CACHE=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0'
 for profile in "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zshenv"; do
   if ! grep -qxF -- "$profile_line" "$profile" 2>/dev/null; then
     # An earlier run's line for this checkout gives way to the current one.
@@ -127,6 +129,7 @@ for profile in "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zshenv"; do
   else
     ok "PATH already in $profile"
   fi
+  grep -qxF -- "$cache_line" "$profile" || printf '%s\n' "$cache_line" >> "$profile"
 done
 # Bash loads its first login file, so an existing one can hide ~/.profile.
 # shellcheck disable=SC2016
@@ -135,6 +138,7 @@ for profile in "$HOME/.bash_profile" "$HOME/.bash_login"; do
   [[ -f $profile ]] || continue
   grep -qxF -- "$bash_profile_line" "$profile" ||
     printf '\n%s\n' "$bash_profile_line" >> "$profile"
+  grep -qxF -- "$cache_line" "$profile" || printf '%s\n' "$cache_line" >> "$profile"
   break
 done
 zshrc="${ZDOTDIR:-$HOME}/.zshrc"

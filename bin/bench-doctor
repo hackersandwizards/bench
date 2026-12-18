@@ -295,7 +295,16 @@ login_status Codex 'codex login --device-auth' codex login status
 for provider in anthropic openai-codex; do
   login_status "pi ($provider)" "pi auth login $provider" pi auth check --no-refresh --provider "$provider"
 done
-login_status agy 'agy login --no-browser' agy login --status
+if ! have agy; then
+  warn 'agy not installed'
+elif agy_state=$(agy login --status </dev/null 2>&1); then
+  ok 'agy signed in'
+elif [[ $agy_state == *'Failed to load stored token from keyring'* ]]; then
+  warn 'agy not signed in; the user keyring is unavailable and file fallback found no usable login — run: agy login --no-browser'
+else
+  warn 'agy not signed in — run: agy login --no-browser'
+fi
+unset agy_state
 login_status gws 'gws auth login' login_json '.token_valid == true' gws auth status
 login_status 'T3 Connect' 't3 connect --headless' \
   login_json '.authenticated == true and .linked == true' t3 connect status --json

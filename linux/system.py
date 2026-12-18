@@ -52,20 +52,36 @@ def limine(menu, entry):
 
 
 SSH = "etc/ssh/sshd_config.d/20-publickey-only.conf"
+ESPS = "(/boot|/efi|/boot/efi)"
+BOOT_CONFIG = f"{ESPS}/limine[.]conf"
+BOOT_OVERRIDE = f"{ESPS}/(EFI/limine|boot/limine|boot|limine)/limine[.]conf"
+BOOT_IMAGE = (
+    f"{ESPS}/[a-f0-9]{{32}}/linux(-[a-zA-Z0-9_-]+)?/"
+    "(vmlinuz|initramfs)(-[a-zA-Z0-9_-]+)?([.]img)?"
+)
+
+
+def boot_sudoers(user):
+    return (
+        f"{user} ALL=(root) NOPASSWD: /usr/bin/cat ^-- {BOOT_CONFIG}$, "
+        f"/usr/bin/stat ^-c %f\\:%Y -- ({BOOT_CONFIG}|{BOOT_OVERRIDE}|{BOOT_IMAGE})$, "
+        f"/usr/bin/cksum ^-- {BOOT_IMAGE.replace('(vmlinuz|initramfs)', 'vmlinuz')}$\n"
+    )
 
 
 def files(settings, user, read):
     etc = "etc/systemd"
     timeout = "[Manager]\nDefaultTimeoutStopSec=30s\n"
     result = {
-        f"etc/sudoers.d/99-{user}-nopasswd": f"{user} ALL=(ALL:ALL) NOPASSWD: ALL\n",
+        f"etc/sudoers.d/99-{user}-nopasswd": f"{user} ALL=(ALL:ALL) NOPASSWD: ALL\n" + boot_sudoers(user),
         f"{etc}/journald.conf.d/90-size.conf": "[Journal]\nSystemMaxUse=1G\n",
         f"{etc}/system.conf.d/90-timeout.conf": timeout,
         f"{etc}/user.conf.d/90-timeout.conf": timeout
         + "DefaultLimitNOFILE=65536:1048576\n",
         "etc/security/limits.d/90-nofile.conf": f"{user} soft nofile 65536\n{user} hard nofile 1048576\n",
         SSH: (
-            "PasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\n"
+            "PermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+            "AuthenticationMethods publickey\n"
         ),
     }
     pac = "etc/pacman.conf"
@@ -123,11 +139,27 @@ def output(*args):
     return sp.check_output(args, text=True).strip()
 
 
+def private_lan(settings):
+    try:
+        lan = IPv4Network(settings.get("lan", ""))
+    except ValueError:
+        lan = None
+    private = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    if lan is None or lan.prefixlen == 32 or not any(lan.subnet_of(IPv4Network(net)) for net in private):
+        sys.exit("Set lan to the RFC1918 IPv4 subnet in CIDR notation in .bench-linux.")
+    return lan
+
+
 def lan_rule(settings):
-    network = IPv4Network(settings["lan"])
-    if not network.is_private or network.is_loopback or network.prefixlen == 32:
-        sys.exit("Set lan to the private IPv4 subnet in CIDR notation in .bench-linux.")
-    return f"ufw allow from {network} to any port 3773 proto tcp"
+    return f"ufw allow from {private_lan(settings)} to any port 3773 proto tcp"
+
+
+def ssh_rules(settings):
+    return (
+        f"ufw allow from {private_lan(settings)} to any port 22 proto tcp",
+        "ufw allow in on tailscale0 from 100.64.0.0/10 to any port 22 proto tcp",
+        "ufw allow in on tailscale0 from fd7a:115c:a1e0::/48 to any port 22 proto tcp",
+    )
 
 
 def install(path, content, mode=None):
@@ -165,6 +197,9 @@ def install_ssh(path, content):
         if (
             "authenticationmethods publickey" in active
             and "pubkeyauthentication yes" in active
+            and "passwordauthentication no" in active
+            and "kbdinteractiveauthentication no" in active
+            and "permitrootlogin no" in active
         ):
             return changed
     except (OSError, sp.CalledProcessError) as error:
@@ -181,8 +216,12 @@ def install_ssh(path, content):
 
 def activate(settings, changed):
     status = output("ufw", "status", "verbose")
-    if "ufw allow 22" not in output("ufw", "show", "added").splitlines():
-        run("ufw", "allow", "22")
+    added = output("ufw", "show", "added").splitlines()
+    for rule in ssh_rules(settings):
+        if rule not in added:
+            run(*rule.split())
+    if "ufw allow 22" in added:
+        run("ufw", "--force", "delete", "allow", "22")
     if "Default: deny (incoming)" not in status:
         run("ufw", "default", "deny", "incoming")
     if "Status: active" not in status:
@@ -240,7 +279,7 @@ def main():
     if online:
         if "port 22" not in output("sshd", "-T").lower().splitlines():
             sys.exit("System policy requires SSH on port 22. Check sshd_config.")
-        allowed = {"ufw allow 22"}
+        allowed = {"ufw allow 22", *ssh_rules(settings)}
         if settings.get("t3_account"):
             allowed.add(lan_rule(settings))
         for rule in output("ufw", "show", "added").splitlines():

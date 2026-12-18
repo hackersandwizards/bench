@@ -4,6 +4,7 @@ bun = "latest"
 node = "latest"
 "npm:npm" = "latest"
 uv = "latest"
+ruff = "latest"
 "pypi:scrapling" = { version = "latest", extras = "shell" }
 
 [settings]

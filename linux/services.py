@@ -86,7 +86,8 @@ def configure(home):
         key = entry.partition("=")[0]
         pattern = rf"^[ \t]*(?:export[ \t]+)?{key}[ \t]*=.*$"
         if re.search(pattern, content, re.MULTILINE):
-            content = re.sub(pattern, entry, content, flags=re.MULTILINE)
+            if key != "CHROME_MCP_SEED_DOMAINS":
+                content = re.sub(pattern, entry, content, flags=re.MULTILINE)
         else:
             if content and not content.endswith("\n"):
                 content += "\n"
@@ -94,7 +95,8 @@ def configure(home):
     env_changed = install(env, content, 0o600)
     codex_env(home / ".codex/config.toml")
     config = home / ".config"
-    path_changed = install(config / "environment.d/90-bench.conf", f'PATH="{path}"\n')
+    manager_env = f'PATH="{path}"\n' + "".join(f"{key}={value}\n" for key, value in CODEX_ENV.items())
+    path_changed = install(config / "environment.d/90-bench.conf", manager_env)
     unit_changed = install(config / "systemd/user/cswap.service", CSWAP)
     return env_changed, path_changed, unit_changed
 
@@ -122,7 +124,19 @@ def connect(account):
     )
 
 
+def require_outside_t3():
+    try:
+        cgroup = Path("/proc/self/cgroup").read_text()
+    except OSError:
+        if sys.platform == "linux":
+            sys.exit("Cannot identify the calling systemd unit; run service setup outside T3.")
+        return
+    if re.search(r"/(?:t3code\.service|app-t3code-agents\.slice)(?:/|$)", cgroup, re.MULTILINE):
+        sys.exit("T3 service changes deferred; run service setup from a shell outside T3.")
+
+
 def activate(user, home, rule, account, changes):
+    require_outside_t3()
     t3 = shutil.which("t3")
     if t3 is None:
         sys.exit(
@@ -214,6 +228,7 @@ def providers(manager, home):
     if settings == current and not bindings_changed:
         return
     # T3 keeps its settings in memory: write them while the service is stopped.
+    require_outside_t3()
     run(*manager, "stop", "t3code.service")
     try:
         if settings != current:
@@ -260,6 +275,8 @@ def main():
     ):
         sys.exit("Set t3_account and lan together in .bench-linux.")
     rule = lan_rule(settings)
+    if Path("/run/systemd/system").is_dir():
+        require_outside_t3()
     os.environ["LC_ALL"] = "C"
     home = Path.home()
     user = output("id", "-un")

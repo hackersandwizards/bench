@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+bin/bench-test
+if ! command -v ruff >/dev/null; then
+  echo 'pre-push: install Ruff (mise install) and retry.' >&2
+  exit 1
+fi
+git ls-files -z -- '*.py' | xargs -0 ruff check --
+git grep -Ilz -E '^#!.*[/ ]python([0-9.]+)?( |$)' -- ':!*.py' | xargs -0 ruff check --

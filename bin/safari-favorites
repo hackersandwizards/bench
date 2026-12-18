@@ -75,19 +75,18 @@ def subtree_urls(node):
 def read_snapshot(path):
     entries = []
     try:
-        f = open(path, encoding="utf-8")
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not line:
+                    continue
+                title, sep, url = line.rpartition("\t")
+                if not sep or not url:
+                    print(f"skipping malformed line: {line!r}", file=sys.stderr)
+                    continue
+                entries.append((title, url))
     except OSError as e:
         sys.exit(f"cannot read snapshot: {e}")
-    with f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line:
-                continue
-            title, sep, url = line.rpartition("\t")
-            if not sep or not url:
-                print(f"skipping malformed line: {line!r}", file=sys.stderr)
-                continue
-            entries.append((title, url))
     return entries
 
 
@@ -102,7 +101,7 @@ def missing(snapshot_path, plist_path):
 
 def merge(snapshot_path, plist_path):
     is_live_plist = plist_path.expanduser().resolve() == DEFAULT_PLIST.resolve()
-    if is_live_plist and subprocess.run(["pgrep", "-xq", "Safari"]).returncode == 0:
+    if is_live_plist and subprocess.run(["pgrep", "-xq", "Safari"], check=False).returncode == 0:
         sys.exit("Safari is running — quit it first so the plist write sticks.")
 
     entries = read_snapshot(snapshot_path)

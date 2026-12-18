@@ -209,8 +209,27 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(settings["local"])
         self.assertEqual(settings["providerInstances"]["claudeAgent"]["driver"], "claudeAgent")
 
+    def test_t3_settings_drift_never_stops_the_calling_service(self):
+        read_text = Path.read_text
+        with tempfile.TemporaryDirectory() as folder, patch("services.run") as run:
+            home = Path(folder)
+            with (
+                patch.object(Path, "read_text", lambda p: (
+                    "0::/user.slice/user@1000.service/app.slice/t3code.service\n"
+                    if p == Path("/proc/self/cgroup") else read_text(p)
+                )),
+                self.assertRaisesRegex(SystemExit, "outside T3"),
+            ):
+                services.providers(("systemctl", "--user"), home)
+            run.assert_not_called()
+            self.assertFalse((home / ".t3/userdata/settings.json").exists())
+
     def test_t3_clean_install_sets_pi_model_order(self):
-        with tempfile.TemporaryDirectory() as folder, patch("services.run"):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("services.run"),
+            patch("services.require_outside_t3"),
+        ):
             home = Path(folder)
             services.providers(("systemctl", "--user"), home)
             settings = json.loads((home / ".t3/userdata/settings.json").read_text())
@@ -226,7 +245,10 @@ class InstallTest(unittest.TestCase):
 
     def test_t3_preserves_explicit_local_pi_model_order(self):
         for order in (["example/model-b", "example/model-a"], []):
-            with self.subTest(order=order), tempfile.TemporaryDirectory() as folder, patch("services.run"):
+            with (
+                self.subTest(order=order), tempfile.TemporaryDirectory() as folder,
+                patch("services.run"), patch("services.require_outside_t3"),
+            ):
                 home = Path(folder)
                 path = home / ".t3/userdata/settings.json"
                 path.parent.mkdir(parents=True)
@@ -236,7 +258,11 @@ class InstallTest(unittest.TestCase):
                 self.assertEqual(settings["providerModelPreferences"]["pi"]["modelOrder"], order)
 
     def test_t3_baseline_preserves_local_settings_and_restarts_only_for_changes(self):
-        with tempfile.TemporaryDirectory() as folder, patch("services.run") as run:
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("services.run") as run,
+            patch("services.require_outside_t3"),
+        ):
             home = Path(folder)
             settings = home / ".t3/userdata/settings.json"
             bindings = settings.with_name("keybindings.json")

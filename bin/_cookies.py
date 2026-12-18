@@ -7,9 +7,11 @@ zero external dependencies.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -880,6 +882,7 @@ def apply_cookies_to_target(
     now_us: int | None = None,
     dry_run: bool = False,
     restart_browser: bool = False,
+    domains: list[str] | None = None,
 ) -> dict[str, Any]:
     platform_name = sys.platform if platform_name is None else platform_name
     now_us = now_webkit_us() if now_us is None else now_us
@@ -912,7 +915,7 @@ def apply_cookies_to_target(
                         "name, path, source_scheme, source_port, expires_utc FROM cookies"
                     ):
                         exp = int(row[7])
-                        if exp > 0 and exp <= now_us:
+                        if exp > 0 and exp <= now_us and _domain_matches(row[0], domains):
                             pruned_expired += 1
                             continue
                         fk = tuple(row[:7])
@@ -1014,8 +1017,10 @@ def apply_cookies_to_target(
                 raise CookieError(
                     f"{target_name}: unsupported target Cookies schema version {meta.get('version')}"
                 )
+            conn.create_function("allowed_host", 1, lambda host: _domain_matches(host, domains))
             cur = conn.execute(
-                "DELETE FROM cookies WHERE expires_utc > 0 AND expires_utc <= ?", (now_us,)
+                "DELETE FROM cookies WHERE expires_utc > 0 AND expires_utc <= ? AND allowed_host(host_key)",
+                (now_us,),
             )
             pruned_expired = cur.rowcount
 
@@ -1125,7 +1130,15 @@ def default_safari_cookies(home: Path | None = None) -> Path:
     return base / "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"
 
 
-def _domain_matches(host_key: str, patterns: list[str]) -> bool:
+def parse_domains(value: str) -> list[str]:
+    domains = [d.strip().lower().lstrip(".") for d in value.split(",")]
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if not all(re.fullmatch(rf"{label}(?:\.{label})+", d) for d in domains):
+        raise ValueError("Provide a comma-separated allowlist of full DNS domains, without wildcards.")
+    return domains
+
+
+def _domain_matches(host_key: str, patterns: list[str] | None) -> bool:
     if not patterns:
         return True
     host = host_key.lstrip(".").lower()
@@ -1182,27 +1195,46 @@ def export_storage_state(
     return {"cookies": pw_cookies, "origins": []}
 
 
-def seed_temp_profile(source_db: Path, prefix: str = "bench-browser-profile-") -> Path:
-    """Create a 0700 temp Chromium user-data-dir seeded with source_db."""
+def seed_temp_profile(
+    source_db: Path, *, domains: list[str] | None = None
+) -> Path:
+    """Seed a private Chromium profile, selecting allowed rows before writing."""
+    if domains == []:
+        raise CookieError("Provide at least one cookie domain to seed a filtered profile.")
     if not source_db.is_file():
         raise CookieError(f"cookie database not found: {source_db}")
-    profile = Path(tempfile.mkdtemp(prefix=prefix))
-    os.chmod(profile, 0o700)
+    profile = Path(tempfile.mkdtemp(prefix="bench-browser-profile-"))
     default_dir = profile / "Default"
-    default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     dst = default_dir / "Cookies"
-    # Use SQLite backup API to safely snapshot even if WAL files exist beside source_db.
-    with tempfile.TemporaryDirectory(prefix="bench-seed-snap-") as tmp:
-        os.chmod(tmp, 0o700)
-        snap = _snapshot_sqlite(source_db, Path(tmp))
-        src_conn = sqlite3.connect(str(snap))
-        dst_conn = sqlite3.connect(str(dst))
-        try:
-            src_conn.backup(dst_conn)
-        finally:
-            src_conn.close()
-            dst_conn.close()
-    os.chmod(dst, 0o600)
+    try:
+        default_dir.mkdir(mode=0o700)
+        dst.touch(mode=0o600)
+        with (
+            contextlib.closing(sqlite3.connect(source_db.resolve().as_uri() + "?mode=ro", uri=True)) as src,
+            contextlib.closing(sqlite3.connect(dst)) as out,
+        ):
+            if domains is None:
+                src.backup(out)
+            else:
+                src.execute("BEGIN")
+                schema = src.execute(
+                    "SELECT sql FROM sqlite_master WHERE tbl_name IN ('cookies', 'meta') "
+                    "AND type IN ('table', 'index') AND sql IS NOT NULL ORDER BY type DESC"
+                )
+                for (statement,) in schema:
+                    out.execute(statement)
+                out.executemany("INSERT INTO meta VALUES (?, ?)", src.execute("SELECT * FROM meta"))
+                hosts = [col[1] for col in src.execute("PRAGMA table_info(cookies)")]
+                src.create_function("allowed_host", 1, lambda host: _domain_matches(host, domains))
+                placeholders = ", ".join("?" for _ in hosts)
+                out.executemany(
+                    f"INSERT INTO cookies VALUES ({placeholders})",
+                    src.execute("SELECT * FROM cookies WHERE allowed_host(host_key)"),
+                )
+                out.commit()
+    except Exception:
+        shutil.rmtree(profile)
+        raise
     return profile
 
 
@@ -1212,7 +1244,8 @@ def seed_temp_profile(source_db: Path, prefix: str = "bench-browser-profile-") -
 
 def _apply_stdin() -> None:
     payload = json.load(sys.stdin)
-    cookies = payload["cookies"]
+    domains = parse_domains(",".join(payload.get("domains") or []))
+    cookies = [c for c in payload["cookies"] if _domain_matches(c["host_key"], domains)]
     targets = payload["targets"]
     dry_run = bool(payload.get("dry_run", False))
     restart_browser = bool(payload.get("restart_browser", False))
@@ -1235,6 +1268,7 @@ def _apply_stdin() -> None:
                 now_us=now_us,
                 dry_run=dry_run,
                 restart_browser=restart_browser,
+                domains=domains,
             )
         )
     print(json.dumps({"platform": sys.platform, "results": results}))

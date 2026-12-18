@@ -55,11 +55,11 @@ Bench installs Google Chrome from a pinned [AUR recipe](https://aur.archlinux.or
 
 If no standard SSH identity exists, it makes an Ed25519 key with no passphrase. It registers the public key for each already signed-in `gh` and `glab` account, skipping keys already registered. Re-run after signing in to register any skipped key.
 
-For a dedicated Linux machine, copy `.bench-linux.example` to `.bench-linux` (ignored by Git). Test SSH key login on port 22 first. Setting `system` to `true` requires full non-interactive sudo and keeps it passwordless for your user. It switches SSH to keys only, enables ufw with port 22 open, drops IGMP queries from `router` (required IPv4 address), sets zsh as your shell and configures logging, limits, disk checks and monitoring.
+For a dedicated Linux machine, copy `.bench-linux.example` to `.bench-linux` (ignored by Git). Test SSH key login on port 22 first. Setting `system` to `true` requires full non-interactive sudo and keeps it passwordless for your user. It disables root SSH login, requires public keys, and limits TCP port 22 to the configured RFC1918 `lan` and Tailscale peers on `tailscale0`. Apply from the console or a tested private IPv4/Tailscale session: the installer removes the old unrestricted SSH rule after adding the scoped rules. It also drops IGMP queries from `router` (required IPv4 address), sets zsh as your shell and configures logging, limits, disk checks and monitoring.
 
 Set `no_sleep` to block suspend or `headless` to boot without a desktop. Set `wifi_interface` to an existing interface to disable Wi-Fi power saving across NetworkManager, `zram_max_mib` to cap half of RAM in MiB, or `limine_entry` to an existing boot entry number. Leave unused settings as shown. Turning a switch off skips it, it doesn't undo an earlier run.
 
-To enable services, set both `t3_account` (verified email) and `lan` (private IPv4 subnet in CIDR notation). This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. The LAN gets TCP port 3773. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
+To enable services, set both `t3_account` (verified email) and `lan` (private IPv4 subnet in CIDR notation). Apply T3 service changes from a shell outside T3. This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. The LAN gets TCP port 3773. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
 
 After signing in to Git, set `hub` to the URL of your trusted agent configuration repository. The installer clones it into `~/.claude`, installs its locked Bun dependencies and Git hooks, then runs its `scripts/sync-agent-config.sh`. That script can commit and push changes. Run with agents idle. Only enable this if you trust every checkout under `~/dev` and `~/opt`: the installer grants project trust to those checkouts, bench and the hub. Run `./install.sh` again after copying repositories.
 
@@ -71,7 +71,7 @@ On both systems the final install step checks T3 maintenance schedules. If eithe
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow.
 - `bench-clean` (`cleanup`) on macOS clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.
 - `bench-export`: on macOS, check the Brewfile, update `docs/` snapshots and sync `home/` from `$HOME`. On Linux, print the package, mise and Bun inventories without writing snapshots.
-- On Linux, `bench-update` leaves system upgrades to the package manager. `bench-clean` also clears package, mise and Docker builder caches. Package cache cleanup needs root or non-interactive sudo.
+- On Linux, `bench-update` leaves system upgrades to the package manager. `bench-system-update check-boot` verifies Limine's default kernel and boot images without updating packages or changing restart state. `bench-clean` clears package, mise and Docker builder caches and sweeps owned Playwright, Pi and Node temp entries older than seven days only when neither the entry nor its contents are recent or open. The temp sweep needs non-interactive sudo for an all-user open-file scan.
 - On both systems, `bench-clean` prunes stale Claude and Codex project entries and Claude file-watcher probes older than one day. Use `bench-clean --agent-stores-only` to run just that sweep and add `--dry-run` to preview counts.
 - `bench-paths <old> [<new>]`: before moving a folder, list every reference to it; `--apply` after the move.
 - `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.
@@ -95,7 +95,9 @@ bench-migrate plan --target my-linux-host --folder '~/dev' '~/dev' default rw
 
 For a standing list, write `target my-linux-host` and one tab-separated row per folder into `.bench-migrate` (ignored by Git) and run `bench-migrate plan` without flags. `bench-migrate --help` gives the file format and the steps after `plan`.
 
-`bench-migrate cookies` merges non-expired cookies on a Mac (Safari > Google Chrome > local T3 server-browser, leaving Safari and Chrome read-only) into the local T3 server-browser, the remote T3 server-browser and remote Google Chrome via merge-upsert with a private backup. Pass `--dry-run` to preview counts and `--restart-browser` only if a target browser holds its profile open. On Linux, `linux/services.py` sets `CHROME_MCP_SEED_COOKIES` in `~/.t3/service.env` so `chrome-devtools-mcp` starts from a temporary copy of those cookies without touching E2E tests.
+`bench-migrate cookies` merges non-expired cookies from Mac Safari, Chrome and T3 (in that priority order) into local T3 only. For a remote profile, name the host, profile and domains explicitly: `bench-migrate cookies --target my-linux-host --only-target remote-t3 --domains google.com,slack.com --dry-run`. Domains match exact names and subdomains; use `remote-chrome` only when you intend to change the native Chrome profile. Drop `--dry-run` to write; use `--restart-browser` only if the selected profile is locked.
+
+The bench Chrome DevTools MCP launcher seeds a temporary profile only when both `CHROME_MCP_SEED_COOKIES` (the source database path) and `CHROME_MCP_SEED_DOMAINS` are set. The Linux service template limits seeding to Google, LinkedIn, Fathom and Slack. Other browser launches and E2E tests are unaffected.
 
 ## Documentation
 
@@ -108,7 +110,7 @@ For a standing list, write `target my-linux-host` and one tab-separated row per 
 ## Work on it
 
 - `bench-test`: tests for `bin/_lib.sh`, the `bin/` scripts and repository invariants.
-- `.githooks/pre-commit` runs betterleaks, shellcheck and `zsh -n` on staged files. The wizard activates it for this repository only.
+- `.githooks/pre-commit` runs betterleaks, shellcheck and `zsh -n` on staged files. `.githooks/pre-push` runs `bench-test` and Ruff on the repository's Python files. The installers set `core.hooksPath` for this repository only.
 - There are no releases: a new machine clones `main`.
 - Layout, conventions and who maintains the defaults: [CLAUDE.md](CLAUDE.md).
 

@@ -24,8 +24,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "bin"))
 import _cookies as C
 
 
@@ -58,6 +56,7 @@ def main() -> int:
 
     p_dir = sub.add_parser("dir", help="create a seeded Chromium user-data-dir")
     p_dir.add_argument("--source", type=Path, default=_default_source())
+    p_dir.add_argument("--domains", type=C.parse_domains, help="comma-separated domain allowlist")
 
     p_ss = sub.add_parser("storage-state", help="export Playwright storageState JSON")
     p_ss.add_argument("--source", type=Path, default=_default_source())
@@ -73,7 +72,7 @@ def main() -> int:
     source = args.source.expanduser()
 
     if args.cmd == "dir":
-        profile = C.seed_temp_profile(source)
+        profile = C.seed_temp_profile(source, domains=args.domains)
         print(profile)
         return 0
 

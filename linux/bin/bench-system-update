@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Arch system update with a restart decision, for update-bench on Linux.
 #   bench-system-update                 news gate, pacman -Syu, restart decision
+#   bench-system-update check-boot      verify boot files without updating or recording state
 #   bench-system-update record-restart  after `sudo -n shutdown -r +1 --no-wall` exited 0
 # The last line is restart:<reason>, no-restart:<reason> or unknown:<reason>; only restart:
 # allows a restart. Exit 0 only when the system update succeeded.
@@ -130,24 +131,55 @@ kernels() {
   echo "$r $k $base"
 }
 
+boot_stat() {
+  local data
+  data=$(sudo -n /usr/bin/stat -c '%f:%Y' -- "$1" 2>&1) && { echo "$data"; return; }
+  [[ $data == 'stat: cannot statx '*': No such file or directory' ||
+     $data == 'stat: cannot stat '*': No such file or directory' ]] && return 1
+  return 2
+}
+
+regular_mode() {
+  local mode=${1%:*}
+  [[ $mode =~ ^[0-9a-f]{1,6}$ ]] && (( (16#$mode & 0170000) == 0100000 ))
+}
+
+esp_entry() {
+  local path=$1 parent=${1%/*} data
+  while [[ ! -e $parent && -n $parent ]]; do parent=${parent%/*}; done
+  if [[ -z $parent || -x $parent ]]; then
+    [[ -e $path || -L $path ]] || return 1
+    [[ -f $path && ! -L $path ]] && return 0
+    return 2
+  fi
+  data=$(boot_stat "$path") || return "$?"
+  regular_mode "$data" || return 2
+}
+
 # The kernel file and then the module files of Limine's default entry, one per line, in
 # limine-entry-tool's layout. Unknown fails.
 boot_kernel() {
-  local esp="" c n=0 conf line depth expanded idx path i vis
+  local esp="" c n=0 conf line depth expanded idx path i vis rc
   local -a ancestors=() kern=() mods=() dep=() vis_entries=()
   for c in "$root/boot" "$root/efi" "$root/boot/efi"; do
-    [[ -f $c/limine.conf ]] && { esp=$c; n=$((n + 1)); }
+    rc=0; esp_entry "$c/limine.conf" || rc=$?
+    ((rc == 0)) && { esp=$c; n=$((n + 1)); }
+    ((rc < 2)) || return 1
   done
   ((n == 1)) || return 1
   # Limine reads these before $ESP/limine.conf.
   for c in EFI/limine/limine.conf boot/limine/limine.conf boot/limine.conf limine/limine.conf; do
-    [[ ! -e $esp/$c ]] || return 1
+    rc=0; esp_entry "$esp/$c" || rc=$?
+    ((rc == 1)) || return 1
   done
-  compgen -G "$root/sys/firmware/efi/efivars/LoaderEntry*" >/dev/null && return 1
-  conf=$esp/limine.conf
-  [[ -r $conf ]] || return 1
-  grep -qiE '^[[:space:]]*remember_last_entry:[[:space:]]*yes' "$conf" && return 1
-  idx=$(sed -nE 's/^[[:space:]]*[dD][eE][fF][aA][uU][lL][tT]_[eE][nN][tT][rR][yY]:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf")
+  for c in "$root"/sys/firmware/efi/efivars/LoaderEntry*; do
+    # Selected reports the previous boot, not an override of the next one.
+    [[ ! -e $c || ${c##*/} == LoaderEntrySelected-* ]] || return 1
+  done
+  c=$esp/limine.conf
+  if [[ -r $c ]]; then conf=$(<"$c"); else conf=$(sudo -n /usr/bin/cat -- "$c") || return 1; fi
+  grep -qiE '^[[:space:]]*remember_last_entry:[[:space:]]*yes' <<<"$conf" && return 1
+  idx=$(sed -nE 's/^[[:space:]]*[dD][eE][fF][aA][uU][lL][tT]_[eE][nN][tT][rR][yY]:[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/p' <<<"$conf")
   [[ -z $idx ]] && idx=1
   [[ $idx =~ ^[1-9][0-9]*$ ]] || return 1
   i=-1
@@ -163,11 +195,13 @@ boot_kernel() {
     elif ((i >= 0)) && [[ $line =~ ^[[:space:]]*(kernel_)?path:[[:space:]]*(.*[^[:space:]]) ]]; then
       kern[i]=${BASH_REMATCH[2]}
     elif ((i >= 0)) && [[ $line =~ ^[[:space:]]*module_path:[[:space:]]*boot\(\):(/[^#[:space:]]+)(#[0-9a-f]+)?[[:space:]]*$ ]]; then
-      mods[i]+=$esp${BASH_REMATCH[1]}$'\n'
+      path=${BASH_REMATCH[1]}
+      [[ $path/ != */../* && $path != //* ]] || return 1
+      mods[i]+=$esp$path$'\n'
     elif ((i >= 0)) && [[ $line =~ ^[[:space:]]*module_path: ]]; then
       return 1
     fi
-  done < "$conf"
+  done <<<"$conf"
   ((idx <= ${#vis_entries[@]})) || return 1
   i=${vis_entries[idx - 1]}
   # A directory boots nothing.
@@ -175,8 +209,9 @@ boot_kernel() {
   path=${kern[i]}
   # limine-entry-tool appends #<BLAKE2 hash>, which Limine checks at boot.
   [[ $path =~ ^boot\(\):(/[^#[:space:]]+)(#[0-9a-f]+)?$ ]] || return 1
-  [[ -n ${mods[i]} ]] || return 1
-  printf '%s\n%s' "$esp${BASH_REMATCH[1]}" "${mods[i]}"
+  path=${BASH_REMATCH[1]}
+  [[ -n ${mods[i]} && $path/ != */../* && $path != //* ]] || return 1
+  printf '%s\n%s' "$esp$path" "${mods[i]}"
 }
 
 boot_time() {
@@ -200,7 +235,7 @@ boot_critical_since() {  # boot_critical_since <epoch>
 }
 
 decide() {
-  local r k base bt pkg rc=0 kfile img day last reason boot a b
+  local check=${1:-} r k base bt pkg rc=0 kfile img day last reason boot a b kernel_stat='' image_stat image_rc
   local -a imgs
   read -r r k base < <(kernels) || end unknown "module trees unreadable" 0
   [[ -n ${base:-} ]] || end unknown "module trees unreadable" 0
@@ -209,18 +244,38 @@ decide() {
   ((rc != 2)) || end unknown "pacman.log unreadable" 0
   if [[ $k != "$r" ]]; then reason="kernel $k"
   elif ((rc == 0)); then reason="$pkg changed since boot"
-  else end no-restart "running kernel $r is current" 0; fi
+  elif [[ -z $check ]]; then end no-restart "running kernel $r is current" 0; fi
   boot=$(boot_kernel) || end unknown "Limine default entry not recognised" 0
   kfile=${boot%%$'\n'*}
   mapfile -t imgs <<<"${boot#*$'\n'}"
   # cksum comes with coreutils; cmp needs diffutils, which a minimal install may lack.
-  a=$(cksum < "$kfile") && b=$(cksum < "$modules/$k/vmlinuz") && [[ -n $a && $a == "$b" ]] ||
+  if [[ -r $kfile ]]; then
+    a=$(cksum < "$kfile") || a=
+  else
+    kernel_stat=$(boot_stat "$kfile") || end unknown "kernel file unreadable: $kfile" 0
+    regular_mode "$kernel_stat" || end unknown "not a regular kernel file: $kfile" 0
+    a=$(sudo -n /usr/bin/cksum -- "$kfile") || a=
+    a=${a%" $kfile"}
+  fi
+  b=$(cksum < "$modules/$k/vmlinuz") && [[ -n $a && $a == "$b" ]] ||
     end unknown "Limine default entry does not boot $k" 0
   for img in "${imgs[@]}"; do
     [[ -n $img ]] || continue
-    [[ -f $img ]] || end unknown "boot image missing: $img" 0
-    [[ $img -nt $kfile ]] || end unknown "stale boot image $img" 0
+    if [[ -r $img && -r $kfile ]]; then
+      [[ -f $img ]] || end unknown "boot image missing: $img" 0
+      [[ $img -nt $kfile ]] || end unknown "stale boot image $img" 0
+    else
+      image_rc=0; image_stat=$(boot_stat "$img") || image_rc=$?
+      ((image_rc != 1)) || end unknown "boot image missing: $img" 0
+      ((image_rc == 0)) || end unknown "boot image unreadable: $img" 0
+      regular_mode "$image_stat" || end unknown "not a regular boot image: $img" 0
+      kernel_stat=${kernel_stat:-$(boot_stat "$kfile")} || end unknown "kernel metadata unreadable" 0
+      [[ ${image_stat#*:} =~ ^[0-9]+$ && ${kernel_stat#*:} =~ ^[0-9]+$ ]] ||
+        end unknown "invalid boot image timestamps" 0
+      (( ${image_stat#*:} > ${kernel_stat#*:} )) || end unknown "stale boot image $img" 0
+    fi
   done
+  [[ -z $check ]] || end no-restart "Limine default entry verified for $k" 0
   if [[ -e $state ]]; then
     read -r day last < "$state" || end unknown "restart state unreadable" 0
     [[ $day == "$(date +%F)" ]] && end no-restart "restarted today already" 0
@@ -254,5 +309,6 @@ case "${1:-}" in
     update
     decide
     ;;
-  *) echo "usage: bench-system-update [record-restart]" >&2; exit 2 ;;
+  check-boot) decide check-boot ;;
+  *) echo "usage: bench-system-update [check-boot|record-restart]" >&2; exit 2 ;;
 esac

@@ -23,6 +23,7 @@ install.sh            # Selects macos/install.sh or linux/install.sh by uname
 bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/clean/test
                       # bench-migrate runs _migrate.py and _cookies.py on the destination
                       # bench-browser-profile seeds ephemeral Chromium profiles and Playwright storageState
+                      # _clean_agent_stores.py and test_agent_stores.py cover stale agent project stores
                       # Mac commands: bench-prefs-diff, safari-favorites, transcribe and calcopy
 macos/                # Mac wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
 macos/home/           # Mac Stow overlay: .gitconfig.platform uses absolute tool paths for launchd
@@ -35,6 +36,10 @@ linux/services.py     # T3 and cswap user services, T3 Connect, LAN rule; writes
                       # and its runtime cache variables into ~/.codex/config.toml
 linux/hub.py          # Clones the agent configuration hub into ~/.claude, syncs it, grants checkout trust
 linux/test_install.py # Python tests for the three steps above, run by bench-test
+linux/service.env.example  # T3 runtime and filtered Chrome DevTools cookie settings
+linux/t3-settings.json, linux/t3-keybindings.json  # Shared T3 preferences applied by services.py
+linux/agy-path.sed    # Drops the vendor installer's redundant PATH entries
+linux/bin/bench-install-chrome # Installs and verifies the native Chrome package
 linux/bin/bench-system-update  # Arch news gate, pacman -Syu and restart decision for update-bench
 .bench-linux.example  # Template for .bench-linux (untracked, per machine); keys in README
 .bench-migrate        # Untracked bench-migrate config: target host and tab-separated folder rows
@@ -42,6 +47,7 @@ linux/home/           # Linux Stow overlay: .gitconfig.platform finds gh, glab, 
 assets/               # Desktop wallpapers copied from the brand repository; origin and version in assets/SOURCE.txt
 fonts/                # Only fonts with verified redistribution rights (repo is public); free families come as Brewfile font casks
 .githooks/pre-commit  # betterleaks + shellcheck + zsh -n on staged files
+.githooks/pre-push    # bench-test and Ruff on tracked Python files
 .claude/              # Statusline command + Claude Code rules, skills and settings
 .codex/               # Codex CLI config
 ghostty/              # Ghostty terminal config

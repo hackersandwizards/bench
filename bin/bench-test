@@ -300,13 +300,21 @@ ws_t3_before=$(file_sha "$th/.t3/userdata/server-browser/profiles/default/Defaul
 
 cookies_carry() { HOME="$sh_" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/bench-migrate" cookies --target workstation-fixture "$@" 2>&1; }
 
-dry_out=$(cookies_carry --dry-run)
+printf 'source local\ntarget workstation-fixture\n' > "$tdir/migrate.conf"
+default_out=$(HOME="$sh_" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/bench-migrate" cookies --config "$tdir/migrate.conf" 2>&1)
+assert_ok "default cookies migration still reports local T3" grep -q 'target mac-t3' <<< "$default_out"
+assert_fail "default cookies migration never reaches remote targets" grep -q 'target remote-' <<< "$default_out"
+assert_fail "explicit remote profile without allowlist fails before writing" cookies_carry --only-target remote-chrome
+
+remote_cookie_flags=(--only-target mac-t3 --only-target remote-t3 --only-target remote-chrome
+  --domains "shared.example,safari.example,chrome-vs-t3.example,t3-only.example,workstation.example")
+dry_out=$(cookies_carry "${remote_cookie_flags[@]}" --dry-run)
 assert_ok "dry-run reports sources and targets" grep -qF "target remote-chrome (dry-run " <<< "$dry_out"
 assert_eq "dry-run leaves remote T3 untouched" "$ws_t3_before" \
   "$(file_sha "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies")"
 assert_fail "dry-run creates no remote Chrome DB" test -e "$th/.config/google-chrome/Default/Cookies"
 
-out=$(cookies_carry)
+out=$(cookies_carry "${remote_cookie_flags[@]}")
 assert_fail "output leaks no cookie values" grep -qE "from_safari_val|safari_secret|from_chrome_sid|t3_secret|ws_secret" <<< "$out"
 assert_eq "Mac Safari stays read-only" "$safari_hash" \
   "$(file_sha "$sh_/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies")"
@@ -367,6 +375,10 @@ pdir=$("$REPO_ROOT/bin/bench-browser-profile" dir --source "$ws_db")
 assert_eq "seeded profile dir is 0700 and Cookies is 0600" "700 600" \
   "$(file_mode "$pdir") $(file_mode "$pdir/Default/Cookies")"
 rm -rf "$pdir"
+pdir=$("$REPO_ROOT/bin/bench-browser-profile" dir --source "$ws_db" --domains shared.example)
+seeded_hosts=$(python3 -c 'import sqlite3,sys; print(*sqlite3.connect(sys.argv[1]).execute("SELECT DISTINCT host_key FROM cookies"), sep="\n")' "$pdir/Default/Cookies" 2>/dev/null)
+assert_eq "seeded SQLite profile contains only allowed domains" "('.shared.example',)" "$seeded_hosts"
+[[ -z $pdir ]] || rm -rf "$pdir"
 ss_json=$("$REPO_ROOT/bin/bench-browser-profile" storage-state --source "$ws_db" --domain shared.example --out -)
 assert_eq "storage-state filters by domain and keeps SameSite=None" "1 from_safari_val None" \
   "$(jaq -r '"\(.cookies | length) \(.cookies[0].value) \(.cookies[0].sameSite)"' <<< "$ss_json")"
@@ -1706,13 +1718,15 @@ SH
     HOME="$tdir/home" PATH="$tdir/stub:$PATH" BENCH_OUTPUT=stream "$tdir/repo/bin/bench-$1" "${@:2}"
   }
   out=$(linux_maintenance clean --dry-run 2>&1)
-  assert_ok "Linux dry run names the Docker builder cache without calling cleanup tools" \
-    bash -c 'test ! -e "$1" && grep -q "Would clear Docker builder cache" <<<"$2"' _ "$tdir/home/calls" "$out"
+  assert_ok "Linux dry run names the Docker builder cache and invokes only a read-only scan" \
+    bash -c 'test "$(cat "$1")" = "sudo -n /usr/bin/lsof -nP -Fn" &&
+      grep -q "Would clear Docker builder cache" <<<"$2"' _ "$tdir/home/calls" "$out"
+  : > "$tdir/home/calls"
   linux_maintenance clean > "$tdir/clean" 2>&1
   package_clean='sudo -n pacman -Sc --noconfirm'
   [[ $EUID != 0 ]] || package_clean='pacman -Sc --noconfirm'
-  assert_eq "Linux clean calls only the package, mise and Docker cache tools" \
-    "$(printf '%s\n' "$package_clean" 'mise cache clear' 'docker info' 'docker builder prune --force')" \
+  assert_eq "Linux clean scans open temp files before the package, mise and Docker cache tools" \
+    "$(printf '%s\n' 'sudo -n /usr/bin/lsof -nP -Fn' "$package_clean" 'mise cache clear' 'docker info' 'docker builder prune --force')" \
     "$(cat "$tdir/home/calls" 2>/dev/null)"
   out=$(linux_maintenance export 2>&1)
   assert_ok "Linux export prints its package inventory" grep -qx 'sample-package' <<<"$out"
@@ -2001,7 +2015,7 @@ exports.install = async ({ buildId, cacheDir }) => {
 };
 JS
 printf '#!/bin/sh\necho "$@"\n' > "$tdir/node_modules/.bin/argecho"; chmod +x "$tdir/node_modules/.bin/argecho"
-launch() { (cd "$tdir" && PUPPETEER_CACHE_DIR="$tdir/cache" bun -e "$code" argecho 2>/dev/null); }
+launch() { (cd "$tdir" && env -u CHROME_MCP_SEED_COOKIES PUPPETEER_CACHE_DIR="$tdir/cache" bun -e "$code" argecho 2>/dev/null); }
 build="$tdir/cache/chrome/mac_arm-99.0.0.0/chrome-mac-arm64/chrome"
 
 # Another install's archive beside the build: wait for that build, then take it from the cache.
@@ -2010,11 +2024,48 @@ mkdir -p "$tdir/cache/chrome"; : > "$tdir/cache/chrome/99.0.0.0-chrome-mac-arm64
 assert_eq "an unpack under way: the build it unpacked" "--executablePath $build" "$(launch)"
 wait
 
+# Verify the launcher passes the allowlist and removes its private profile on exit.
+mkdir "$tdir/bin"
+cat > "$tdir/bin/bench-browser-profile" <<'SH'
+#!/bin/sh
+[ "$#" -eq 5 ] && [ "$1" = dir ] && [ "$2" = --source ] &&
+  [ "$3" = fixture.sqlite ] && [ "$4" = --domains ] && [ "$5" = shared.example ] || exit 1
+mkdir "$PUPPETEER_CACHE_DIR/seeded-profile"
+echo "$PUPPETEER_CACHE_DIR/seeded-profile"
+SH
+chmod +x "$tdir/bin/bench-browser-profile"
+seed_out=$(cd "$tdir" && PATH="$tdir/bin:$PATH" PUPPETEER_CACHE_DIR="$tdir/cache" \
+  CHROME_MCP_SEED_COOKIES=fixture.sqlite CHROME_MCP_SEED_DOMAINS=shared.example \
+  bun -e "$code" argecho --isolated 2>/dev/null)
+assert_eq "chrome MCP uses a filtered private profile in place of its empty isolated profile" \
+  "--executablePath $build --userDataDir $tdir/cache/seeded-profile --chromeArg=--password-store=basic --chromeArg=--use-mock-keychain / cleaned" \
+  "$seed_out / $([[ ! -e $tdir/cache/seeded-profile ]] && echo cleaned)"
+
 # A build that cannot be moved in: fail, as scaffolding's place() does, never the private copy.
 rm -rf "$tdir/cache"; mkdir -p "$tdir/cache/chrome"; chmod 555 "$tdir/cache/chrome"
 assert_eq "a failed move: no path" "" "$(launch)"
 assert_eq "and no private install folder left" "" "$(find "$tdir/cache" -maxdepth 1 -name '.install-*')"
 chmod 755 "$tdir/cache/chrome"; rm -rf "$tdir"
+
+if [[ $OSTYPE == linux* ]]; then
+  step "Linux temp cleanup: stale known entries only"
+  tdir=$(mktemp -d); tmp="$tdir"; stub="$tdir/stub"
+  mkdir "$stub"
+  mkdir "$tmp/playwright-old" "$tmp/pi-codemode-new" "$tmp/pi-mcp-open" "$tmp/node-compile-cache" "$tmp/unrelated"
+  touch "$tmp/pi-mcp-open/fd" "$tmp/pi-codemode-new/new"
+  touch -t "$(touch_stamp_days_ago 8)" "$tmp/playwright-old" "$tmp/pi-codemode-new" "$tmp/pi-mcp-open" "$tmp/pi-mcp-open/fd" "$tmp/node-compile-cache" "$tmp/unrelated"
+  exec 9<"$tmp/pi-mcp-open/fd"
+  printf '#!/bin/sh\nshift\nexec "$@"\n' > "$stub/sudo"; chmod +x "$stub/sudo"
+  (
+    cd "$tmp" || exit
+    eval "$(sed -n '/^resolve_tmpdir()/,/^case /p' "$REPO_ROOT/bin/bench-clean" | sed '$d')"
+    PATH="$stub:$PATH" sweep_tmpdir "" "$tmp"
+  )
+  exec 9<&-
+  assert_eq "Linux temp sweep removes stale tool caches but keeps open, recent and unrelated entries" \
+    "pi-codemode-new pi-mcp-open stub unrelated" "$(command ls "$tmp" | xargs)"
+  rm -rf "$tdir"
+fi
 
 step "bench-system-update: news gate, update and restart decision"
 tdir=$(mktemp -d); sr="$tdir/root"; stub="$tdir/stub"; sysu="$REPO_ROOT/linux/bin/bench-system-update"
@@ -2031,6 +2082,12 @@ printf '#!/bin/sh\ncat "%s/feed"\n' "$tdir" > "$stub/curl"
 cat > "$stub/sudo" <<'EOF'
 #!/bin/sh
 [ "$1" = -n ] && shift
+if [ -d "$BENCH_SYSROOT/boot" ] && [ ! -x "$BENCH_SYSROOT/boot" ]; then
+  chmod 700 "$BENCH_SYSROOT/boot"
+  trap 'chmod 000 "$BENCH_SYSROOT/boot"' EXIT
+  "$@"
+  exit $?
+fi
 exec "$@"
 EOF
 cat > "$stub/pacman" <<EOF
@@ -2079,6 +2136,13 @@ sysu_run() {
 sys_reset
 assert_eq "a newer kernel that Limine boots: restart" "0 restart:kernel 6.2-c" "$(sysu_run)"
 assert_eq "a .pacnew path from the whole output" "pacnew: /etc/pacman.conf.pacnew" "$(grep '^pacnew:' "$tdir/out")"
+if [[ $OSTYPE == linux* ]]; then
+  mkdir -p "$sr/sys/firmware/efi/efivars"
+  touch "$sr/sys/firmware/efi/efivars/LoaderEntrySelected-fixture"
+  chmod 000 "$sr/boot"
+  assert_eq "unreadable boot uses sudo for Limine, checksums and boot image metadata" "0 restart:kernel 6.2-c" "$(sysu_run)"
+  chmod 700 "$sr/boot"
+fi
 assert_eq "no state before record-restart, as after a failed shutdown" "absent" "$([[ -e $tdir/state/bench-restart ]] && echo present || echo absent)"
 assert_eq "record-restart writes the date and the kernel" "$(date +%F) 6.2-c" "$(sysu_run record-restart >/dev/null; cat "$tdir/state/bench-restart")"
 assert_eq "a second restart the same day is held" "0 no-restart:restarted today already" "$(sysu_run)"

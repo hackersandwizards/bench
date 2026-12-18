@@ -125,13 +125,20 @@ resolve_tmpdir() {
 }
 
 sweep_tmpdir() {
-  local dry="${1:-}" root listing tag count size verb=removed summary=
+  local dry="${1:-}" linux_root="${2:-}" root listing tag count size verb=removed summary=
+  local -a scan=(lsof -nP -u "$UID" -Fn)
   local removed=0 kb=0 failed=0 changed=0 opened=0 foreign=0 other=0 reasons=
   [[ "$dry" == --dry-run ]] && verb="would remove"
-  resolve_tmpdir root || { warn "Temp dir: $root, nothing swept"; return 0; }
+  if [[ -n $linux_root ]]; then
+    (( EUID != 0 )) || { warn "Temp dir: run bench-clean as your regular user"; return 0; }
+    root=$linux_root
+    scan=(sudo -n /usr/bin/lsof -nP -Fn)
+  else
+    resolve_tmpdir root || { warn "Temp dir: $root, nothing swept"; return 0; }
+  fi
 
   # The subshell's cwd must appear in lsof, as in the Claude sweep.
-  listing=$(cd -- "$root" && LC_ALL=C lsof -nP -u "$UID" -Fn 2>/dev/null) ||
+  listing=$(cd -- "$root" && LC_ALL=C "${scan[@]}" 2>/dev/null) ||
     { warn "Temp dir: lsof failed, nothing swept"; return 0; }
   [[ $'\n'"$listing"$'\n' == *$'\n'"n$root"$'\n'* ]] ||
     { warn "Temp dir: open-file control failed, nothing swept"; return 0; }
@@ -152,9 +159,12 @@ sweep_tmpdir() {
     esac
   done < <(
     cd -- "$root" && perl -MFcntl=:mode,O_RDONLY,O_DIRECTORY,O_NOFOLLOW -e '
-      my ($root, $uid, $dry) = @ARGV;
-      my $cutoff = time - 2 * 86400;
-      my @shapes = (
+      my ($root, $uid, $dry, $linux) = @ARGV;
+      my $cutoff = time - ($linux ? 7 : 2) * 86400;
+      my $device = (stat("."))[0];
+      my @shapes = $linux ? (
+        ["Linux tool temp entries", qr/\A(?:playwright.*|pi-codemode.*|pi-mcp.*|node-compile-cache)\z/],
+      ) : (
         # Chrome names per-launch profiles with this prefix.
         ["Chrome for Testing launch folders", qr/\Acom\.google\.chrome\.for\.testing\./],
         # Rust tempfile adds six random alphanumerics to its default prefix.
@@ -198,6 +208,7 @@ sweep_tmpdir() {
         my @pending;
         while (1) {
           return if !@stat || $stat[9] >= $cutoff;
+          return if $linux && ($stat[0] != $device || $stat[4] != $uid);
           $blocks += $stat[12];
           if (S_ISDIR($stat[2])) {
             my $children = entries($path) or return;
@@ -260,6 +271,7 @@ sweep_tmpdir() {
           if (!@now || grep { $now[$_] != $stat[$_] } (0, 1, 2, 4, 9, 10)) {
             $kept{changed}++; next;
           }
+          if ($linux && !defined old_blocks($path, @now)) { $kept{changed}++; next; }
           my $removed = remove_temp_entry($path, $root_dir, \@now);
           if (!$removed || lstat($path)) { report("failed", $name, 0); next; }
         }
@@ -271,10 +283,12 @@ sweep_tmpdir() {
         report($label, $counts{$label}, int(($blocks{$label} + 1) / 2)) if $counts{$label};
       }
       report($_, $kept{$_} // 0, 0) for qw(changed opened foreign other done);
-    ' "$root" "$UID" "$dry" <<<"$listing"
+    ' "$root" "$UID" "$dry" "$linux_root" <<<"$listing"
   )
   [[ -n "$summary" ]] || { warn "Temp dir: could not complete the temp scan"; return 0; }
-  (( changed )) && reasons+=", $changed changed within 2 days or unreadable"
+  local days=2
+  [[ -n $linux_root ]] && days=7
+  (( changed )) && reasons+=", $changed changed within $days days or unreadable"
   (( opened )) && reasons+=", $opened files open"
   (( foreign )) && reasons+=", $foreign not the user's plain file or folder"
   (( failed )) && reasons+=", $failed removal failed"
@@ -520,6 +534,7 @@ allocated_kb() {
 # launcher can hold its files open during a Claude session.
 clean_linux() {
   local dry="${1:-}" elevate=()
+  maintenance_report "Linux temp entries older than 7 days" sweep_tmpdir "$dry" /tmp
   if (( EUID != 0 )); then elevate=(sudo -n); fi
   if [[ "$dry" == --dry-run ]]; then
     printf '%s\n' 'Would clear package cache (pacman or apt) and mise cache where installed' \
