@@ -62,6 +62,11 @@ if [[ $name != "$old_name" ]]; then git config --file "$identity" --replace-all 
 if [[ $email != "$old_email" ]]; then git config --file "$identity" --replace-all user.email "$email"; fi
 ok 'Git identity configured'
 
+if [[ -d /run/systemd/system ]]; then
+  step 'Disable the user Secret Service'
+  /usr/bin/python -B "$REPO_ROOT/linux/services.py" --disable-secret-service
+fi
+
 step 'mise and Bun tools'
 mise install
 snapshot=$(parse_node "$REPO_ROOT/docs/buns.txt")

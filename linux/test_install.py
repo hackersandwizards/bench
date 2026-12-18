@@ -137,6 +137,31 @@ class InstallTest(unittest.TestCase):
             self.assertIn(str(home / ".local/share/mise/shims"), path)
             self.assertIn(str(services.HERE.parent / "bin"), path)
 
+    def test_secret_service_setup_masks_and_stops_both_activation_paths(self):
+        manager = ("systemctl", "--user")
+        with (
+            patch.object(sys, "argv", ["services.py", "--disable-secret-service"]),
+            patch("sys.stdin", io.StringIO("{}")),
+            patch("services.run") as run,
+        ):
+            services.main()
+        self.assertEqual(run.call_args_list, [
+            call(
+                *manager, "mask", "--now",
+                "gnome-keyring-daemon.socket", "gnome-keyring-daemon.service",
+            ),
+            call(*manager, "reload", "dbus.service"),
+            call(*manager, "stop", "dbus-*-org.freedesktop.secrets@*.service"),
+        ])
+
+        override = (
+            services.HERE / "home/.local/share/dbus-1/services/org.freedesktop.secrets.service"
+        )
+        self.assertEqual(
+            override.read_text().splitlines(),
+            ["[D-BUS Service]", "Name=org.freedesktop.secrets", "Exec=/usr/bin/false"],
+        )
+
     def test_t3_baseline_preserves_local_settings_and_restarts_only_for_changes(self):
         with tempfile.TemporaryDirectory() as folder, patch("services.run") as run:
             home = Path(folder)

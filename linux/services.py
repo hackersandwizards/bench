@@ -183,7 +183,21 @@ def providers(manager, home):
         run(*manager, "start", "t3code.service")
 
 
+def disable_secret_service():
+    manager = ("systemctl", "--user")
+    run(
+        *manager, "mask", "--now",
+        "gnome-keyring-daemon.socket", "gnome-keyring-daemon.service",
+    )
+    run(*manager, "reload", "dbus.service")
+    # D-Bus may already have launched a separate transient service.
+    run(*manager, "stop", "dbus-*-org.freedesktop.secrets@*.service")
+
+
 def main():
+    if sys.argv[1:] == ["--disable-secret-service"]:
+        disable_secret_service()
+        return
     settings = json.load(sys.stdin)
     account = settings.get("t3_account")
     if not account and not settings.get("lan"):
