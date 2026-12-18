@@ -840,6 +840,9 @@ assert_eq "entries left as they were" $'dev/here https://example.invalid/here.gi
 unset -f repos_block
 rm -rf "$tdir"
 
+step "GitHub CLI authentication in a headless shell"
+assert_ok "zsh scopes the login and refresh defaults" zsh -df "$REPO_ROOT/linux/test_gh_auth.zsh"
+
 step "Claude temp location"
 tdir=$(mktemp -d)
 for entry in exports.zsh macos linux; do ln -s "$REPO_ROOT/$entry" "$tdir/$entry"; done

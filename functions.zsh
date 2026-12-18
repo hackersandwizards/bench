@@ -50,6 +50,54 @@ v() {
           done | fzf -m -q "$*" -1) && vim ${${(f)files}/#\~/$HOME}
 }
 
+if [[ $OSTYPE == linux* && -o interactive && -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+  gh() {
+    if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} || ${1:-} != auth || ${2:-} != (refresh|login) ]]; then
+      command gh "$@"
+      return
+    fi
+
+    local arg web= clipboard= skip=
+    for arg in "${@:3}"; do
+      if [[ -n $skip ]]; then skip=; continue; fi
+      # The -w and -c booleans can be combined, including before a value-taking short flag.
+      while [[ $arg == -[cw]* ]]; do
+        case $arg in
+          -c*) clipboard=1 ;;
+          -w=*) web=${arg#-w=} ;;
+          -w*) web=true ;;
+        esac
+        if [[ $arg == -?=* ]]; then break; fi
+        arg=-${arg[3,-1]}
+      done
+      case $arg in
+        --) break ;;
+        --help) command gh "$@"; return ;;
+        --(hostname|scopes|remove-scopes|git-protocol)|-[hsrp]) skip=1 ;;
+        --web) web=true ;;
+        --web=*) web=${arg#--web=} ;;
+        --clipboard|--clipboard=*) clipboard=1 ;;
+      esac
+    done
+    if [[ $2 == login && $web != (1|t|T|true|True|TRUE) ]]; then
+      command gh "$@"
+      return
+    fi
+
+    # Without a display, gh's clipboard library can still use Termux or WSL's paired tools.
+    if [[ -z $clipboard ]] && ! (( ($+commands[termux-clipboard-get] && $+commands[termux-clipboard-set]) ||
+                                    ($+commands[clip.exe] && $+commands[powershell.exe]) )); then
+      set -- "$1" "$2" --clipboard=false "${@:3}"
+    fi
+    # gh resolves BROWSER after GH_BROWSER and its own browser config.
+    if [[ -z ${GH_BROWSER:-}${BROWSER:-} ]]; then
+      BROWSER=echo command gh "$@"
+    else
+      command gh "$@"
+    fi
+  }
+fi
+
 # Claude Desktop keeps a repository's .mcp.json servers off where its .claude/settings.local.json
 # lists them, and brings its own connectors. A terminal session loads every .mcp.json server: the
 # flag adds them as a separate source, which that list does not reach. It also skips the trust
