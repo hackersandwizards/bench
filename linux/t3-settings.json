@@ -276,5 +276,6 @@
         "value": "minimal"
       }
     ]
-  }
+  },
+  "threadGroupsEnabled": true
 }
