@@ -3,7 +3,9 @@
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -39,7 +41,17 @@ class AgentStoresTest(unittest.TestCase):
             codex.parent.mkdir()
             kept_toml = f'# retained\n[projects."{live}"]\ntrust_level = "trusted"\n'
             codex.write_text(kept_toml + f'[projects."{gone}"]\ntrust_level = "trusted"\n')
-            env = {**os.environ, "HOME": folder, "CLAUDE_CODE_TMPDIR": str(tmp.parent)}
+            # Resolve tools before swapping HOME, which changes mise's trust context.
+            jaq = Path(shutil.which("jaq"))
+            if jaq.parent.name == "shims":
+                jaq = Path(subprocess.check_output(["mise", "which", "jaq"], text=True).strip())
+            env = {
+                **os.environ,
+                "HOME": folder,
+                "CLAUDE_CODE_TMPDIR": str(tmp.parent),
+                "PATH": os.pathsep.join((str(jaq.parent), str(Path(sys.executable).parent),
+                                         os.environ["PATH"])),
+            }
 
             def cleanup(*args):
                 return subprocess.run(
