@@ -96,6 +96,11 @@ install_vendor() {
 step 'Native agent tools'
 install_vendor claude https://claude.ai/install.sh bash
 install_vendor agy https://antigravity.google/cli/install.sh bash
+for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"; do
+  if [[ -f $rc ]] && grep -qxF '# Added by Antigravity CLI installer' "$rc"; then
+    sed -E -i --follow-symlinks -f "$REPO_ROOT/linux/agy-path.sed" "$rc"
+  fi
+done
 install_vendor t3 https://t3.codes/install.sh sh
 if [[ ! -f $ANTIDOTE_SH ]]; then
   timeout 3m git clone --depth=1 https://github.com/mattmc3/antidote.git "${ANTIDOTE_SH%/*}"
@@ -117,6 +122,15 @@ for profile in "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zshenv"; do
   else
     ok "PATH already in $profile"
   fi
+done
+# Bash loads its first login file, so an existing one can hide ~/.profile.
+# shellcheck disable=SC2016
+bash_profile_line='case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) . "$HOME/.profile" ;; esac'
+for profile in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+  [[ -f $profile ]] || continue
+  grep -qxF -- "$bash_profile_line" "$profile" ||
+    printf '\n%s\n' "$bash_profile_line" >> "$profile"
+  break
 done
 zshrc="${ZDOTDIR:-$HOME}/.zshrc"
 # CachyOS's default config loads oh-my-zsh and Powerlevel10k over init.zsh's prompt.

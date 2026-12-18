@@ -182,6 +182,17 @@ class InstallTest(unittest.TestCase):
             ["[D-BUS Service]", "Name=org.freedesktop.secrets", "Exec=/usr/bin/false"],
         )
 
+    def test_t3_provider_merge_creates_missing_provider_instances(self):
+        merge = services.HERE.parent / "bin/t3-claude-provider.jaq"
+        result = sp.run(
+            ["jaq", "-f", str(merge)], input='{"local": true}',
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        settings = json.loads(result.stdout)
+        self.assertTrue(settings["local"])
+        self.assertEqual(settings["providerInstances"]["claudeAgent"]["driver"], "claudeAgent")
+
     def test_t3_baseline_preserves_local_settings_and_restarts_only_for_changes(self):
         with tempfile.TemporaryDirectory() as folder, patch("services.run") as run:
             home = Path(folder)
@@ -194,6 +205,11 @@ class InstallTest(unittest.TestCase):
                 "providerInstances": {
                     "pi": {"enabled": False, "environment": {"LOCAL_SETTING": "keep"}},
                     "antigravity": {"enabled": True},
+                    "claudeAgent": {
+                        "usageAccess": "allowed",
+                        "config": {"extra": True},
+                        "environment": [{"name": "LOCAL", "value": "keep"}],
+                    },
                     "local": {"enabled": False},
                 },
             }
@@ -217,6 +233,20 @@ class InstallTest(unittest.TestCase):
                         "environment": {"LOCAL_SETTING": "keep"},
                     },
                     "antigravity": {"enabled": True},
+                    "claudeAgent": {
+                        "driver": "claudeAgent",
+                        "usageAccess": "allowed",
+                        "config": {
+                            "extra": True,
+                            "binaryPath": "claude",
+                            "launchArgs": "--mcp-config .mcp.json",
+                        },
+                        "environment": [
+                            {"name": "LOCAL", "value": "keep"},
+                            {"name": "CLAUDE_CONFIG_DIR", "value": "~/.claude", "sensitive": False},
+                            {"name": "CLAUDE_SECURESTORAGE_CONFIG_DIR", "value": "", "sensitive": False},
+                        ],
+                    },
                     "local": {"enabled": False},
                 },
             }

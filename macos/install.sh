@@ -606,6 +606,29 @@ else
   skip "Skipped CalCopy — run 'calcopy ask' later"
 fi
 
+istep "Configure Claude Code in T3"
+configure_t3_claude() (
+  local settings="${T3CODE_HOME:-$HOME/.t3}/userdata/settings.json" tmp
+  [[ ! -L $settings ]] || return 1
+  umask 077
+  mkdir -p "${settings%/*}" || return 1
+  tmp=$(mktemp "$settings.bench-XXXXXX") || return 1
+  trap 'rm -f -- "$tmp"' EXIT
+  if [[ -f $settings ]]; then
+    jaq -f "$REPO_ROOT/bin/t3-claude-provider.jaq" "$settings" > "$tmp" 2>/dev/null || return 1
+    # shellcheck disable=SC2016
+    if jaq -e --slurpfile merged "$tmp" '. == $merged[0]' "$settings" >/dev/null 2>&1; then return 0; fi
+  else
+    printf '{}\n' | jaq -f "$REPO_ROOT/bin/t3-claude-provider.jaq" > "$tmp" || return 1
+  fi
+  if pgrep -ix 'T3|T3 Code|t3code' >/dev/null; then
+    warn "Quit T3 Code before re-running the installer to apply Claude Code settings"
+    return 0
+  fi
+  mv -f -- "$tmp" "$settings"
+)
+configure_t3_claude || warn "Could not configure Claude Code in T3"
+
 istep "Set up T3 maintenance schedules"
 check_bench_schedules install
 

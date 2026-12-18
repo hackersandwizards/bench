@@ -539,11 +539,26 @@ clean_linux() {
   fi
 }
 
+sweep_agent_stores() {
+  local python=python3
+  if [[ $OSTYPE == darwin* && -x /opt/homebrew/bin/python3 ]]; then
+    python=/opt/homebrew/bin/python3
+  fi
+  "$python" -I "$REPO_ROOT/bin/_clean_agent_stores.py" "$@"
+}
+
+if [[ ${1:-} == --agent-stores-only && ( $# == 1 || ( $# == 2 && $2 == --dry-run ) ) ]]; then
+  shift
+  sweep_agent_stores "$@"
+  exit $?
+fi
+
 case "${1:-}" in
   "") maintenance_output bench-clean ;;
   --dry-run) ;;
-  *) fail "usage: bench-clean [--dry-run]"; exit 2 ;;
+  *) fail "usage: bench-clean [--agent-stores-only] [--dry-run]"; exit 2 ;;
 esac
+maintenance_report "Stale agent project stores" sweep_agent_stores "${1:-}"
 if [[ $OSTYPE == linux* ]]; then
   clean_linux "${1:-}"
   exit 0

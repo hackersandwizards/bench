@@ -180,7 +180,7 @@ def activate(user, home, rule, account, changes):
 
 
 def providers(manager, home):
-    """Apply shared T3 preferences and enable pi and Antigravity."""
+    """Apply shared T3 preferences and configure providers."""
     path = home / ".t3/userdata/settings.json"
     bindings = path.with_name("keybindings.json")
     current = json.loads(path.read_text()) if path.exists() else {}
@@ -194,6 +194,10 @@ def providers(manager, home):
                 "driver": name, "displayName": label, **existing, "enabled": True,
             }
     settings["providerInstances"] = instances
+    settings = json.loads(sp.run(
+        ["jaq", "-f", str(HERE.parent / "bin/t3-claude-provider.jaq")],
+        input=json.dumps(settings), text=True, capture_output=True, check=True,
+    ).stdout)
 
     shared_bindings = (HERE / "t3-keybindings.json").read_text()
     bindings_changed = (

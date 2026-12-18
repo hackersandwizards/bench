@@ -1,0 +1,15 @@
+.providerInstances = (.providerInstances // {})
+| .providerInstances.claudeAgent |= (
+  {driver: "claudeAgent", usageAccess: "allowed"} + (. // {})
+  | .config = ({binaryPath: "claude"} + (.config // {}) + {launchArgs: "--mcp-config .mcp.json"})
+  | .environment = (
+      reduce (
+        {name: "CLAUDE_CONFIG_DIR", value: "~/.claude", sensitive: false},
+        {name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: "", sensitive: false}
+      ) as $entry ((.environment // []);
+        if any(.[]; .name == $entry.name)
+        then map(if .name == $entry.name then . + $entry else . end)
+        else . + [$entry]
+        end)
+    )
+)

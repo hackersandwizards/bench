@@ -455,7 +455,10 @@ rm -rf "$tdir"
 # Needs Python 3.11+ (tomllib); a Mac without Homebrew Python skips it.
 if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
   assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
+  assert_ok "Agent store cleanup on the current system" python3 -B "$REPO_ROOT/bin/test_agent_stores.py"
 fi
+
+assert_ok "Antigravity installer removes only its redundant PATH block" bash "$REPO_ROOT/linux/test_agy_path.sh"
 
 step "install.sh istep self-count"
 # STEP_TOTAL greps for '^istep ': an indented call would increment STEP_N
@@ -1290,7 +1293,7 @@ mv "$home/provider-target" "$logs"
 step "bench-clean dry run previews every sweep without running cleanup or writing logs"
 mkdir -p "$tdir/repo/bin" "$images/$old_id"
 fixture_lib "$tdir/repo"
-cp "$REPO_ROOT/bin/bench-clean" "$tdir/repo/bin/"
+cp "$REPO_ROOT/bin/bench-clean" "$REPO_ROOT/bin/_clean_agent_stores.py" "$tdir/repo/bin/"
 ccroot="$home/Library/Caches/claude-code-tmp/claude-$UID/-p/$old_id"
 mkdir -p "$ccroot"
 touch -t 202001010000 "$ccroot" "$images/$old_id" "$tmp/tmp.preview"
