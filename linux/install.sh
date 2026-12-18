@@ -117,6 +117,8 @@ for profile in "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zshenv"; do
 done
 zshrc="${ZDOTDIR:-$HOME}/.zshrc"
 # CachyOS's default config loads oh-my-zsh and Powerlevel10k over init.zsh's prompt.
+# Bundles copied from a Mac source its plugin paths; the next shell regenerates them.
+rm -f "$REPO_ROOT/plugins.zsh" "$REPO_ROOT/plugins-post.zsh"
 [[ -f $zshrc ]] && sed -i '\#^source /usr/share/cachyos-zsh-config/cachyos-config.zsh$#d' "$zshrc"
 if ! grep -qF -- "$REPO_ROOT/init.zsh" "$zshrc" 2>/dev/null; then
   line="[[ ! -f '$quoted_repo/init.zsh' ]] || source '$quoted_repo/init.zsh'"
