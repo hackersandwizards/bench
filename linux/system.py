@@ -155,6 +155,31 @@ def output(*args):
     return sp.check_output(args, text=True).strip()
 
 
+def apply_power_profile(settings):
+    profile = settings.get("power_profile")
+    if profile is None:
+        return
+    for service in ("org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles"):
+        target = (service, "/" + service.replace(".", "/"), service, "ActiveProfile")
+        try:
+            active = sp.check_output(
+                ("busctl", "get-property", *target), text=True, stderr=sp.PIPE
+            ).strip()
+        except sp.CalledProcessError:
+            continue
+        except OSError as error:
+            sys.exit(f"Cannot run busctl: {error}. Check systemd or unset power_profile.")
+        if not re.fullmatch(r's "[^"]+"', active):
+            sys.exit("Unexpected ActiveProfile from busctl. Check power-profiles-daemon.")
+        if active != f's "{profile}"':
+            try:
+                run("busctl", "set-property", *target, "s", profile)
+            except (OSError, sp.CalledProcessError):
+                sys.exit(f"Cannot set power_profile to {profile}. Check the profiles supported by power-profiles-daemon.")
+        return
+    sys.exit("Cannot read ActiveProfile. Install or enable power-profiles-daemon, or unset power_profile.")
+
+
 def private_lan(settings):
     try:
         lan = IPv4Network(settings.get("lan", ""))
@@ -314,6 +339,8 @@ def main(root=Path("/")):
         sys.exit(
             "Enable system policy explicitly and run install.sh as a regular user."
         )
+    if settings.get("power_profile") not in (None, "performance", "balanced", "power-saver"):
+        sys.exit("Set power_profile to performance, balanced, power-saver, or null in .bench-linux.")
     wifi = settings.get("wifi_interface")
     if wifi and wifi not in os.listdir(root / "sys/class/net"):
         sys.exit("Check wifi_interface in .bench-linux against /sys/class/net.")
@@ -350,6 +377,7 @@ def main(root=Path("/")):
         run("usermod", "-s", "/usr/bin/zsh", user)
     if online:
         activate(settings, changed)
+        apply_power_profile(settings)
 
 
 if __name__ == "__main__":

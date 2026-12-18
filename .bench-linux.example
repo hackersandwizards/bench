@@ -2,6 +2,7 @@
   "system": false,
   "router": "",
   "no_sleep": false,
+  "power_profile": null,
   "wifi_interface": "",
   "zram_max_mib": null,
   "headless": false,

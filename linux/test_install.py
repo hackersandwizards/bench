@@ -643,6 +643,59 @@ class SystemPolicyTest(unittest.TestCase):
             user.return_value.pw_shell = "/usr/bin/zsh"
             system.main(self.root)
 
+    def test_power_profile_validation(self):
+        for profile in ("performance", "balanced", "power-saver", None):
+            with self.subTest(profile=profile):
+                self.apply_policy(power_profile=profile)
+        for profile in ("turbo", "", True, 1, [], {}):
+            with self.subTest(profile=profile), self.assertRaisesRegex(SystemExit, "Set power_profile"):
+                self.apply_policy(power_profile=profile)
+
+    def test_power_profile_only_writes_when_different(self):
+        service = "org.freedesktop.UPower.PowerProfiles"
+        target = (service, "/org/freedesktop/UPower/PowerProfiles", service, "ActiveProfile")
+        for current in ("balanced", "performance"):
+            with (
+                self.subTest(current=current),
+                patch("system.sp.check_output", return_value=f's "{current}"\n') as get,
+                patch("system.run") as run,
+            ):
+                system.apply_power_profile({"power_profile": "performance"})
+                get.assert_called_once_with(("busctl", "get-property", *target), text=True, stderr=sp.PIPE)
+                if current == "performance":
+                    run.assert_not_called()
+                else:
+                    run.assert_called_once_with("busctl", "set-property", *target, "s", "performance")
+
+    def test_power_profile_skips_unset_and_null(self):
+        for settings in ({}, {"power_profile": None}):
+            with self.subTest(settings=settings), patch("system.sp.check_output") as get, patch("system.run") as run:
+                system.apply_power_profile(settings)
+                get.assert_not_called()
+                run.assert_not_called()
+
+    def test_power_profile_falls_back_to_legacy_service(self):
+        unavailable = sp.CalledProcessError(1, "busctl")
+        legacy = "net.hadess.PowerProfiles"
+        target = (legacy, "/net/hadess/PowerProfiles", legacy, "ActiveProfile")
+        with (
+            patch("system.sp.check_output", side_effect=[unavailable, 's "balanced"\n']) as get,
+            patch("system.run") as run,
+        ):
+            system.apply_power_profile({"power_profile": "power-saver"})
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual(get.call_args.args[0], ("busctl", "get-property", *target))
+        run.assert_called_once_with("busctl", "set-property", *target, "s", "power-saver")
+
+    def test_power_profile_reports_unavailable_daemon(self):
+        with (
+            patch("system.sp.check_output", side_effect=sp.CalledProcessError(1, "busctl")),
+            patch("system.run") as run,
+            self.assertRaisesRegex(SystemExit, "power-profiles-daemon"),
+        ):
+            system.apply_power_profile({"power_profile": "performance"})
+        run.assert_not_called()
+
     def test_coredump_limits_and_permissions_are_idempotent(self):
         path = self.root / "etc/systemd/coredump.conf.d/bench.conf"
         previous_umask = os.umask(0o077)

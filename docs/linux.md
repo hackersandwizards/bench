@@ -25,6 +25,7 @@ Copy `.bench-linux.example` to `.bench-linux` (ignored by Git) and set only what
 | `system` | `true` applies the system policy below; requires full non-interactive sudo |
 | `router` | IPv4 address whose IGMP queries are dropped; required with `system` |
 | `no_sleep` | blocks suspend |
+| `power_profile` | `"performance"`, `"balanced"`, or `"power-saver"` via `power-profiles-daemon`; omit or set `null` to leave unchanged |
 | `headless` | boots without a desktop |
 | `wifi_interface` | an existing interface; disables Wi-Fi power saving across NetworkManager |
 | `zram_max_mib` | caps zram, which defaults to half of RAM, in MiB |
