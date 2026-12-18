@@ -45,6 +45,9 @@
       "model": "openai-codex/gpt-6.2-sol"
     }
   ],
+  "disabledAgentMcpServers": [
+    "todoist"
+  ],
   "providerModelPreferences": {
     "claudeAgent": {
       "hiddenModels": [
