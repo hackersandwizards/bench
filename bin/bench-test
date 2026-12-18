@@ -1346,6 +1346,9 @@ assert_ok "end-to-end dry run leaves all eligible entries on disk" \
 assert_eq "end-to-end dry run never calls Codex" "" "$(cat "$home/codex-calls")"
 assert_fail "end-to-end dry run omits non-sweep steps" grep -qE 'Homebrew cleanup|Sweep \.DS_Store|Claude HTTP cache' <<<"$out"
 assert_fail "end-to-end dry run never calls brew or fd" test -e "$home/full-clean-calls"
+# shellcheck disable=SC2016 # the literal bench-clean source text, not an expansion
+assert_ok ".DS_Store sweep spares ~/dev, where client repositories track the files" \
+  grep -qF -- '--exclude "$HOME/dev"' "$REPO_ROOT/bin/bench-clean"
 assert_fail "end-to-end dry run writes no log" test -e "$tdir/repo/.bench-logs" -o -e "$home/warnings"
 unset -f clean_fixture
 rm -rf "$tdir"

@@ -580,10 +580,11 @@ brew_ready && run "Homebrew cleanup" brew cleanup -s
 # scheduled run reported the timeout. Clean it by hand from a plain shell if it ever needs it.
 # /Volumes and ~/OrbStack are shares other machines use. fd hides permission errors, and rm -f
 # passes a file that vanished mid-walk, so a non-zero exit is a file it could not delete. Excludes
-# are anchored at the search root.
+# are anchored at the search root. ~/dev is spared: client repositories track .DS_Store files.
 have fd && run "Sweep .DS_Store" fd -H -I -t f -g '.DS_Store' / \
   --exclude '*BACKUP*' --exclude '*timemachine*' --exclude '*TimeMachine*' \
-  --exclude '/System/Volumes/Data' --exclude '/Volumes' --exclude "$HOME/OrbStack" -X rm -f
+  --exclude '/System/Volumes/Data' --exclude '/Volumes' --exclude "$HOME/OrbStack" \
+  --exclude "$HOME/dev" -X rm -f
 
 run "Claude HTTP cache"  rm -rf "$HOME/Library/Application Support/Claude/Cache"
 
