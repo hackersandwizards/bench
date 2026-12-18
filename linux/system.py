@@ -52,6 +52,7 @@ def limine(menu, entry):
 
 
 SSH = "etc/ssh/sshd_config.d/20-publickey-only.conf"
+RTW89 = "etc/modprobe.d/rtw89.conf"
 ESPS = "(/boot|/efi|/boot/efi)"
 BOOT_CONFIG = f"{ESPS}/limine[.]conf"
 BOOT_OVERRIDE = f"{ESPS}/(EFI/limine|boot/limine|boot|limine)/limine[.]conf"
@@ -69,7 +70,7 @@ def boot_sudoers(user):
     )
 
 
-def files(settings, user, read):
+def files(settings, user, read, *, sysfs=Path("/sys")):
     etc = "etc/systemd"
     timeout = "[Manager]\nDefaultTimeoutStopSec=30s\n"
     result = {
@@ -114,6 +115,13 @@ def files(settings, user, read):
         result["etc/NetworkManager/conf.d/90-wifi-powersave-off.conf"] = (
             "[connection]\nwifi.powersave = 2\n"
         )
+        if (sysfs / "module/rtw89_pci").is_dir() or any(
+            driver.is_dir() for driver in (sysfs / "bus/pci/drivers").glob("rtw89_*")
+        ):
+            result[RTW89] = (
+                "options rtw89_pci disable_aspm_l1=y disable_aspm_l1ss=y disable_clkreq=y\n"
+                "options rtw89_core disable_ps_mode=y\n"
+            )
     for key in ("zram_max_mib", "limine_entry"):
         value = settings.get(key)
         if value is not None and (type(value) is not int or value < 1):
@@ -286,7 +294,7 @@ def activate(settings, changed):
                 run("systemctl", "mask", f"{target}.target")
 
 
-def main():
+def main(root=Path("/")):
     os.environ["LC_ALL"] = "C"
     settings = json.load(sys.stdin)
     user = os.environ["SUDO_USER"]
@@ -299,9 +307,9 @@ def main():
             "Enable system policy explicitly and run install.sh as a regular user."
         )
     wifi = settings.get("wifi_interface")
-    if wifi and wifi not in os.listdir("/sys/class/net"):
+    if wifi and wifi not in os.listdir(root / "sys/class/net"):
         sys.exit("Check wifi_interface in .bench-linux against /sys/class/net.")
-    online = Path("/run/systemd/system").is_dir()
+    online = (root / "run/systemd/system").is_dir()
     if online:
         if "port 22" not in output("sshd", "-T").lower().splitlines():
             sys.exit("System policy requires SSH on port 22. Check sshd_config.")
@@ -313,11 +321,15 @@ def main():
                 sys.exit(
                     "Unexpected firewall rule. Review ufw show added before installing."
                 )
-    paths = files(settings, user, lambda name: Path("/", name).read_text())
+    paths = files(settings, user, lambda name: (root / name).read_text(), sysfs=root / "sys")
     changed = set()
     for name, content in paths.items():
-        write = install_ssh if online and name == SSH else install
-        if write(Path("/", name), content):
+        path = root / name
+        if online and name == SSH:
+            written = install_ssh(path, content)
+        else:
+            written = install(path, content, mode=0o644 if name == RTW89 else None)
+        if written:
             changed.add(name)
     if pwd.getpwnam(user).pw_shell != "/usr/bin/zsh":
         run("usermod", "-s", "/usr/bin/zsh", user)

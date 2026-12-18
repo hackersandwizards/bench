@@ -448,5 +448,64 @@ class InstallTest(unittest.TestCase):
             system.files({"router": "bad"}, "fixture", base.__getitem__)
 
 
+class WifiPolicyTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.rtw89 = self.root / "etc/modprobe.d/rtw89.conf"
+        self.nm = self.root / "etc/NetworkManager/conf.d/90-wifi-powersave-off.conf"
+        (self.root / "sys/class/net/wlan0").mkdir(parents=True)
+        (self.root / "etc/ufw").mkdir(parents=True)
+        (self.root / "etc/ufw/before.rules").write_text("*filter\nCOMMIT\n")
+        (self.root / "etc/pacman.conf").write_text("[options]\n#CheckSpace\n")
+
+    def apply_policy(self, **settings):
+        config = {"system": True, "router": "192.0.2.1", **settings}
+        with (
+            patch.dict(os.environ, SUDO_USER="fixture"),
+            patch("sys.stdin", io.StringIO(json.dumps(config))),
+            patch("system.run"),
+            patch("system.pwd.getpwnam") as user,
+        ):
+            user.return_value.pw_shell = "/usr/bin/zsh"
+            system.main(self.root)
+
+    def test_rtw89_wifi_policy_writes_exact_config_and_is_idempotent(self):
+        for driver in ("sys/module/rtw89_pci", "sys/bus/pci/drivers/rtw89_8922ae"):
+            with self.subTest(driver=driver):
+                present = self.root / driver
+                present.mkdir(parents=True)
+                self.apply_policy(wifi_interface="wlan0")
+                self.assertTrue(self.rtw89.is_file(), "rtw89 module options were not written")
+                self.assertEqual(self.rtw89.read_bytes(), (
+                    b"options rtw89_pci disable_aspm_l1=y disable_aspm_l1ss=y disable_clkreq=y\n"
+                    b"options rtw89_core disable_ps_mode=y\n"
+                ))
+                self.assertEqual(self.rtw89.stat().st_mode & 0o777, 0o644)
+                original = self.rtw89.stat()
+                self.apply_policy(wifi_interface="wlan0")
+                current = self.rtw89.stat()
+                self.assertEqual((current.st_ino, current.st_mtime_ns),
+                                 (original.st_ino, original.st_mtime_ns))
+                self.rtw89.chmod(0o600)
+                self.apply_policy(wifi_interface="wlan0")
+                self.assertEqual(self.rtw89.stat().st_mode & 0o777, 0o644)
+                self.rtw89.unlink()
+                present.rmdir()
+
+    def test_wifi_policy_skips_rtw89_options_without_driver(self):
+        (self.root / "sys/bus/pci/drivers/iwlwifi").mkdir(parents=True)
+        self.apply_policy(wifi_interface="wlan0")
+        self.assertEqual(self.nm.read_bytes(), b"[connection]\nwifi.powersave = 2\n")
+        self.assertFalse(self.rtw89.exists())
+
+    def test_wifi_policy_skips_both_files_when_not_enabled(self):
+        (self.root / "sys/module/rtw89_pci").mkdir(parents=True)
+        for settings in ({}, {"wifi_interface": ""}):
+            with self.subTest(settings=settings):
+                self.apply_policy(**settings)
+                self.assertFalse(self.nm.exists())
+                self.assertFalse(self.rtw89.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
