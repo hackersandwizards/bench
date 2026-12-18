@@ -113,7 +113,7 @@ COLUMN_DEFAULTS: dict[str, Any] = {
     "source_port": 443,
     "last_update_utc": 0,
     "source_type": 0,
-    "has_cross_site_ancestor": 0,
+    "has_cross_site_ancestor": 1,
 }
 
 
@@ -488,7 +488,7 @@ def read_safari_cookies(path: Path, now_us: int | None = None) -> tuple[list[dic
                     "source_port": 443 if is_secure else 80,
                     "last_update_utc": creation_utc,
                     "source_type": 0,
-                    "has_cross_site_ancestor": 0,
+                    "has_cross_site_ancestor": 1,
                     "source": "mac-safari",
                 }
             )
