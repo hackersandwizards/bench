@@ -21,7 +21,8 @@ ripgreprc             # rg defaults, wired via RIPGREP_CONFIG_PATH in exports.zs
 secrets.zsh           # Untracked, gitignored - API keys go here
 install.sh            # Selects macos/install.sh or linux/install.sh by uname
 bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/clean/test
-                      # bench-migrate runs _migrate.py on the destination
+                      # bench-migrate runs _migrate.py and _cookies.py on the destination
+                      # bench-browser-profile seeds ephemeral Chromium profiles and Playwright storageState
                       # Mac commands: bench-prefs-diff, safari-favorites, transcribe and calcopy
 macos/                # Mac wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
 macos/home/           # Mac Stow overlay: .gitconfig.platform uses absolute tool paths for launchd

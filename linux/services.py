@@ -75,7 +75,12 @@ def configure(home):
         )
     (cache / "claude-code-tmp").mkdir(parents=True, exist_ok=True)
     env = home / ".t3/service.env"
-    template = (HERE / "service.env.example").read_text().replace("@CACHE@", str(cache))
+    template = (
+        (HERE / "service.env.example")
+        .read_text()
+        .replace("@CACHE@", str(cache))
+        .replace("@HOME@", str(home))
+    )
     content = env.read_text() if env.exists() else ""
     for entry in template.splitlines():
         key = entry.partition("=")[0]

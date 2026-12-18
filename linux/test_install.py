@@ -131,6 +131,10 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(services.configure(home), (False, False, False))
             self.assertEqual(env.stat().st_mode & 0o777, 0o600)
             self.assertIn("OTHER=keep\nNODE_DISABLE_COMPILE_CACHE=1\n", env.read_text())
+            self.assertIn(
+                f'CHROME_MCP_SEED_COOKIES="{home}/.t3/userdata/server-browser/profiles/default/Default/Cookies"\n',
+                env.read_text(),
+            )
             self.assertNotIn("\nPATH=", env.read_text())
             self.assertTrue((home / ".cache/claude-code-tmp").is_dir())
             path = (home / ".config/environment.d/90-bench.conf").read_text()

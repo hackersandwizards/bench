@@ -78,6 +78,7 @@ On both systems the final install step checks T3 maintenance schedules. If eithe
 - `transcribe <file>` writes a transcript and subtitles using T3 Code's Parakeet Ultra model. [Transcription guide](docs/transcription.md)
 - `calcopy <ops.json>` applies iCloud calendar corrections. Run `calcopy ask` for full calendar access and `calcopy status` to check it.
 - `safari-favorites`: export or merge the Safari favorites bar.
+- `bench-browser-profile`: create an ephemeral `0700` Chromium `--user-data-dir` (`dir`), a `0600` Playwright `storageState` JSON (`storage-state [--domain ...]`), or run a command with both exported and auto-cleaned on exit (`run -- <cmd>`), seeded from T3's server-browser cookies.
 - `ZSH_PROFILE=1 zsh -i -c exit`: profile shell startup.
 
 In a terminal, `bench-update` and `bench-clean` show each step's result and duration, the tail of failed tool output, and the cleanup reports. They print the path to the full step log at the end, one file per command in `.bench-logs/` that its next run overwrites. With redirected stdout, tool output streams as it runs. Set `BENCH_OUTPUT=stream` or `BENCH_OUTPUT=quiet` to choose the mode explicitly. Use stream mode if an installer writes its prompt to stdout or stderr.
@@ -93,6 +94,8 @@ bench-migrate plan --target my-linux-host --folder '~/dev' '~/dev' default rw
 ```
 
 For a standing list, write `target my-linux-host` and one tab-separated row per folder into `.bench-migrate` (ignored by Git) and run `bench-migrate plan` without flags. `bench-migrate --help` gives the file format and the steps after `plan`.
+
+`bench-migrate cookies` merges non-expired cookies on a Mac (Safari > Google Chrome > local T3 server-browser, leaving Safari and Chrome read-only) into the local T3 server-browser, the remote T3 server-browser and remote Google Chrome via merge-upsert with a private backup. Pass `--dry-run` to preview counts and `--restart-browser` only if a target browser holds its profile open. On Linux, `linux/services.py` sets `CHROME_MCP_SEED_COOKIES` in `~/.t3/service.env` so `chrome-devtools-mcp` starts from a temporary copy of those cookies without touching E2E tests.
 
 ## Documentation
 

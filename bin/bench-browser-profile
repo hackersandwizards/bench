@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Create ephemeral cookie-seeded profiles or Playwright storageState for ad-hoc agent runs.
+
+Subcommands:
+  dir            Create a 0700 temp Chromium user-data-dir seeded with Default/Cookies
+                 and print its path (caller deletes it when done).
+  storage-state  Export Playwright storageState JSON (0600 temp file, --out FILE, or -).
+  run            Run a command with BENCH_BROWSER_PROFILE and
+                 BENCH_PLAYWRIGHT_STORAGE_STATE set, cleaning both up on exit.
+
+Defaults to ~/.t3/userdata/server-browser/profiles/default/Default/Cookies.
+E2E and integration tests do not invoke this helper and stay unauthenticated.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess as sp
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+import _cookies as C
+
+
+def _default_source() -> Path:
+    return C.default_t3_profile() / "Default/Cookies"
+
+
+def _write_storage_state_file(state: dict, out_path: Path | None) -> Path:
+    data = json.dumps(state, ensure_ascii=False).encode("utf-8")
+    if out_path is None:
+        fd, name = tempfile.mkstemp(prefix="bench-storage-state-", suffix=".json")
+        os.chmod(name, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        return Path(name)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    os.chmod(out_path, 0o600)
+    return out_path
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_dir = sub.add_parser("dir", help="create a seeded Chromium user-data-dir")
+    p_dir.add_argument("--source", type=Path, default=_default_source())
+
+    p_ss = sub.add_parser("storage-state", help="export Playwright storageState JSON")
+    p_ss.add_argument("--source", type=Path, default=_default_source())
+    p_ss.add_argument("--domain", action="append", default=[], help="filter by host suffix")
+    p_ss.add_argument("--out", help="output path or - for stdout (default: 0600 temp file)")
+
+    p_run = sub.add_parser("run", help="run a command with seeded profile + storageState")
+    p_run.add_argument("--source", type=Path, default=_default_source())
+    p_run.add_argument("--domain", action="append", default=[], help="filter storageState by host suffix")
+    p_run.add_argument("command", nargs=argparse.REMAINDER, help="command after --")
+
+    args = parser.parse_args()
+    source = args.source.expanduser()
+
+    if args.cmd == "dir":
+        profile = C.seed_temp_profile(source)
+        print(profile)
+        return 0
+
+    if args.cmd == "storage-state":
+        state = C.export_storage_state(source, domains=args.domain)
+        if args.out == "-":
+            json.dump(state, sys.stdout, ensure_ascii=False)
+            sys.stdout.write("\n")
+        else:
+            out = Path(args.out).expanduser() if args.out else None
+            print(_write_storage_state_file(state, out))
+        return 0
+
+    if args.cmd == "run":
+        cmd = args.command
+        if cmd and cmd[0] == "--":
+            cmd = cmd[1:]
+        if not cmd:
+            parser.error("run requires a command after --")
+        profile = C.seed_temp_profile(source)
+        state_file: Path | None = None
+        proc: sp.Popen[bytes] | None = None
+        try:
+            state = C.export_storage_state(source, domains=args.domain)
+            state_file = _write_storage_state_file(state, None)
+            env = os.environ.copy()
+            env["BENCH_BROWSER_PROFILE"] = str(profile)
+            env["BENCH_PLAYWRIGHT_STORAGE_STATE"] = str(state_file)
+            proc = sp.Popen(cmd, env=env)
+
+            def _forward(signum: int, _frame: object) -> None:
+                if proc and proc.poll() is None:
+                    proc.send_signal(signum)
+
+            signal.signal(signal.SIGINT, _forward)
+            signal.signal(signal.SIGTERM, _forward)
+            return proc.wait()
+        finally:
+            if state_file is not None:
+                state_file.unlink(missing_ok=True)
+            shutil.rmtree(profile, ignore_errors=True)
+
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (C.CookieError, OSError, ValueError) as err:
+        sys.exit(str(err))

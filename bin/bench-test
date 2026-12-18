@@ -180,6 +180,204 @@ assert_eq "a second run changes nothing" "2 same" \
   "$(grep -c ': 0 setting(s) changed' <<< "$out") $(cmp -s "$tdir/first" "$th/.claude/.claude.json" && echo same)"
 rm -rf "$tdir"; unset -f claude_carry
 
+step "bench-migrate cookies & bench-browser-profile: priority merge, merge-upsert, lock protection"
+tdir=$(mktemp -d); sh_="$tdir/src" th="$tdir/dst"
+mkdir -p "$tdir/bin" \
+  "$sh_/Library/Containers/com.apple.Safari/Data/Library/Cookies" \
+  "$sh_/Library/Application Support/Google/Chrome/Default" \
+  "$sh_/.t3/userdata/server-browser/profiles/default/Default" \
+  "$th/.t3/userdata/server-browser/profiles/default/Default" \
+  "$th/.config/google-chrome"
+# Fixture shims for Keychain and SSH.
+printf '#!/bin/sh\necho "fixture-chrome-secret"\n' > "$tdir/bin/security"; chmod +x "$tdir/bin/security"
+# shellcheck disable=SC2016  # literal $1 in the shim
+printf '#!/bin/sh\nshift 2\nHOME="%s" exec sh -c "$1"\n' "$th" > "$tdir/bin/ssh"; chmod +x "$tdir/bin/ssh"
+# Stale SingletonLock in workstation Chrome (dead PID) must not block migration.
+ln -s "workstation-999999" "$th/.config/google-chrome/SingletonLock"
+
+python3 - "$REPO_ROOT/bin" "$sh_" "$th" <<'PY'
+import hashlib, os, sqlite3, struct, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import _cookies as C
+
+sh, th = Path(sys.argv[2]), Path(sys.argv[3])
+now = C.now_webkit_us()
+future = now + 3600 * 1_000_000
+past = now - 3600 * 1_000_000
+
+def make_safari_binarycookies(path, entries):
+    records = []
+    for host, name, cpath, val, flags, exp_cocoa, cre_cocoa in entries:
+        b_host = host.encode() + b"\x00"
+        b_name = name.encode() + b"\x00"
+        b_path = cpath.encode() + b"\x00"
+        b_val = val.encode() + b"\x00"
+        url_off = 56
+        name_off = url_off + len(b_host)
+        path_off = name_off + len(b_name)
+        val_off = path_off + len(b_path)
+        size = val_off + len(b_val)
+        rec = struct.pack(
+            "<8I8sdd",
+            size, 0, flags, 0, url_off, name_off, path_off, val_off,
+            b"\x00" * 8, exp_cocoa, cre_cocoa,
+        ) + b_host + b_name + b_path + b_val
+        records.append(rec)
+    page_hdr = struct.pack("<II", 0x00000100, len(records))
+    offsets_start = 8 + 4 * len(records) + 4
+    offs = []
+    cur = offsets_start
+    for r in records:
+        offs.append(cur)
+        cur += len(r)
+    page = page_hdr + struct.pack(f"<{len(offs)}I", *offs) + b"\x00\x00\x00\x00" + b"".join(records)
+    path.write_bytes(b"cook" + struct.pack(">II", 1, len(page)) + page)
+
+cocoa_now = time.time() - C.COCOA_TO_UNIX
+make_safari_binarycookies(
+    sh / "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
+    [
+        (".shared.example", "token", "/", "from_safari_val", 5, cocoa_now + 3600, cocoa_now),
+        (".safari.example", "only_safari", "/", "safari_secret", 1, cocoa_now + 3600, cocoa_now),
+        (".expired.example", "old_safari", "/", "gone", 1, cocoa_now - 3600, cocoa_now - 7200),
+    ],
+)
+
+def write_db(db_path, password, iterations, rows):
+    conn = sqlite3.connect(str(db_path))
+    C._init_empty_cookies_db(conn)
+    rks = C.derive_chromium_rks(password, iterations)
+    sql = f"INSERT INTO cookies ({', '.join(C.COOKIE_COLUMNS)}) VALUES ({', '.join('?' for _ in C.COOKIE_COLUMNS)})"
+    for host, name, val, exp, samesite in rows:
+        row = dict(C.COLUMN_DEFAULTS)
+        row.update({
+            "creation_utc": now, "host_key": host, "name": name, "value": "",
+            "encrypted_value": C.encrypt_chromium_v24(host, val, rks),
+            "path": "/", "expires_utc": exp, "is_secure": 1, "is_httponly": 1,
+            "last_access_utc": now, "has_expires": 1, "is_persistent": 1,
+            "samesite": samesite, "last_update_utc": now,
+        })
+        conn.execute(sql, tuple(row[c] for c in C.COOKIE_COLUMNS))
+    conn.commit()
+    conn.close()
+
+# Mac Chrome (1003 iterations, Keychain secret)
+write_db(
+    sh / "Library/Application Support/Google/Chrome/Default/Cookies",
+    b"fixture-chrome-secret", C.MACOS_ITERATIONS,
+    [
+        (".shared.example", "token", "from_chrome_val", future, 0),  # SameSite=None inherited by Safari
+        (".chrome-vs-t3.example", "sid", "from_chrome_sid", future, 2),
+        (".expired.example", "old_chrome", "gone", past, 1),
+    ],
+)
+# Mac T3 (lowest source priority)
+local_iters = C.MACOS_ITERATIONS if sys.platform == "darwin" else C.LINUX_ITERATIONS
+write_db(
+    sh / ".t3/userdata/server-browser/profiles/default/Default/Cookies",
+    C.MOCK_PASSWORD, local_iters,
+    [
+        (".chrome-vs-t3.example", "sid", "from_t3_sid", future, 1),
+        (".t3-only.example", "t3k", "t3_secret", future, 1),
+    ],
+)
+# Workstation T3 already has one workstation-only cookie and one expired cookie.
+write_db(
+    th / ".t3/userdata/server-browser/profiles/default/Default/Cookies",
+    C.MOCK_PASSWORD, local_iters,
+    [
+        (".workstation.example", "ws_keep", "ws_secret", future, 1),
+        (".workstation.example", "ws_expired", "old", past, 1),
+    ],
+)
+PY
+
+file_sha() { python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$1"; }
+safari_hash=$(file_sha "$sh_/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies")
+chrome_hash=$(file_sha "$sh_/Library/Application Support/Google/Chrome/Default/Cookies")
+ws_t3_before=$(file_sha "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies")
+
+cookies_carry() { HOME="$sh_" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/bench-migrate" cookies --target workstation-fixture "$@" 2>&1; }
+
+dry_out=$(cookies_carry --dry-run)
+assert_ok "dry-run reports sources and targets" grep -qF "target remote-chrome (dry-run " <<< "$dry_out"
+assert_eq "dry-run leaves remote T3 untouched" "$ws_t3_before" \
+  "$(file_sha "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies")"
+assert_fail "dry-run creates no remote Chrome DB" test -e "$th/.config/google-chrome/Default/Cookies"
+
+out=$(cookies_carry)
+assert_fail "output leaks no cookie values" grep -qE "from_safari_val|safari_secret|from_chrome_sid|t3_secret|ws_secret" <<< "$out"
+assert_eq "Mac Safari stays read-only" "$safari_hash" \
+  "$(file_sha "$sh_/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies")"
+assert_eq "Mac Chrome stays read-only" "$chrome_hash" \
+  "$(file_sha "$sh_/Library/Application Support/Google/Chrome/Default/Cookies")"
+assert_eq "target DBs and backup are 0600" "600 600 600" \
+  "$(file_mode "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies") $(file_mode "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies.bench-migrate.bak") $(file_mode "$th/.config/google-chrome/Default/Cookies")"
+
+python3 - "$REPO_ROOT/bin" "$sh_" "$th" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import _cookies as C
+
+sh, th = Path(sys.argv[2]), Path(sys.argv[3])
+iters = C.MACOS_ITERATIONS if sys.platform == "darwin" else C.LINUX_ITERATIONS
+
+def load_map(db):
+    rows, stats = C.read_chromium_cookies(db, C.MOCK_PASSWORD, iters, "check")
+    assert stats["undecryptable"] == 0, stats
+    return {(r["host_key"], r["name"]): (r["value"], r["samesite"]) for r in rows}
+
+ws_t3 = load_map(th / ".t3/userdata/server-browser/profiles/default/Default/Cookies")
+assert ws_t3[(".shared.example", "token")] == ("from_safari_val", 0), ws_t3
+assert ws_t3[(".safari.example", "only_safari")] == ("safari_secret", -1), ws_t3
+assert ws_t3[(".chrome-vs-t3.example", "sid")] == ("from_chrome_sid", 2), ws_t3
+assert ws_t3[(".t3-only.example", "t3k")] == ("t3_secret", 1), ws_t3
+assert ws_t3[(".workstation.example", "ws_keep")] == ("ws_secret", 1), ws_t3
+assert (".workstation.example", "ws_expired") not in ws_t3
+assert (".expired.example", "old_safari") not in ws_t3
+assert (".expired.example", "old_chrome") not in ws_t3
+
+ws_chrome = load_map(th / ".config/google-chrome/Default/Cookies")
+assert ws_chrome[(".shared.example", "token")] == ("from_safari_val", 0), ws_chrome
+assert ws_chrome[(".chrome-vs-t3.example", "sid")] == ("from_chrome_sid", 2), ws_chrome
+assert len(ws_chrome) == 4, ws_chrome
+
+mac_t3 = load_map(sh / ".t3/userdata/server-browser/profiles/default/Default/Cookies")
+assert mac_t3[(".shared.example", "token")] == ("from_safari_val", 0), mac_t3
+assert mac_t3[(".safari.example", "only_safari")] == ("safari_secret", -1), mac_t3
+PY
+
+# Lock detection and --restart-browser using a fake chrome-headless-shell process.
+real_py=$(python3 -c 'import sys; print(sys.executable)')
+bash -c 'exec -a chrome-headless-shell "$1" -c "import time; time.sleep(30)" "$2"' _ "$real_py" "--user-data-dir=$sh_/.t3/userdata/server-browser/profiles/default" &
+fake_browser_pid=$!
+sleep 0.2
+locked_out=$(cookies_carry --only-target mac-t3 || true)
+assert_ok "locked profile refuses without --restart-browser" grep -qF -- "--restart-browser" <<< "$locked_out"
+assert_ok "fake browser still alive without --restart-browser" kill -0 "$fake_browser_pid" 2>/dev/null
+restart_out=$(cookies_carry --only-target mac-t3 --restart-browser)
+assert_ok "with --restart-browser stops the browser and succeeds" grep -qF "stopped_pids=[$fake_browser_pid]" <<< "$restart_out"
+wait "$fake_browser_pid" 2>/dev/null || true
+
+# bench-browser-profile: dir, storage-state (--domain filter), run (auto-cleanup).
+ws_db="$th/.t3/userdata/server-browser/profiles/default/Default/Cookies"
+pdir=$("$REPO_ROOT/bin/bench-browser-profile" dir --source "$ws_db")
+assert_eq "seeded profile dir is 0700 and Cookies is 0600" "700 600" \
+  "$(file_mode "$pdir") $(file_mode "$pdir/Default/Cookies")"
+rm -rf "$pdir"
+ss_json=$("$REPO_ROOT/bin/bench-browser-profile" storage-state --source "$ws_db" --domain shared.example --out -)
+assert_eq "storage-state filters by domain and keeps SameSite=None" "1 from_safari_val None" \
+  "$(jaq -r '"\(.cookies | length) \(.cookies[0].value) \(.cookies[0].sameSite)"' <<< "$ss_json")"
+run_paths=$("$REPO_ROOT/bin/bench-browser-profile" run --source "$ws_db" --domain workstation.example -- \
+  sh -c 'test -f "$BENCH_BROWSER_PROFILE/Default/Cookies" && test -f "$BENCH_PLAYWRIGHT_STORAGE_STATE" && printf "%s\n%s\n" "$BENCH_BROWSER_PROFILE" "$BENCH_PLAYWRIGHT_STORAGE_STATE"')
+run_pdir=$(sed -n '1p' <<< "$run_paths")
+run_ss=$(sed -n '2p' <<< "$run_paths")
+assert_fail "bench-browser-profile run cleans up temp profile" test -e "$run_pdir"
+assert_fail "bench-browser-profile run cleans up storageState" test -e "$run_ss"
+rm -rf "$tdir"; unset -f cookies_carry file_sha
+
 step "have()"
 assert_ok   "finds an existing binary" have sh
 assert_fail "rejects a missing binary" have zzz-not-a-real-binary

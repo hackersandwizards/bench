@@ -8,6 +8,7 @@ repair     reconnect copied worktrees and prune missing ones on the target
 deps       trust and install tools and run setup in trusted writable checkouts
 gws        stream the Mac sign-in over SSH (no local target)
 claude     copy Claude Code's user settings from ~/.claude/.claude.json
+cookies    merge Safari, Chrome and local T3 cookies into local T3 and the target
 leftovers  list local Git work and ignored files differing from the copy
 
 Order: plan, copy, verify, repair, deps, leftovers. Copy replaces target
@@ -72,7 +73,7 @@ def arguments():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
-    steps = ["plan", "copy", "verify", "repair", "deps", "gws", "claude", "leftovers"]
+    steps = ["plan", "copy", "verify", "repair", "deps", "gws", "claude", "cookies", "leftovers"]
     add = parser.add_argument
     add("step", metavar="{" + ",".join(steps) + "}")
     add("--config", type=Path)
@@ -88,21 +89,35 @@ def arguments():
     )
     add("--delete", action="store_true", help="mirror that folder in plan or copy")
     add("--full", action="store_true", help="list individual leftovers")
+    add("--dry-run", action="store_true", help="preview cookies without writing")
+    add(
+        "--restart-browser",
+        action="store_true",
+        help="stop a running browser holding a target cookie profile open",
+    )
+    add(
+        "--only-target",
+        action="append",
+        choices=("mac-t3", "remote-t3", "remote-chrome"),
+        help="limit cookies sync to specific targets",
+    )
     args = parser.parse_args()
     if args.step not in steps:
         parser.error(f"unknown migration step: {args.step}")
     if args.full and args.step != "leftovers":
         parser.error("--full requires leftovers")
+    if (args.dry_run or args.restart_browser or args.only_target) and args.step != "cookies":
+        parser.error("--dry-run, --restart-browser and --only-target require cookies")
     if args.delete and (not args.only or args.step not in ("plan", "copy")):
         parser.error("--delete needs --only SRC with plan or copy")
-    if args.only and args.step in ("repair", "gws", "claude"):
+    if args.only and args.step in ("repair", "gws", "claude", "cookies"):
         parser.error("run this step with the full list")
     if args.config and args.folder:
         parser.error("choose --config or --folder")
     rows = args.folder or []
     hosts = {}
     if args.config or not (
-        args.folder or (args.step in ("gws", "claude") and args.target)
+        args.folder or (args.step in ("gws", "claude", "cookies") and args.target)
     ):
         config = args.config or ROOT / ".bench-migrate"
         for n, line in enumerate(config.read_text().splitlines(), 1):
@@ -127,6 +142,12 @@ def arguments():
             parser.error("gws requires a Mac source and an SSH target")
         return args, []
     if args.step == "claude":
+        return args, []
+    if args.step == "cookies":
+        if args.target == "local" and args.only_target:
+            remote_only = [t for t in args.only_target if t != "mac-t3"]
+            if remote_only:
+                parser.error(f"{', '.join(remote_only)} requires an SSH --target")
         return args, []
     if not rows or any(len(row) != 4 for row in rows):
         parser.error("expected SRC DST EXCLUDES rw|ro for each mapping")
@@ -441,10 +462,132 @@ def claude_settings():
     return {"home": str(Path.home()), "global": chosen, "projects": projects}
 
 
+def sync_cookies(args):
+    sys.path.insert(0, str(ROOT / "bin"))
+    import _cookies as C
+
+    home = Path.home()
+    safari_path = C.default_safari_cookies(home)
+    chrome_db = home / "Library/Application Support/Google/Chrome/Default/Cookies"
+    t3_profile = C.default_t3_profile(home)
+    t3_db = t3_profile / "Default/Cookies"
+
+    if not MAC and not safari_path.exists() and not chrome_db.is_file():
+        sys.exit("cookies migration runs on the Mac source (no Safari or Chrome cookies found)")
+
+    now_us = C.now_webkit_us()
+    local_t3_iters = C.MACOS_ITERATIONS if MAC else C.LINUX_ITERATIONS
+
+    t3_cookies, t3_stats = C.read_chromium_cookies(
+        t3_db, C.MOCK_PASSWORD, local_t3_iters, "mac-t3", now_us=now_us
+    )
+    chrome_cookies, chrome_stats = [], {"read": 0, "valid": 0, "expired": 0, "undecryptable": 0}
+    if chrome_db.is_file():
+        chrome_pw = C.macos_chrome_keychain_password()
+        chrome_cookies, chrome_stats = C.read_chromium_cookies(
+            chrome_db, chrome_pw, C.MACOS_ITERATIONS, "mac-chrome", now_us=now_us
+        )
+    safari_cookies, safari_stats = C.read_safari_cookies(safari_path, now_us=now_us)
+
+    # Lowest priority first -> Safari wins over Chrome wins over local T3.
+    merged, merge_stats = C.merge_cookies(
+        [
+            ("mac-t3", t3_cookies),
+            ("mac-chrome", chrome_cookies),
+            ("mac-safari", safari_cookies),
+        ],
+        now_us=now_us,
+    )
+
+    for label, st in (
+        ("mac-safari", safari_stats),
+        ("mac-chrome", chrome_stats),
+        ("mac-t3", t3_stats),
+    ):
+        print(
+            f"source {label}: valid={st['valid']} expired={st['expired']} "
+            f"undecryptable={st['undecryptable']}",
+            flush=True,
+        )
+    print(
+        f"merged: total={merge_stats['merged']} overridden={merge_stats['overridden']} "
+        f"(safari={merge_stats.get('mac-safari', 0)}, "
+        f"chrome={merge_stats.get('mac-chrome', 0)}, "
+        f"t3={merge_stats.get('mac-t3', 0)})",
+        flush=True,
+    )
+
+    if args.only_target:
+        targets = list(dict.fromkeys(args.only_target))
+    elif args.target == "local":
+        targets = ["mac-t3"]
+    else:
+        targets = ["mac-t3", "remote-t3", "remote-chrome"]
+
+    results = []
+    if "mac-t3" in targets:
+        # Never write Mac Safari or Mac Chrome; only the local T3 server-browser.
+        results.append(
+            C.apply_cookies_to_target(
+                "mac-t3",
+                t3_profile,
+                merged,
+                platform_name=sys.platform,
+                now_us=now_us,
+                dry_run=args.dry_run,
+                restart_browser=args.restart_browser,
+            )
+        )
+
+    remote_targets = [t for t in targets if t != "mac-t3"]
+    if remote_targets:
+        helper_cmd = [
+            "python3",
+            "-I",
+            "-c",
+            (ROOT / "bin/_cookies.py").read_text(),
+            "--apply-stdin",
+        ]
+        remote = ["ssh", "-T", args.target, shlex.join(helper_cmd)]
+        payload = json.dumps(
+            {
+                "cookies": merged,
+                "targets": remote_targets,
+                "dry_run": args.dry_run,
+                "restart_browser": args.restart_browser,
+                "now_us": now_us,
+            }
+        ).encode()
+        proc = sp.run(remote, input=payload, capture_output=True, check=False)
+        if proc.returncode != 0:
+            err = proc.stderr.decode("utf-8", errors="replace").strip()
+            sys.exit(err or f"remote cookie apply failed (exit {proc.returncode})")
+        remote_out = json.loads(proc.stdout.decode("utf-8"))
+        results.extend(remote_out["results"])
+
+    for r in results:
+        mode = "dry-run " if r["dry_run"] else ""
+        extra = ""
+        if r.get("locked_pids"):
+            extra = f" locked_pids={r['locked_pids']}"
+        elif r.get("stopped_pids"):
+            extra = f" stopped_pids={r['stopped_pids']}"
+        print(
+            f"target {r['target']} ({mode}{r['db']}): "
+            f"inserted={r['inserted']} updated={r['updated']} "
+            f"kept={r['kept_target_only']} pruned={r['pruned_expired']} "
+            f"total={r['total_after']}{extra}",
+            flush=True,
+        )
+
+
 def main():
     args, folders = arguments()
     if args.step == "gws":
         credentials(args.target)
+        return
+    if args.step == "cookies":
+        sync_cookies(args)
         return
     remote = ["python3", "-I", "-c", (ROOT / "bin/_migrate.py").read_text()]
     if args.target != "local":
@@ -532,5 +675,5 @@ if __name__ == "__main__":
         main()
     except sp.CalledProcessError as error:
         sys.exit(f"{error.cmd[0]} failed (exit {error.returncode})")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         sys.exit(str(error))
