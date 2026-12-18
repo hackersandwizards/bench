@@ -182,18 +182,21 @@ rm -rf "$tdir"; unset -f claude_carry
 
 step "bench-migrate cookies & bench-browser-profile: priority merge, merge-upsert, lock protection"
 tdir=$(mktemp -d); sh_="$tdir/src" th="$tdir/dst"
+# The SSH shim runs on the test host, so the destination uses its Chrome layout.
+dst_chrome="$th/.config/google-chrome"
+[[ $OSTYPE != darwin* ]] || dst_chrome="$th/Library/Application Support/Google/Chrome"
 mkdir -p "$tdir/bin" \
   "$sh_/Library/Containers/com.apple.Safari/Data/Library/Cookies" \
   "$sh_/Library/Application Support/Google/Chrome/Default" \
   "$sh_/.t3/userdata/server-browser/profiles/default/Default" \
   "$th/.t3/userdata/server-browser/profiles/default/Default" \
-  "$th/.config/google-chrome"
+  "$dst_chrome"
 # Fixture shims for Keychain and SSH.
 printf '#!/bin/sh\necho "fixture-chrome-secret"\n' > "$tdir/bin/security"; chmod +x "$tdir/bin/security"
 # shellcheck disable=SC2016  # literal $1 in the shim
 printf '#!/bin/sh\nshift 2\nHOME="%s" exec sh -c "$1"\n' "$th" > "$tdir/bin/ssh"; chmod +x "$tdir/bin/ssh"
 # Stale SingletonLock in workstation Chrome (dead PID) must not block migration.
-ln -s "workstation-999999" "$th/.config/google-chrome/SingletonLock"
+ln -s "workstation-999999" "$dst_chrome/SingletonLock"
 
 python3 - "$REPO_ROOT/bin" "$sh_" "$th" <<'PY'
 import hashlib, os, sqlite3, struct, sys, time
@@ -312,7 +315,7 @@ dry_out=$(cookies_carry "${remote_cookie_flags[@]}" --dry-run)
 assert_ok "dry-run reports sources and targets" grep -qF "target remote-chrome (dry-run " <<< "$dry_out"
 assert_eq "dry-run leaves remote T3 untouched" "$ws_t3_before" \
   "$(file_sha "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies")"
-assert_fail "dry-run creates no remote Chrome DB" test -e "$th/.config/google-chrome/Default/Cookies"
+assert_fail "dry-run creates no remote Chrome DB" test -e "$dst_chrome/Default/Cookies"
 
 out=$(cookies_carry "${remote_cookie_flags[@]}")
 assert_fail "output leaks no cookie values" grep -qE "from_safari_val|safari_secret|from_chrome_sid|t3_secret|ws_secret" <<< "$out"
@@ -321,9 +324,10 @@ assert_eq "Mac Safari stays read-only" "$safari_hash" \
 assert_eq "Mac Chrome stays read-only" "$chrome_hash" \
   "$(file_sha "$sh_/Library/Application Support/Google/Chrome/Default/Cookies")"
 assert_eq "target DBs and backup are 0600" "600 600 600" \
-  "$(file_mode "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies") $(file_mode "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies.bench-migrate.bak") $(file_mode "$th/.config/google-chrome/Default/Cookies")"
+  "$(file_mode "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies") $(file_mode "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies.bench-migrate.bak") $(file_mode "$dst_chrome/Default/Cookies")"
 
-python3 - "$REPO_ROOT/bin" "$sh_" "$th" <<'PY'
+assert_ok "cookie priority, expiry and SameSite survive migration to each target" \
+  python3 - "$REPO_ROOT/bin" "$sh_" "$th" "$dst_chrome" <<'PY'
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -347,7 +351,7 @@ assert (".workstation.example", "ws_expired") not in ws_t3
 assert (".expired.example", "old_safari") not in ws_t3
 assert (".expired.example", "old_chrome") not in ws_t3
 
-ws_chrome = load_map(th / ".config/google-chrome/Default/Cookies")
+ws_chrome = load_map(Path(sys.argv[4]) / "Default/Cookies")
 assert ws_chrome[(".shared.example", "token")] == ("from_safari_val", 0), ws_chrome
 assert ws_chrome[(".chrome-vs-t3.example", "sid")] == ("from_chrome_sid", 2), ws_chrome
 assert len(ws_chrome) == 4, ws_chrome
@@ -357,17 +361,23 @@ assert mac_t3[(".shared.example", "token")] == ("from_safari_val", 0), mac_t3
 assert mac_t3[(".safari.example", "only_safari")] == ("safari_secret", -1), mac_t3
 PY
 
-# Lock detection and --restart-browser using a fake chrome-headless-shell process.
-real_py=$(python3 -c 'import sys; print(sys.executable)')
-bash -c 'exec -a chrome-headless-shell "$1" -c "import time; time.sleep(30)" "$2"' _ "$real_py" "--user-data-dir=$sh_/.t3/userdata/server-browser/profiles/default" &
+# Homebrew's Python launcher replaces argv[0]; a Bash symlink keeps the fake browser name in ps.
+ln -s /bin/bash "$tdir/bin/chrome-headless-shell"
+mkfifo "$tdir/browser-hold"
+exec 8<>"$tdir/browser-hold"
+"$tdir/bin/chrome-headless-shell" -c 'read -r -t 30 <&8' -- "--user-data-dir=$sh_/.t3/userdata/server-browser/profiles/default" &
 fake_browser_pid=$!
 sleep 0.2
-locked_out=$(cookies_carry --only-target mac-t3 || true)
-assert_ok "locked profile refuses without --restart-browser" grep -qF -- "--restart-browser" <<< "$locked_out"
+locked_rc=0; locked_out=$(cookies_carry --only-target mac-t3) || locked_rc=$?
+assert_ok "locked profile refuses without --restart-browser" \
+  bash -c '(( $1 != 0 )) && grep -qF -- --restart-browser <<< "$2"' _ "$locked_rc" "$locked_out"
 assert_ok "fake browser still alive without --restart-browser" kill -0 "$fake_browser_pid" 2>/dev/null
-restart_out=$(cookies_carry --only-target mac-t3 --restart-browser)
-assert_ok "with --restart-browser stops the browser and succeeds" grep -qF "stopped_pids=[$fake_browser_pid]" <<< "$restart_out"
+restart_rc=0; restart_out=$(cookies_carry --only-target mac-t3 --restart-browser) || restart_rc=$?
+assert_ok "with --restart-browser stops the browser and succeeds" \
+  bash -c '(( $1 == 0 )) && grep -qF "stopped_pids=[$2]" <<< "$3"' _ "$restart_rc" "$fake_browser_pid" "$restart_out"
+kill "$fake_browser_pid" 2>/dev/null || true
 wait "$fake_browser_pid" 2>/dev/null || true
+exec 8>&-
 
 # bench-browser-profile: dir, storage-state (--domain filter), run (auto-cleanup).
 ws_db="$th/.t3/userdata/server-browser/profiles/default/Default/Cookies"
@@ -1863,6 +1873,7 @@ fi
 
 step "bench-clean prunes only idle, unpinned Puppeteer cache entries"
 tdir=$(mktemp -d)
+tdir=$(cd -- "$tdir" && pwd -P)
 home="$tdir/home"
 cache="$home/.cache/puppeteer"
 chrome="$cache/chrome"
@@ -2424,6 +2435,15 @@ sys_reset; stamp $((now - 1750)) "$sr/boot/mid/linux-cachyos/initramfs-linux-cac
 assert_eq "a boot image older than the kernel: unknown" "0 unknown:stale boot image $sr/boot/mid/linux-cachyos/initramfs-linux-cachyos" "$(sysu_run)"
 sys_reset; rm "$sr/boot/mid/linux-cachyos/initramfs-linux-cachyos"
 assert_eq "the default entry's boot image is missing: unknown" "0 unknown:boot image missing: $sr/boot/mid/linux-cachyos/initramfs-linux-cachyos" "$(sysu_run)"
+boot_dir="$sr/boot/mid/linux-cachyos"
+sys_reset; chmod 000 "$boot_dir/initramfs-linux-cachyos"
+assert_eq "boot image metadata can be verified without reading the file" "0 restart:kernel 6.2-c" "$(sysu_run)"
+sys_reset
+mkdir "$boot_dir/protected"
+mv "$boot_dir/initramfs-linux-cachyos" "$boot_dir/protected/"
+sed -i.bak 's@/linux-cachyos/initramfs-linux-cachyos#@/linux-cachyos/protected/initramfs-linux-cachyos#@' "$sr/boot/limine.conf"
+chmod 000 "$boot_dir/protected"
+assert_eq "permission denied for existing boot image: unknown" "0 unknown:boot image unreadable: $boot_dir/protected/initramfs-linux-cachyos" "$(sysu_run)"
 sys_reset; printf '#!/bin/sh\nexit 1\n' > "$stub/cksum"; chmod +x "$stub/cksum"
 assert_eq "a failed checksum: unknown" "0 unknown:Limine default entry does not boot 6.2-c" "$(sysu_run)"
 rm "$stub/cksum"

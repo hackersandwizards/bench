@@ -133,9 +133,14 @@ kernels() {
 
 boot_stat() {
   local data
-  data=$(sudo -n /usr/bin/stat -c '%f:%Y' -- "$1" 2>&1) && { echo "$data"; return; }
-  [[ $data == 'stat: cannot statx '*': No such file or directory' ||
-     $data == 'stat: cannot stat '*': No such file or directory' ]] && return 1
+  if [[ $OSTYPE == darwin* ]]; then
+    data=$(sudo -n /usr/bin/stat -f '%Xp:%m' -- "$1" 2>&1) && { echo "$data"; return; }
+    [[ $data == "stat: $1: stat: No such file or directory" ]] && return 1
+  else
+    data=$(sudo -n /usr/bin/stat -c '%f:%Y' -- "$1" 2>&1) && { echo "$data"; return; }
+    [[ $data == 'stat: cannot statx '*': No such file or directory' ||
+       $data == 'stat: cannot stat '*': No such file or directory' ]] && return 1
+  fi
   return 2
 }
 
