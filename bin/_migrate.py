@@ -4,6 +4,7 @@ import json
 import os
 import subprocess as sp
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -124,7 +125,36 @@ def claude(settings):
             print(f"  {key}", flush=True)
 
 
+def receive_gws():
+    os.umask(0o077)
+    payload, marker, rest = sys.stdin.buffer.read().rpartition(b"\nbench-gws-complete\n")
+    if not marker or rest:
+        sys.exit("incomplete gws export")
+    if not isinstance(json.loads(payload), dict):
+        sys.exit("invalid gws export")
+    path = Path.home() / ".config/gws/credentials.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        sys.exit("expected a regular credentials file")
+
+    def replace(dest, data):
+        fd, tmp = tempfile.mkstemp(prefix=".credentials.", dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            os.replace(tmp, dest)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+
+    if path.exists():
+        replace(path.with_suffix(".json.bak"), path.read_bytes())
+    replace(path, payload)
+
+
 def main():
+    if sys.argv[1:] == ["gws"]:
+        receive_gws()
+        return
     step, rows, iconv = json.load(sys.stdin)
     if step == "claude":
         claude(rows)

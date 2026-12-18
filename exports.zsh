@@ -7,7 +7,7 @@ else
   source "$ZSH_SETTINGS_DIR/linux/env.sh"
   export QONTO_CLI_STORE_CLEARTEXT=1
   export CLAUDE_CODE_TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-code-tmp"
-  path=("$HOME/.t3/bin" "${path[@]}")
+  path=("$ZSH_SETTINGS_DIR/linux/bin" "$HOME/.t3/bin" "${path[@]}")
 fi
 path=("$ZSH_SETTINGS_DIR/bin" "$HOME/.local/bin" "$HOME/.local/share/mise/shims" "${path[@]}")
 

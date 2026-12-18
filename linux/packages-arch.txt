@@ -41,4 +41,8 @@ ffmpeg
 7zip
 git-filter-repo
 yt-dlp
+tigervnc
+openbox
+xorg-xauth
+xorg-xprop
 zsh

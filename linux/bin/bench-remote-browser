@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""Run an isolated Chrome desktop over a loopback-only noVNC viewer."""
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import stat
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
+
+NOVNC_VERSION = "1.7.0"
+NOVNC_URL = f"https://github.com/novnc/noVNC/archive/refs/tags/v{NOVNC_VERSION}.tar.gz"
+NOVNC_SHA256 = "b1003a11b6e6e8d8f7f5e5586daae7f8ca651d8aee0aa155ff9ac841c48f52c6"
+LOOPBACK = "127.0.0.1"
+VIEWER = "/vnc.html?autoconnect=1&resize=scale"
+PROGRAMS = ("xauth", "Xvnc", "xprop", "openbox", "google-chrome-stable", "websockify")
+
+
+def private_dir(path):
+    path = path.expanduser().absolute()
+    if path.resolve() != path:
+        raise ValueError(f"expected a physical directory: {path}")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.stat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+    ):
+        raise ValueError(f"expected an owned private directory (0700): {path}")
+    return path
+
+
+def xdg_dir(key, fallback):
+    return Path(os.environ.get(key) or Path.home() / fallback) / "bench-remote-browser"
+
+
+def install_novnc(root):
+    dest = root / f"novnc-{NOVNC_VERSION}"
+    if (dest / "vnc.html").is_file():
+        return dest
+    with tempfile.TemporaryDirectory(dir=root) as work:
+        workspace = Path(work)
+        archive = workspace / "novnc.tar.gz"
+        with (
+            urllib.request.urlopen(NOVNC_URL, timeout=30) as source,
+            archive.open("wb") as out,
+        ):
+            shutil.copyfileobj(source, out)
+        with archive.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != NOVNC_SHA256:
+                raise ValueError("noVNC archive SHA-256 mismatch")
+        prefix = f"noVNC-{NOVNC_VERSION}"
+        with tarfile.open(archive, "r:gz") as tar:
+            for member in tar:
+                parts = PurePosixPath(member.name).parts
+                if (
+                    not parts
+                    or parts[0] != prefix
+                    or ".." in parts
+                    or not (member.isdir() or member.isfile())
+                ):
+                    raise ValueError(f"unsafe noVNC archive entry: {member.name}")
+                path = workspace.joinpath(*parts)
+                if member.isdir():
+                    path.mkdir(parents=True, exist_ok=True)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with tar.extractfile(member) as source, path.open("xb") as out:
+                        shutil.copyfileobj(source, out)
+        if not (workspace / prefix / "vnc.html").is_file():
+            raise ValueError("noVNC archive has no viewer")
+        try:
+            (workspace / prefix).rename(dest)
+        except OSError:
+            # Another profile may have installed the verified bundle first.
+            if not (dest / "vnc.html").is_file():
+                raise
+    return dest
+
+
+def novnc_dir():
+    if override := os.environ.get("BENCH_REMOTE_BROWSER_NOVNC_DIR"):
+        dest = Path(override).expanduser().resolve(strict=True)
+        if not (dest / "vnc.html").is_file() or any(
+            p.is_symlink() for p in dest.rglob("*")
+        ):
+            raise ValueError(
+                "noVNC override needs vnc.html and a tree without symlinks"
+            )
+        return dest
+    return install_novnc(private_dir(xdg_dir("XDG_DATA_HOME", ".local/share")))
+
+
+def bounded_type(pattern, message):
+    def parse(value):
+        if not re.fullmatch(pattern, value) or value in {".", ".."}:
+            raise argparse.ArgumentTypeError(message)
+        return value
+
+    return parse
+
+
+def port_number(value):
+    if (
+        value.isascii()
+        and value.isdecimal()
+        and len(value) <= 5
+        and 1024 <= int(value) <= 65535
+    ):
+        return int(value)
+    raise argparse.ArgumentTypeError("port must be an integer in 1024..65535")
+
+
+def start_url(value):
+    url = urlsplit(value)
+    if value == "about:blank" or (
+        value.startswith(("http://", "https://")) and url.hostname
+    ):
+        return value
+    raise argparse.ArgumentTypeError("use about:blank or an HTTP(S) URL")
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action, help_text in (
+        ("start", "start the browser and viewer"),
+        ("status", "show running (exit 0) or stopped (exit 1)"),
+        ("stop", "stop the browser but keep its profile"),
+    ):
+        command = sub.add_parser(
+            action, help=help_text, description=help_text, allow_abbrev=False
+        )
+        command.add_argument(
+            "--profile",
+            default="default",
+            type=bounded_type(r"[A-Za-z0-9._-]+", "invalid profile name"),
+        )
+        if action == "start":
+            command.add_argument("--profile-dir", type=Path)
+            command.add_argument("--port", default=6080, type=port_number)
+            command.add_argument("--url", default="about:blank", type=start_url)
+            command.add_argument(
+                "--geometry",
+                default="1280x800",
+                type=bounded_type(
+                    r"[1-9][0-9]*x[1-9][0-9]*",
+                    "expected WIDTHxHEIGHT with positive dimensions",
+                ),
+            )
+            command.add_argument(
+                "--background",
+                action="store_true",
+                help="return after the viewer is accepting connections",
+            )
+    return parser.parse_args()
+
+
+def lock(fd):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def display_number(root, stack):
+    for n in range(40, 100):
+        if any(Path(p).exists() for p in (f"/tmp/.X11-unix/X{n}", f"/tmp/.X{n}-lock")):
+            continue
+        candidate = (root / f"display-{n}.lock").open("a")
+        if lock(candidate.fileno()):
+            stack.enter_context(candidate)
+            return f":{n}"
+        candidate.close()
+    raise RuntimeError("no free X display from :40 to :99")
+
+
+def show(state):
+    print(
+        f"running: {state['profile']} (display {state['display']}, supervisor {state['supervisor']})"
+    )
+    print("pids: " + ", ".join(f"{name}={pid}" for name, pid in state["pids"].items()))
+    print(f"viewer: http://{LOOPBACK}:{state['port']}{VIEWER}", flush=True)
+
+
+def stop_children(children):
+    def send(proc, sig):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # Darwin returns EPERM for a group whose last member is a zombie.
+            if sys.platform != "darwin":
+                raise
+            return False
+        return True
+
+    groups = [proc for proc in children.values() if send(proc, signal.SIGTERM)]
+    deadline = time.monotonic() + 3
+    while groups and time.monotonic() < deadline:
+        for proc in groups:
+            proc.poll()
+        groups = [proc for proc in groups if send(proc, 0)]
+        if groups:
+            time.sleep(0.05)
+    for proc in groups:
+        send(proc, signal.SIGKILL)
+    for proc in children.values():
+        proc.wait()
+
+
+def supervise(args, tools, root, profile, assets, state_path, notify):
+    children = {}
+    stopping = False
+
+    def stop_signal(*_):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop_signal)
+    signal.signal(signal.SIGINT, stop_signal)
+
+    def check_children():
+        for name, proc in children.items():
+            if (rc := proc.poll()) is not None:
+                raise RuntimeError(f"{name} exited with status {rc}")
+
+    def wait_for(ready, description):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not stopping:
+            check_children()
+            if ready():
+                check_children()
+                return
+            time.sleep(0.05)
+        raise RuntimeError(
+            f"did not become ready: {description}"
+            if not stopping
+            else "startup cancelled"
+        )
+
+    with contextlib.ExitStack() as stack:
+        display = display_number(root, stack)
+        runtime = Path(
+            stack.enter_context(
+                tempfile.TemporaryDirectory(
+                    prefix="bench-brb-", dir=os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+                )
+            )
+        )
+        control = stack.enter_context(socket.socket(socket.AF_UNIX))
+        control.bind(str(runtime / "control"))
+        control.listen(1)
+        control.settimeout(0.2)
+        authority, rfb = runtime / "Xauthority", runtime / "rfb"
+        authority.touch(mode=0o600)
+        env = dict(os.environ, DISPLAY=display, XAUTHORITY=str(authority))
+        log = stack.enter_context((runtime / "browser.log").open("wb"))
+
+        def spawn(name, *argv):
+            children[name] = sp.Popen(
+                [tools[name], *argv],
+                env=env,
+                stdin=sp.DEVNULL,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
+            )
+
+        def x_ready():
+            return (
+                rfb.is_socket()
+                and sp.run(
+                    [tools["xprop"], "-root"],
+                    env=env,
+                    stdout=log,
+                    stderr=log,
+                    timeout=2,
+                    check=False,
+                ).returncode
+                == 0
+            )
+
+        def web_ready():
+            connection = http.client.HTTPConnection(LOOPBACK, args.port, timeout=0.2)
+            try:
+                connection.request("HEAD", "/vnc.html")
+                return connection.getresponse().status == 200
+            except (OSError, http.client.HTTPException):
+                return False
+            finally:
+                connection.close()
+
+        try:
+            sp.run(
+                [tools["xauth"], "-f", authority],
+                input=f"add {display} MIT-MAGIC-COOKIE-1 {secrets.token_hex(16)}\n",
+                env=env,
+                text=True,
+                stdout=log,
+                stderr=log,
+                timeout=5,
+                check=True,
+            )
+            spawn(
+                "Xvnc",
+                display,
+                "-auth",
+                authority,
+                "-nolisten",
+                "tcp",
+                "-rfbport",
+                "-1",
+                "-rfbunixpath",
+                rfb,
+                "-rfbunixmode",
+                "0600",
+                "-SecurityTypes",
+                "None",
+                "-geometry",
+                args.geometry,
+                "-depth",
+                "24",
+                "-AcceptCutText=1",
+                "-SendCutText=0",
+                "-desktop",
+                "Remote-Browser",
+            )
+            wait_for(x_ready, "Xvnc and X authorization")
+            spawn("openbox")
+            spawn(
+                "google-chrome-stable",
+                f"--user-data-dir={profile}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--start-maximized",
+                "--ozone-platform=x11",
+                args.url,
+            )
+            bind = f"{LOOPBACK}:{args.port}"
+            spawn(
+                "websockify",
+                "--web",
+                assets,
+                "--file-only",
+                "--unix-target",
+                rfb,
+                "--auth-plugin",
+                "ExpectOrigin",
+                "--auth-source",
+                f"http://{bind}",
+                bind,
+            )
+            wait_for(web_ready, bind)
+            state = {
+                "port": args.port,
+                "profile": str(profile),
+                "display": display,
+                "runtime_dir": str(runtime),
+                "supervisor": os.getpid(),
+                "pids": {name: proc.pid for name, proc in children.items()},
+            }
+            # Readers only see state once all startup checks pass.
+            fd, tmp = tempfile.mkstemp(prefix=".state-", dir=root)
+            try:
+                with os.fdopen(fd, "w") as out:
+                    json.dump(state, out)
+                os.replace(tmp, state_path)
+            finally:
+                Path(tmp).unlink(missing_ok=True)
+            notify(state)
+            while not stopping:
+                try:
+                    conn, _ = control.accept()
+                except TimeoutError:
+                    check_children()
+                else:
+                    conn.close()
+                    break
+        finally:
+            try:
+                stop_children(children)
+            finally:
+                state_path.unlink(missing_ok=True)
+
+
+def background(run):
+    reader, writer = os.pipe()
+    pid = os.fork()
+    if pid != 0:
+        os.close(writer)
+        try:
+            with os.fdopen(reader) as ready:
+                result = json.loads(
+                    ready.readline() or '{"error":"supervisor exited during startup"}'
+                )
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+            os.waitpid(pid, 0)
+            raise
+        if "error" in result:
+            os.waitpid(pid, 0)
+            raise RuntimeError(result["error"])
+        show(result)
+        return
+
+    os.close(reader)
+    with os.fdopen(writer, "w") as ready:
+
+        def notify(result):
+            ready.write(json.dumps(result) + "\n")
+            ready.close()
+
+        try:
+            os.setsid()
+            with open(os.devnull, "r+") as devnull:
+                for fd in (0, 1, 2):
+                    os.dup2(devnull.fileno(), fd)
+            run(notify)
+        except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
+            if not ready.closed:
+                notify({"error": str(error)})
+            os._exit(1)
+    os._exit(0)
+
+
+def manage(args, root, profile_lock):
+    state_path = root / f"{args.profile}.json"
+    acquired = lock(profile_lock.fileno())
+    if args.action == "start":
+        if not acquired:
+            raise RuntimeError(f"profile {args.profile} already running or starting")
+        state_path.unlink(missing_ok=True)
+        profile = private_dir(args.profile_dir or root / "profiles" / args.profile)
+        with contextlib.ExitStack() as stack:
+            directory = os.open(profile, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, directory)
+            if not lock(directory):
+                raise RuntimeError(f"profile directory already running: {profile}")
+            tools = {name: shutil.which(name) for name in PROGRAMS}
+            if missing := [
+                name for name, executable in tools.items() if not executable
+            ]:
+                raise RuntimeError(f"missing from PATH: {', '.join(missing)}")
+            with socket.socket() as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind((LOOPBACK, args.port))
+            assets = novnc_dir()
+
+            def run(notify):
+                supervise(args, tools, root, profile, assets, state_path, notify)
+
+            if args.background:
+                background(run)
+            else:
+                run(show)
+        return 0
+
+    if acquired:
+        state_path.unlink(missing_ok=True)
+        print(f"stopped: {args.profile}")
+        return int(args.action == "status")
+    if not state_path.exists():
+        if args.action == "status":
+            print(f"starting or stopping: {args.profile}")
+            return 1
+        raise RuntimeError("browser is starting or stopping; state is not ready")
+    state = json.loads(state_path.read_text())
+    if args.action == "status":
+        show(state)
+        return 0
+    # The private runtime socket controls the live supervisor, not a possibly reused PID.
+    with socket.socket(socket.AF_UNIX) as control:
+        control.settimeout(2)
+        control.connect(str(Path(state["runtime_dir"]) / "control"))
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if lock(profile_lock.fileno()):
+            print(f"stopped: {args.profile}")
+            return 0
+        time.sleep(0.05)
+    raise RuntimeError("supervisor did not finish stopping")
+
+
+def main():
+    os.umask(0o077)
+    args = arguments()
+    try:
+        root = private_dir(xdg_dir("XDG_STATE_HOME", ".local/state"))
+        with (root / f"{args.profile}.lock").open("a") as profile_lock:
+            return manage(args, root, profile_lock)
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        tarfile.TarError,
+        sp.SubprocessError,
+    ) as error:
+        print(f"bench-remote-browser: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -70,6 +70,16 @@ After signing in to Git, set `hub` to the URL of your trusted agent configuratio
 
 The Linux installer checks the T3 tasks `update-bench-daily` and `cleanup-bench-weekly`. If either is missing, it starts a setup thread in the running T3 environment. This needs an authenticated pi provider and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched.
 
+### Remote browser on Linux
+
+On the workstation, run `bench-remote-browser start --background` to open a separate Chrome profile at `about:blank`. The first run downloads and verifies noVNC; it does not start from the installer or touch T3. On the machine where you want to view it, forward the same loopback port over SSH:
+
+```bash
+ssh -N -L 127.0.0.1:6080:127.0.0.1:6080 my-linux-host
+```
+
+Open [the viewer](http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale). It listens on loopback only and has no separate password, so use it only on a trusted workstation. You can paste into the workstation; its clipboard isn't sent back. Use `--profile NAME` and `--port PORT` for another session, forwarding that same port at both ends. `status` returns 0 when running and 1 when stopped. `stop` closes the browser and keeps its profile. Pass the same `--profile` to both commands.
+
 ### Local inference on AMD RX 9070 XT
 
 On x86_64 Arch or CachyOS, set `"local_llm": "strata"` in `.bench-linux` to install Strata with the regular setup. It is off by default. To install just Strata, run `linux/bin/bench-install-strata` from the checkout as your regular user. The standalone command needs passwordless sudo for the `render` group and system unit. It leaves T3, the firewall and systemd-oomd alone. Open a new login session before using GPU tools from your shell if the installer added you to `render`.
@@ -123,7 +133,9 @@ bench-migrate plan --target my-linux-host --folder '~/dev' '~/dev' default rw
 
 For a standing list, write `target my-linux-host` and one tab-separated row per folder into `.bench-migrate` (ignored by Git) and run `bench-migrate plan` without flags. `bench-migrate --help` gives the file format and the steps after `plan`.
 
-`bench-migrate cookies` merges non-expired cookies from Mac Safari, Chrome and T3 (in that priority order) into local T3 only. For a remote profile, name the host, profile and domains explicitly: `bench-migrate cookies --target my-linux-host --only-target remote-t3 --domains google.com,slack.com --dry-run`. Domains match exact names and subdomains; use `remote-chrome` only when you intend to change the native Chrome profile. Drop `--dry-run` to write; use `--restart-browser` only if the selected profile is locked.
+`bench-migrate gws --target my-linux-host` transfers the source sign-in over SSH on macOS and Linux. It writes the target credentials privately and keeps the previous file as `.bak`.
+
+`bench-migrate cookies` defaults to local T3 on macOS, with Safari taking priority over Chrome, then T3. On Linux, Chrome takes priority over T3 and the destination must be remote. For any remote profile, name the host, profile and domains explicitly: `bench-migrate cookies --target my-linux-host --only-target remote-t3 --domains example.com --dry-run`. Domains match exact names and subdomains; use `remote-chrome` only to change the target's native Chrome profile. Drop `--dry-run` to write; use `--restart-browser` only if the selected profile is locked.
 
 The bench Chrome DevTools MCP launcher seeds a temporary profile only when both `CHROME_MCP_SEED_COOKIES` (the source database path) and `CHROME_MCP_SEED_DOMAINS` are set. The Linux service template limits seeding to Google, LinkedIn, Fathom and Slack. Other browser launches and E2E tests are unaffected.
 

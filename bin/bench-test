@@ -192,6 +192,10 @@ assert_eq "a second run changes nothing" "2 same" \
   "$(grep -c ': 0 setting(s) changed' <<< "$out") $(cmp -s "$tdir/first" "$th/.claude/.claude.json" && echo same)"
 rm -rf "$tdir"; unset -f claude_carry
 
+step "Linux-to-Linux migration and remote browser"
+assert_ok "Linux migration over fixture SSH" python3 -B "$REPO_ROOT/bin/test_migrate_linux.py"
+assert_ok "remote browser assets, guardrails and lifecycle" python3 -B "$REPO_ROOT/linux/test_remote_browser.py"
+
 step "bench-migrate cookies & bench-browser-profile: priority merge, merge-upsert, lock protection"
 tdir=$(mktemp -d); sh_="$tdir/src" th="$tdir/dst"
 # The SSH shim runs on the test host, so the destination uses its Chrome layout.
@@ -287,11 +291,12 @@ write_db(
         (".expired.example", "old_chrome", "gone", past, 1),
     ],
 )
-# Mac T3 (lowest source priority)
+# Mac T3 (lowest source priority); the destination uses the test host's crypto.
+mac_pw, mac_iters = C.mock_crypto_params("darwin")
 local_pw, local_iters = C.mock_crypto_params(sys.platform)
 write_db(
     sh / ".t3/userdata/server-browser/profiles/default/Default/Cookies",
-    local_pw, local_iters,
+    mac_pw, mac_iters,
     [
         (".chrome-vs-t3.example", "sid", "from_t3_sid", future, 1),
         (".t3-only.example", "t3k", "t3_secret", future, 1),
@@ -313,10 +318,20 @@ safari_hash=$(file_sha "$sh_/Library/Containers/com.apple.Safari/Data/Library/Co
 chrome_hash=$(file_sha "$sh_/Library/Application Support/Google/Chrome/Default/Cookies")
 ws_t3_before=$(file_sha "$th/.t3/userdata/server-browser/profiles/default/Default/Cookies")
 
-cookies_carry() { HOME="$sh_" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/bench-migrate" cookies --target workstation-fixture "$@" 2>&1; }
+mac_cookie_source() {
+  HOME="$sh_" PATH="$tdir/bin:$PATH" python3 -B -c '
+import runpy, sys
+from pathlib import Path
+sys.platform = "darwin"
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$REPO_ROOT/bin/bench-migrate" cookies "$@" 2>&1
+}
+cookies_carry() { mac_cookie_source --target workstation-fixture "$@"; }
 
 printf 'source local\ntarget workstation-fixture\n' > "$tdir/migrate.conf"
-default_out=$(HOME="$sh_" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/bench-migrate" cookies --config "$tdir/migrate.conf" 2>&1)
+default_out=$(mac_cookie_source --config "$tdir/migrate.conf")
 assert_ok "default cookies migration still reports local T3" grep -q 'target mac-t3' <<< "$default_out"
 assert_fail "default cookies migration never reaches remote targets" grep -q 'target remote-' <<< "$default_out"
 assert_fail "explicit remote profile without allowlist fails before writing" cookies_carry --only-target remote-chrome
@@ -346,9 +361,9 @@ sys.path.insert(0, sys.argv[1])
 import _cookies as C
 
 sh, th = Path(sys.argv[2]), Path(sys.argv[3])
-pw, iters = C.mock_crypto_params(sys.platform)
 
-def load_map(db):
+def load_map(db, platform=sys.platform):
+    pw, iters = C.mock_crypto_params(platform)
     rows, stats = C.read_chromium_cookies(db, pw, iters, "check")
     assert stats["undecryptable"] == 0, stats
     return {(r["host_key"], r["name"]): (r["value"], r["samesite"]) for r in rows}
@@ -368,7 +383,7 @@ assert ws_chrome[(".shared.example", "token")] == ("from_safari_val", 0), ws_chr
 assert ws_chrome[(".chrome-vs-t3.example", "sid")] == ("from_chrome_sid", 2), ws_chrome
 assert len(ws_chrome) == 4, ws_chrome
 
-mac_t3 = load_map(sh / ".t3/userdata/server-browser/profiles/default/Default/Cookies")
+mac_t3 = load_map(sh / ".t3/userdata/server-browser/profiles/default/Default/Cookies", "darwin")
 assert mac_t3[(".shared.example", "token")] == ("from_safari_val", 0), mac_t3
 assert mac_t3[(".safari.example", "only_safari")] == ("safari_secret", -1), mac_t3
 PY
@@ -410,7 +425,7 @@ run_pdir=$(sed -n '1p' <<< "$run_paths")
 run_ss=$(sed -n '2p' <<< "$run_paths")
 assert_fail "bench-browser-profile run cleans up temp profile" test -e "$run_pdir"
 assert_fail "bench-browser-profile run cleans up storageState" test -e "$run_ss"
-rm -rf "$tdir"; unset -f cookies_carry file_sha
+rm -rf "$tdir"; unset -f cookies_carry file_sha mac_cookie_source
 
 step "have()"
 assert_ok   "finds an existing binary" have sh
@@ -733,7 +748,7 @@ assert tools("macos") == {
     "pypi:yt-dlp": "latest", "pypi:mtplx": {"version": "latest", "extras": "server"},
 }
 assert tools("linux") == {
-    **dict.fromkeys(["npm:npm", "ruff", "pypi:claude-swap", "jaq", "xh", "pandoc",
+    **dict.fromkeys(["npm:npm", "ruff", "pypi:claude-swap", "pypi:websockify", "jaq", "xh", "pandoc",
                      "shellcheck", "betterleaks", "terraform"], "latest"),
     "ruby": "4", "pypi:scrapling": {"version": "latest", "extras": "shell"},
 }

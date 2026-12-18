@@ -6,9 +6,9 @@ copy       sync twice; pass --delete only with --only SRC
 verify     compare checksums and run Git connectivity checks before repair
 repair     reconnect copied worktrees and prune missing ones on the target
 deps       trust and install tools and run setup in trusted writable checkouts
-gws        stream the Mac sign-in over SSH (no local target)
+gws        stream the source sign-in over SSH (no local target)
 claude     copy Claude Code's user settings from ~/.claude/.claude.json
-cookies    merge Safari, Chrome and local T3 cookies into local T3 by default
+cookies    merge browser cookies; Linux sources require an explicit remote target
 leftovers  list local Git work and ignored files differing from the copy
 
 Order: plan, copy, verify, repair, deps, leftovers. Copy replaces target
@@ -42,7 +42,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT = "node_modules,.venv,.terraform,.astro,.next,dist,target,.cache,.DS_Store"
+DEFAULT = "node_modules,.venv,.terraform,.astro,.next,dist,target,.cache,.DS_Store,__pycache__,.pytest_cache"
 ARCHIVE_SKIP = {"auth.json", "mcp-auth.json"}
 TRANSIENT = [
     "MERGE_*",
@@ -112,12 +112,19 @@ def arguments():
     if args.step == "cookies":
         import _cookies as C
 
-        args.only_target = list(dict.fromkeys(args.only_target or ["mac-t3"]))
+        args.only_target = list(dict.fromkeys(args.only_target or (["mac-t3"] if MAC else [])))
+        if not MAC and "mac-t3" in args.only_target:
+            parser.error("mac-t3 is only available on macOS")
         remote = any(t != "mac-t3" for t in args.only_target)
-        if remote and (not args.target or args.target == "local" or args.domains is None):
+        if (remote or not MAC) and (
+            not remote or not args.target or args.target == "local" or args.domains is None
+        ):
             parser.error("remote profiles need explicit --target SSH_ALIAS, --only-target and --domains")
         if args.domains is not None:
-            args.domains = C.parse_domains(args.domains)
+            try:
+                args.domains = C.parse_domains(args.domains)
+            except ValueError as error:
+                parser.error(str(error))
         if not remote:
             args.target = "local"
     if args.delete and (not args.only or args.step not in ("plan", "copy")):
@@ -150,8 +157,8 @@ def arguments():
     if not re.fullmatch(r"(?:[\w.][\w.-]*@)?[\w][\w.-]*", args.target):
         parser.error("set --target local or an SSH alias")
     if args.step == "gws":
-        if not MAC or args.target == "local":
-            parser.error("gws requires a Mac source and an SSH target")
+        if args.target == "local":
+            parser.error("gws requires an SSH target")
         return args, []
     if args.step == "claude":
         return args, []
@@ -422,15 +429,15 @@ def sync(args, src, dst, readonly, skips, repos, wide):
 
 
 def credentials(host):
-    receive = """umask 077; dir="$HOME/.config/gws"
-mkdir -p "$dir" && tmp=$(mktemp "$dir/credentials.XXXXXX") || exit 1
-trap 'rm -f "$tmp"' EXIT
-cat > "$tmp" && test -s "$tmp" || exit 1
-test ! -e "$dir/credentials.json" || cp -p "$dir/credentials.json" "$dir/credentials.json.bak"
-mv "$tmp" "$dir/credentials.json" """
-    pipe = 'gws auth export --unmasked | ssh -T "$1" "$2"'
+    receive = shlex.join(["python3", "-I", "-c", (ROOT / "bin/_migrate.py").read_text(), "gws"])
+    # EOF alone does not distinguish success from a failed, partial export.
+    pipe = (
+        "{ gws auth export --unmasked && printf '\\nbench-gws-complete\\n'; }"
+        ' | ssh -T "$1" "$2"'
+    )
     cmd = ["bash", "-o", "pipefail", "-c", pipe, "gws", host, receive]
-    sp.run(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+    if sp.run(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=False).returncode:
+        sys.exit("gws export or SSH transfer failed")
 
 
 # Keys a person chooses, checked 18.12.2026 against code.claude.com/docs: every
@@ -473,43 +480,26 @@ def sync_cookies(args):
     import _cookies as C
 
     home = Path.home()
-    safari_path = C.default_safari_cookies(home)
-    chrome_db = home / "Library/Application Support/Google/Chrome/Default/Cookies"
     t3_profile = C.default_t3_profile(home)
     t3_db = t3_profile / "Default/Cookies"
-
-    if not MAC and not safari_path.exists() and not chrome_db.is_file():
-        sys.exit("cookies migration runs on the Mac source (no Safari or Chrome cookies found)")
+    chrome_db = C.default_chrome_profile(home) / "Default/Cookies"
+    if not MAC and not (t3_db.is_file() or chrome_db.is_file()):
+        sys.exit("no Linux T3 or Chrome cookie database found")
 
     now_us = C.now_webkit_us()
-    local_t3_pw, local_t3_iters = C.mock_crypto_params(sys.platform)
+    password, iterations = C.mock_crypto_params()
+    platform = "mac" if MAC else "linux"
+    t3_label, chrome_label = f"{platform}-t3", f"{platform}-chrome"
+    sources = [(t3_label, *C.read_chromium_cookies(t3_db, password, iterations, t3_label, now_us=now_us))]
+    if MAC and chrome_db.is_file():
+        password, iterations = C.macos_chrome_keychain_password(), C.MACOS_ITERATIONS
+    sources.append((chrome_label, *C.read_chromium_cookies(chrome_db, password, iterations, chrome_label, now_us=now_us)))
+    if MAC:
+        sources.append(("mac-safari", *C.read_safari_cookies(C.default_safari_cookies(home), now_us=now_us)))
 
-    t3_cookies, t3_stats = C.read_chromium_cookies(
-        t3_db, local_t3_pw, local_t3_iters, "mac-t3", now_us=now_us
-    )
-    chrome_cookies, chrome_stats = [], {"read": 0, "valid": 0, "expired": 0, "undecryptable": 0}
-    if chrome_db.is_file():
-        chrome_pw = C.macos_chrome_keychain_password()
-        chrome_cookies, chrome_stats = C.read_chromium_cookies(
-            chrome_db, chrome_pw, C.MACOS_ITERATIONS, "mac-chrome", now_us=now_us
-        )
-    safari_cookies, safari_stats = C.read_safari_cookies(safari_path, now_us=now_us)
-
-    # Lowest priority first -> Safari wins over Chrome wins over local T3.
-    merged, merge_stats = C.merge_cookies(
-        [
-            ("mac-t3", t3_cookies),
-            ("mac-chrome", chrome_cookies),
-            ("mac-safari", safari_cookies),
-        ],
-        now_us=now_us,
-    )
-
-    for label, st in (
-        ("mac-safari", safari_stats),
-        ("mac-chrome", chrome_stats),
-        ("mac-t3", t3_stats),
-    ):
+    # Lowest priority first: Chrome wins over T3; on macOS Safari wins over both.
+    merged, merge_stats = C.merge_cookies([(label, rows) for label, rows, _ in sources], now_us=now_us)
+    for label, _, st in reversed(sources):
         print(
             f"source {label}: valid={st['valid']} expired={st['expired']} "
             f"undecryptable={st['undecryptable']}",
@@ -518,8 +508,8 @@ def sync_cookies(args):
     print(
         f"merged: total={merge_stats['merged']} overridden={merge_stats['overridden']} "
         f"(safari={merge_stats.get('mac-safari', 0)}, "
-        f"chrome={merge_stats.get('mac-chrome', 0)}, "
-        f"t3={merge_stats.get('mac-t3', 0)})",
+        f"chrome={merge_stats.get(chrome_label, 0)}, "
+        f"t3={merge_stats.get(t3_label, 0)})",
         flush=True,
     )
 
