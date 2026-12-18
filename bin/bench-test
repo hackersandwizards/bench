@@ -1867,7 +1867,8 @@ if [[ $OSTYPE == linux* ]]; then
   step "Linux maintenance leaves Mac state alone"
   tdir=$(mktemp -d)
   fixture_lib "$tdir/repo"
-  cp "$REPO_ROOT/bin/bench-"{clean,export,update} "$tdir/repo/bin/"
+  cp "$REPO_ROOT/bin/bench-"{clean,export,update} \
+    "$REPO_ROOT/bin/"{_clean_agent_stores,_clean_puppeteer}.py "$tdir/repo/bin/"
   mkdir -p "$tdir/home" "$tdir/stub"
   cat > "$tdir/stub/tool" <<'SH'
 #!/bin/sh
