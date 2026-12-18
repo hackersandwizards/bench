@@ -2477,5 +2477,16 @@ sys_reset; chmod 000 "$sr/var/log/pacman.log"
 assert_eq "an unreadable pacman.log stops the update" "1 unknown:no completed full upgrade in pacman.log" "$(sysu_run)"
 chmod -R u+rwX "$tdir"; rm -rf "$tdir"
 
+step "justfile recipes"
+just_file="$REPO_ROOT/justfile"
+if have just; then
+  assert_ok "just parses the justfile" just --justfile "$just_file" --summary
+fi
+just_scripts=$(grep -oE '\./(linux/)?bin/[A-Za-z0-9_.-]+' "$just_file" | sort -u)
+assert_ok "the justfile wraps at least one script" test -n "$just_scripts"
+while IFS= read -r s; do
+  assert_ok "justfile script exists: $s" test -x "$REPO_ROOT/$s"
+done <<< "$just_scripts"
+
 step "$passed passed, $failed failed"
 (( failed == 0 ))

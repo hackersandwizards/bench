@@ -1,0 +1,33 @@
+# Commands
+
+Every command in `bin/` and `linux/bin/`, and what it does on each system. Flags: each command's `--help`. The [justfile](../justfile) wraps the common ones; `just` lists them.
+
+## Both systems
+
+- `bench-doctor`: verify the machine setup and see the sign-in command for any missing login. On macOS it checks the client Brewfile and desktop settings. On Linux it also checks T3 maintenance tasks and SSH for GitHub or GitLab remotes under `~/dev`.
+- `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow. On Linux it leaves system upgrades to the package manager.
+- `bench-export` is read-only. On macOS it lists installed Homebrew leaves and casks outside the client Brewfile. On Linux it prints the package, mise and Bun inventories.
+- `bench-clean` (`cleanup`) prunes stale Claude and Codex project entries and Claude file-watcher probes older than one day. Use `bench-clean --agent-stores-only` to run just that sweep and add `--dry-run` to preview counts. The rest of the sweep depends on the system, below.
+- `bench-clean --puppeteer-only` sweeps only the shared Chrome for Testing cache: idle archives older than one day and unpinned builds untouched for seven days. It checks installed Puppeteer revisions in `~/dev` (except `_archive`), `~/opt` and global Bun installs, keeps the newest complete build per browser and platform, and needs an all-user `lsof` scan (non-interactive sudo unless root). Add `--dry-run` to list the candidates.
+- `bench-paths <old> [<new>]`: before moving a folder, list every reference to it; `--apply` after the move. The stores it covers: [path-stores.md](path-stores.md).
+- `bench-migrate`: copy checkouts, settings, sign-ins and cookies to another machine. [Move or clone](migrate.md).
+- `calcopy <ops.json>` corrects iCloud events over CalDAV (Python 3.11+). Export `ICLOUD_CALDAV_USER` and `ICLOUD_CALDAV_PASSWORD` (an app-specific password) in `secrets.zsh`. Run `calcopy ask` for setup help or `calcopy status` to list calendars. Family is excluded.
+- `bench-browser-profile`: create an ephemeral `0700` Chromium `--user-data-dir` (`dir`), a `0600` Playwright `storageState` JSON (`storage-state [--domain ...]`), or run a command with both exported and auto-cleaned on exit (`run -- <cmd>`), seeded from T3's server-browser cookies.
+- `bench-chrome-mcp.mjs`: the Chrome DevTools MCP launcher the repository's MCP configs start; cookie seeding is described in [linux.md](linux.md#chrome-and-the-remote-browser).
+- `bench-test`: the repository's tests (`just test`).
+- `ZSH_PROFILE=1 zsh -i -c exit`: profile shell startup.
+
+In a terminal, `bench-update` and `bench-clean` show each step's result and duration, the tail of failed tool output, and the cleanup reports. They print the path to the full step log at the end, one file per command in `.bench-logs/` that its next run overwrites. With redirected stdout, tool output streams as it runs. Set `BENCH_OUTPUT=stream` or `BENCH_OUTPUT=quiet` to choose the mode explicitly. Use stream mode if an installer writes its prompt to stdout or stderr.
+
+## macOS
+
+- `bench-clean` also clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.
+- `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.
+- `transcribe <file>` writes a transcript and subtitles using T3 Code's Parakeet Ultra model. [Transcription guide](transcription.md).
+- `safari-favorites`: export or merge the Safari favorites bar.
+
+## Linux
+
+- `bench-clean` also clears package, mise and Docker builder caches and sweeps owned Playwright, Pi and Node temp entries older than seven days only when neither the entry nor its contents are recent or open. It also sweeps finished Claude temp entries under `~/.cache/claude-code-tmp` (or `CLAUDE_CODE_TMPDIR` or `XDG_CACHE_HOME`) only after seven days without changes. Both temp sweeps need non-interactive sudo for an all-user open-file scan. The Claude sweep also stops if a running Claude process has no matching session record. Use `bench-clean --dry-run` to preview the savings.
+- `bench-system-update check-boot` verifies Limine's default kernel and boot images without updating packages or changing restart state. The daily schedule runs the full update: [linux.md](linux.md#maintenance-schedules).
+- `bench-install-chrome`, `bench-install-strata` and `bench-remote-browser`: [linux.md](linux.md).

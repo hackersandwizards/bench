@@ -1,0 +1,94 @@
+# Linux workstations and servers
+
+Bench sets up each Arch or CachyOS host the same way: development toolchains, Docker, the agent runtime and, where enabled, T3 as a background service with its own maintenance schedules. Clone the repository as in the [quick start](../README.md#quick-start), then follow this page top to bottom.
+
+## Install the tools
+
+Run as your regular user, supplying your Git identity:
+
+```bash
+./install.sh --git-name "$GIT_AUTHOR_NAME" --git-email "$GIT_AUTHOR_EMAIL"
+```
+
+Set those variables first, or omit the arguments if `~/.gitconfig.local` already has `user.name` and `user.email`.
+
+The tools step needs passwordless `sudo` only for `pacman`. If a package is missing, it runs a full system upgrade with the install to avoid a partial Arch upgrade. It links the shared dotfiles and Linux overlay, installs mise tools and the five shared Bun globals from [buns.txt](buns.txt), and uses the official [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity CLI](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli), [T3 Code](https://t3.codes/docs/install) and [Qonto](https://install.qonto.com/cli) installers. It adds PATH entries to `~/.profile` and `~/.zshenv` and sources bench from `~/.zshrc`.
+
+If no standard SSH identity exists, it makes an Ed25519 key with no passphrase. It registers the public key for each already signed-in `gh` and `glab` account, skipping keys already registered. Re-run after signing in to register any skipped key. Each host keeps its own key: [bench-migrate](migrate.md) copies none.
+
+## Per-host settings: `.bench-linux`
+
+Copy `.bench-linux.example` to `.bench-linux` (ignored by Git) and set only what the host needs. Leave unused settings as shown. Turning a switch off skips it; it doesn't undo an earlier run.
+
+| Key | Effect |
+| --- | --- |
+| `system` | `true` applies the system policy below; requires full non-interactive sudo |
+| `router` | IPv4 address whose IGMP queries are dropped; required with `system` |
+| `no_sleep` | blocks suspend |
+| `headless` | boots without a desktop |
+| `wifi_interface` | an existing interface; disables Wi-Fi power saving across NetworkManager |
+| `zram_max_mib` | caps zram, which defaults to half of RAM, in MiB |
+| `limine_entry` | an existing Limine boot entry number |
+| `local_llm` | `"strata"` installs [Strata](#local-inference-on-amd-rx-9070-xt) |
+| `t3_account`, `lan` | verified T3 email and private IPv4 subnet in CIDR notation; both enable [services](#t3-service) |
+| `hub` | URL of your trusted [agent configuration repository](#agent-configuration-hub) |
+
+### System policy
+
+Test SSH key login on port 22 first. `system: true` keeps sudo passwordless for your user. It disables root SSH login, requires public keys, and limits TCP port 22 to the configured RFC1918 `lan` and Tailscale peers on `tailscale0`. Apply from the console or a tested LAN or Tailscale IPv4 SSH session. Before tightening UFW, the installer refuses SSH clients outside the configured LAN and Tailscale's IPv4 range. It adds the scoped rules before removing the old unrestricted SSH rule. It also drops IGMP queries from `router`, sets zsh as your shell and configures logging, limits, disk checks and monitoring.
+
+### T3 service
+
+To enable services, set both `t3_account` and `lan`. Apply T3 service changes from a shell outside T3. This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. It writes `~/.t3/service.env` from [service.env.example](../linux/service.env.example). The private IPv4 LAN gets TCP port 3773; ufw rejects IPv6 on that port so clients can fall back to IPv4 without waiting on a dropped connection. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
+
+### Agent configuration hub
+
+After signing in to Git, set `hub`. The installer clones it into `~/.claude`, installs its locked Bun dependencies and Git hooks, then runs its `scripts/sync-agent-config.sh`. That script can commit and push changes. Run with agents idle. The installer grants project trust to bench, the configured hub, and checkouts under `~/dev` and `~/opt` whose Git `origin` belongs to `github.com/hackersandwizards`. Other checkouts need manual trust; the installer does not revoke existing trust. Run `./install.sh` again after copying repositories.
+
+## Maintenance schedules
+
+The installer checks the T3 tasks `update-bench-daily` and `cleanup-bench-weekly`. If either is missing, it starts a setup thread in the running T3 environment. This needs an authenticated pi provider and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched.
+
+`update-bench-daily` runs the [update-bench skill](../.claude/skills/update-bench/SKILL.md). It checks Arch news before upgrading packages and restarts the host only when required and no other T3 thread is running. `bench-update` itself leaves system upgrades to the package manager. `bench-system-update check-boot` (`just check-boot`) verifies Limine's default kernel and boot images without updating packages or changing restart state.
+
+## Qonto
+
+On headless Linux, the Qonto CLI stores credentials in cleartext: bench exports `QONTO_CLI_STORE_CLEARTEXT=1` in the shell and writes it into `~/.t3/service.env`. Sign in with `qonto auth login --manual --no-browser --store-cleartext`; `bench-doctor` checks the login.
+
+## Chrome and the remote browser
+
+Bench installs Google Chrome from a pinned [AUR recipe](https://aur.archlinux.org/packages/google-chrome). Use T3's browser first and open Chrome with `google-chrome-stable` if a site needs it. On an existing bench machine, run `linux/bin/bench-install-chrome` to install just Chrome without touching T3. The command keeps newer versions. Update Chrome through the AUR between pin changes.
+
+`bench-chrome-mcp.mjs`, the bench Chrome DevTools MCP launcher, seeds a temporary profile only when both `CHROME_MCP_SEED_COOKIES` (the source database path) and `CHROME_MCP_SEED_DOMAINS` are set. The Linux service template limits seeding to Google, LinkedIn, Fathom and Slack. Other browser launches and E2E tests are unaffected.
+
+On the workstation, run `bench-remote-browser start --background` to open a separate Chrome profile at `about:blank`. The first run downloads and verifies noVNC; it does not start from the installer or touch T3. On the machine where you want to view it, forward the same loopback port over SSH:
+
+```bash
+ssh -N -L 127.0.0.1:6080:127.0.0.1:6080 my-linux-host
+```
+
+Open [the viewer](http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale). It listens on loopback only and has no separate password, so use it only on a trusted workstation. You can paste into the workstation; its clipboard isn't sent back. Use `--profile NAME` and `--port PORT` for another session, forwarding that same port at both ends. `status` returns 0 when running and 1 when stopped. `stop` closes the browser and keeps its profile. Pass the same `--profile` to both commands.
+
+## T3 latency
+
+On an existing IPv4-only T3 host, use `sudo ufw reject from ::/0 to any port 3773 proto tcp comment bench-t3-ipv6` to apply just the IPv6 fix. No T3 restart or SSH change is needed. Check `sudo ufw status numbered` for `3773/tcp (v6) REJECT IN` and the existing IPv4 LAN allow. Retest the `.local` URL from the Mac.
+
+For a stable IPv4 address, reserve one for the workstation in your router (on a Fritz!Box: the device entry under **Home Network → Network**, **Always assign this network device the same IPv4 address**). On the Mac, set `HostName` to that reserved IPv4 address in the workstation's existing `Host` block in `~/.ssh/config.local`. Keep the hostname alias, user and keys unchanged. Test a new SSH connection before closing the current one. This overrides SSH resolution only, not the T3 browser URL.
+
+## Batch jobs: `app-benchbatch.slice`
+
+Run heavy builds and tests in the shared batch slice:
+
+```sh
+systemd-run --user --scope --slice=app-benchbatch.slice -- bun run check
+```
+
+The slice drops CPU weight under contention and caps all wrapped jobs together at 24 logical CPUs' worth of time. It does not change runner settings, cap worker counts or affect unwrapped jobs. Use it for the top-level batch command so its children inherit the limit. To add it on an existing setup without restarting T3, run `stow --dir=linux --target="$HOME" --no-folding --restow home && systemctl --user daemon-reload` from the bench checkout. Once a wrapped job is running, `systemctl --user show app-benchbatch.slice -p CPUWeight -p CPUQuotaPerSecUSec` should show weight 20 and a 24-second CPU budget per second.
+
+## Local inference on AMD RX 9070 XT
+
+On x86_64 Arch or CachyOS, set `"local_llm": "strata"` in `.bench-linux` to install Strata with the regular setup. It is off by default. To install just Strata, run `linux/bin/bench-install-strata` from the checkout as your regular user. The standalone command needs passwordless sudo for the `render` group and system unit. It leaves T3, the firewall and systemd-oomd alone. Open a new login session before using GPU tools from your shell if the installer added you to `render`.
+
+Bench verifies the Control and HIP engine archives from Strata v0.2.34 (both 0.1.84). Run `strata launch` to prepare a model, then stop that foreground or interactive server before starting the system service. Edit `~/.config/strata/service.env` and set `STRATA_PROFILE` to a saved profile name or the absolute path to its run-config JSON. Optional serve flags go in a Bash array, for example `STRATA_EXTRA_ARGS=(--parallel 1)`. The service always binds to `127.0.0.1:8002`.
+
+The installer neither starts nor enables the service. Use `sudo systemctl start strata` and `sudo systemctl stop strata` for benchmarks. After changing profiles, use `sudo systemctl restart strata`. Once ready to run it at boot, use `sudo systemctl enable --now strata`. Check startup with `journalctl -u strata -b`.

@@ -18,7 +18,7 @@ A store may spell the same folder four ways: absolute (`/home/user/opt/x`), `~/o
 
 ## Stores bench-paths rewrites
 
-Measured on 08.11.2026 with three sample paths (`~/dev/hackersandwizards/internal/os`, `~/dev/hackersandwizards/internal/bench`, `~/dev/personal/benedikt.stemmildt.com`) and a sweep for any `~/dev` or `~/opt` path. The sweep covered `~/Library/Application Support`, `~/Library/Preferences`, `~/Library/LaunchAgents`, `~/Library/Containers`, `~/Library/Group Containers`, `~/.config`, `~/.local`, `~/.codex`, `~/.claude`, `~/.claude-swap-backup`, `~/.gemini`, `~/.docker`, `~/.orbstack`, `~/.ssh` and the dotfiles in `~`, binary files included.
+Measured on 08.11.2026 with three sample checkout paths, two under `~/dev/hackersandwizards/internal` and one personal site under `~/dev/personal`, and a sweep for any `~/dev` or `~/opt` path. The sweep covered `~/Library/Application Support`, `~/Library/Preferences`, `~/Library/LaunchAgents`, `~/Library/Containers`, `~/Library/Group Containers`, `~/.config`, `~/.local`, `~/.codex`, `~/.claude`, `~/.claude-swap-backup`, `~/.gemini`, `~/.docker`, `~/.orbstack`, `~/.ssh` and the dotfiles in `~`, binary files included.
 
 | Store | Format, spelling | App to quit first | Method |
 |---|---|---|---|

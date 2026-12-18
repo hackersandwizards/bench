@@ -20,28 +20,35 @@ starship.toml         # Starship prompt config
 ripgreprc             # rg defaults, wired via RIPGREP_CONFIG_PATH in exports.zsh
 secrets.zsh           # Untracked, gitignored - API keys go here
 install.sh            # Selects macos/install.sh or linux/install.sh by uname
+justfile              # `just` recipes: thin wrappers around bin/ and linux/bin/ (test, lint, doctor, update, clean, ...)
 bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/clean/test
-                      # bench-migrate runs _migrate.py and _cookies.py on the destination
+                      # Python tools are Python 3.11+ standard library only; transcribe is a uv script
+                      # bench-migrate runs _migrate.py and _cookies.py on the destination (macOS or Linux source)
                       # bench-browser-profile seeds ephemeral Chromium profiles and Playwright storageState
+                      # bench-chrome-mcp.mjs launches the Chrome DevTools MCP with an optional cookie seed
                       # _clean_agent_stores.py and test_agent_stores.py cover stale agent project stores
-                      # calcopy corrects iCloud events over CalDAV
+                      # calcopy corrects iCloud events over CalDAV (test_calcopy.py)
+                      # test_migrate_linux.py covers Linux-to-Linux migration
                       # Mac commands: bench-prefs-diff, safari-favorites and transcribe
 macos/                # Client wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
 macos/home/           # Client Stow overlay: Git alias, pi and mise additions (cswap, yt-dlp, temporary mtplx)
 macos.sh, Brewfile    # Root entry points for ./macos.sh and brew bundle
 linux/                # Workstation/server: install.sh sets up tools via pacman, then runs the
-                      # three steps below when .bench-linux exists; packages-arch.txt
+                      # steps below when .bench-linux exists; packages-arch.txt
 linux/system.py       # Opt-in Arch policy from .bench-linux (SSH, ufw, boot, power, logging), run as root
 linux/services.py     # T3 and cswap user services, T3 Connect, LAN rule; writes ~/.t3/service.env from service.env.example
                       # and its runtime settings into ~/.codex/config.toml
 linux/hub.py          # Clones the agent configuration hub into ~/.claude, syncs it, grants checkout trust
-linux/test_install.py # Python tests for the three steps above, run by bench-test
-linux/service.env.example  # T3 runtime and filtered Chrome DevTools cookie settings
+linux/strata.py       # Opt-in Strata CLI and RX 9070 XT engine (local_llm in .bench-linux)
+linux/test_install.py, linux/test_remote_browser.py  # Python tests for the steps above and the remote browser, run by bench-test
+linux/service.env.example  # T3 runtime, Qonto and filtered Chrome DevTools cookie settings
 linux/t3-settings.json, linux/t3-keybindings.json  # Shared T3 preferences applied by services.py
 linux/agy-path.sed    # Drops the vendor installer's redundant PATH entries
 linux/bin/bench-install-chrome # Installs and verifies the native Chrome package
-linux/bin/bench-system-update  # Arch news gate, pacman -Syu and restart decision for update-bench
-.bench-linux.example  # Template for .bench-linux (untracked, per machine); keys in README
+linux/bin/bench-install-strata # Installs just Strata
+linux/bin/bench-remote-browser # Isolated Chrome over a loopback-only noVNC viewer (start, status, stop)
+linux/bin/bench-system-update  # Arch news gate, pacman -Syu and restart decision for update-bench; check-boot
+.bench-linux.example  # Template for .bench-linux (untracked, per machine); keys in docs/linux.md
 .bench-migrate        # Untracked bench-migrate config: target host and tab-separated folder rows
 linux/home/           # Workstation Stow overlay: Git helpers, mise development tools and systemd batch slice
 assets/               # Desktop wallpapers copied from the brand repository; origin and version in assets/SOURCE.txt
@@ -52,8 +59,8 @@ fonts/                # Only fonts with verified redistribution rights (repo is 
 .codex/               # Codex CLI config
 ghostty/              # Ghostty terminal config
 home/                 # Dotfile templates symlinked via Stow; .config/mise/ holds the mise config
-docs/                 # Setup guides, Mac desktop snapshots, fonts and secret key names, shared buns.txt
-                      # repos.txt is the Linux checkout checklist, path-stores.md lists stores for bench-paths
+docs/                 # setup.md (Mac), linux.md, migrate.md, commands.md, path-stores.md, transcription.md, theming.md
+                      # Mac desktop snapshots, fonts and secret key names, shared buns.txt; repos.txt is the Linux checkout checklist
 ```
 
 ## Conventions
@@ -64,6 +71,10 @@ docs/                 # Setup guides, Mac desktop snapshots, fonts and secret ke
 - Keep desktop apps, shell and GNU tools, four on-demand agent providers and `cswap` on macOS. Project checkouts, development toolchains, Docker, the T3 service and maintenance schedules belong on Linux. `bin/bench-test` checks the package lists, Stow links, installer and doctor boundaries and read-only export.
 - After an authorized restow, verify the live links with `bench-doctor`, the loaded files with `mise config ls`, and the Mac CLI with `cd ~ && yt-dlp --version`.
 - Keep Apple Silicon Homebrew paths in `macos/` and Mac snapshots in `docs/` (review). Intel Macs are not supported.
+
+## Checks
+
+`just test` runs `bin/bench-test`, `just lint` runs Ruff and shellcheck on the file lists the Git hooks use. Run both before a push; the pre-push hook repeats the tests and Ruff. A command a person runs is documented in `docs/commands.md`, a new docs page is linked from the README's documentation list.
 
 ## Defaults ownership
 
