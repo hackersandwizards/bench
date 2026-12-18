@@ -12,4 +12,4 @@ if ! command -v ruff >/dev/null; then
   fi
 fi
 git ls-files -z -- '*.py' | xargs -0 "${ruff[@]}" check --
-git grep -Ilz -E '^#!.*[/ ]python([0-9.]+)?( |$)' -- ':!*.py' | xargs -0 "${ruff[@]}" check --
+git grep -Ilz -E '^#!.*[/ ](python([0-9.]+)?( |$)|uv run .*--script( |$))' -- ':!*.py' | xargs -0 "${ruff[@]}" check --

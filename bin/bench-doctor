@@ -38,33 +38,63 @@ check_runtime_caches() {
     target=$file
     [[ "$file" == "$codex" ]] && target+=" [shell_environment_policy.set]"
     if ! [[ -f "$file" ]] || ! missing=$(
-      if [[ "$file" == "$service" ]]; then
-        node - "$file" "${settings[@]}" <<'JS'
-        const { readFileSync } = require("node:fs");
-        const { parseEnv } = require("node:util");
-
-        const [file, ...settings] = process.argv.slice(2);
-        const values = parseEnv(readFileSync(file, "utf8"));
-        for (const setting of settings) {
-          const [key, expected] = setting.split("=");
-          if (values[key] !== expected) console.log(key);
-        }
-JS
-      else
-        python3 -B - "$file" "${settings[@]}" <<'PYTHON'
+      python3 -B - "$file" "$service" "${settings[@]}" 2>/dev/null <<'PYTHON'
+import re
 import sys
 import tomllib
 from pathlib import Path
 
+
+def parse_env(text):
+    # Match Node's parseEnv: no interpolation, last assignment wins, and quoted
+    # values may span lines. Only double quotes expand the literal backslash-n.
+    space = " \t\n"
+    rest = text.replace("\r", "").strip(space)
+    values = {}
+    while rest:
+        if rest[0] in "#\n":
+            rest = rest.partition("\n")[2]
+            continue
+        delimiter = re.search(r"[=\n]", rest)
+        if delimiter is None:
+            break
+        if delimiter[0] == "\n":
+            rest = rest[delimiter.end():].strip(space)
+            continue
+        key = rest[:delimiter.start()].strip(space)
+        rest = rest[delimiter.end():]
+        if not rest or rest.startswith("\n"):
+            values[key] = ""
+            continue
+        rest = rest.strip(space)
+        if not key:
+            continue
+        key = key.removeprefix("export ").strip(space)
+        quote = rest[:1]
+        if quote in ('"', "'", "`"):
+            end = rest.find(quote, 1)
+            if end != -1:
+                value = rest[1:end]
+                values[key] = value.replace(r"\n", "\n") if quote == '"' else value
+                rest = rest[end + 1:].partition("\n")[2]
+                continue
+        value, _, rest = rest.partition("\n")
+        values[key] = value if quote in ('"', "'", "`") else value.partition("#")[0].strip(space)
+        rest = rest.strip(space)
+    return values
+
+
 file = Path(sys.argv[1])
-expected = dict(setting.split("=") for setting in sys.argv[2:])
-values = tomllib.loads(file.read_text(encoding="utf-8"))
-for key in ("shell_environment_policy", "set"):
-    values = values.get(key) if isinstance(values, dict) else None
-values = values if isinstance(values, dict) else {}
+expected = dict(setting.split("=") for setting in sys.argv[3:])
+if sys.argv[1] == sys.argv[2]:
+    values = parse_env(file.read_bytes().decode("utf-8", errors="replace"))
+else:
+    values = tomllib.loads(file.read_text(encoding="utf-8"))
+    for key in ("shell_environment_policy", "set"):
+        values = values.get(key) if isinstance(values, dict) else None
+    values = values if isinstance(values, dict) else {}
 print("\n".join(key for key, value in expected.items() if values.get(key) != value))
 PYTHON
-      fi 2>/dev/null
     ); then
       warn "$target cannot be read or parsed"
     elif [[ -z "$missing" ]]; then

@@ -1,58 +1,52 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env -S uv run --no-project --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["transcribe-cpp==0.5.0"]
+# ///
 
-MODEL="$HOME/.t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf"
-
-usage() {
-  echo "usage: transcribe [-o outdir] file..."
-  echo "  -o outdir  write there instead of next to each input"
-}
-
-out=""
-while getopts o:h opt; do
-  case $opt in
-    o) out=$OPTARG ;;
-    h) usage; exit 0 ;;
-    *) usage >&2; exit 2 ;;
-  esac
-done
-shift $((OPTIND - 1))
-(($#)) || { usage >&2; exit 2; }
-
-if [[ ! -f $MODEL ]]; then
-  echo "transcribe: model missing at $MODEL. Download Parakeet Ultra in T3 Code's speech settings." >&2
-  exit 1
-fi
-
-# Each output is <dir>/<name>, the extension taken off the file name, never off
-# a dotted folder. Checked before the first run, resolved and case-folded as APFS
-# compares names: two inputs writing one output keep only the last.
-outs=() seen=$'\n'
-for f; do
-  [[ -f $f ]] || { echo "transcribe: no such file: $f" >&2; exit 1; }
-  b=$(basename "$f"); o="${out:-$(dirname "$f")}/${b%.*}"
-  d=$(cd "${o%/*}" 2>/dev/null && pwd -P) || d=${o%/*}
-  k=$(printf '%s/%s' "$d" "${o##*/}" | tr '[:upper:]' '[:lower:]')
-  [[ $seen != *$'\n'"$k"$'\n'* ]] || { echo "transcribe: two inputs would write $o.txt" >&2; exit 1; }
-  seen+="$k"$'\n' outs+=("$o")
-done
-
-tmp=""
-trap '[[ -z $tmp ]] || rm -rf "$tmp"' EXIT
-i=0
-for f; do
-  o=${outs[i]}; i=$((i + 1))
-  mkdir -p "${o%/*}"
-  tmp=$(mktemp -d)
-  src="$tmp/audio.wav"
-  ffmpeg -nostdin -loglevel error -y -i "$f" -vn -ac 1 -ar 16000 -c:a pcm_s16le "$src"
-  uv run --no-project --with transcribe-cpp==0.5.0 python - "$MODEL" "$src" "$o" >/dev/null <<'PY'
-from array import array
-from pathlib import Path
+import os
+import subprocess
 import sys
 import wave
+from array import array
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from transcribe_cpp import Model
+USAGE = "usage: transcribe [-o outdir] file...\n  -o outdir  write there instead of next to each input"
+
+
+def parse_args(args):
+    out = ""
+    i = 0
+    while i < len(args) and args[i].startswith("-") and args[i] != "-":
+        options = args[i][1:]
+        i += 1
+        if options == "-":
+            break
+        for index, option in enumerate(options):
+            if option == "h":
+                print(USAGE)
+                raise SystemExit(0)
+            if option == "o":
+                out = options[index + 1:]
+                if out:
+                    break
+                if i < len(args):
+                    out = args[i]
+                    i += 1
+                    break
+                print(f"{sys.argv[0]}: option requires an argument -- o", file=sys.stderr)
+            else:
+                print(f"{sys.argv[0]}: illegal option -- {option}", file=sys.stderr)
+            raise SystemExit(usage_error())
+    if i == len(args):
+        raise SystemExit(usage_error())
+    return out, args[i:]
+
+
+def usage_error():
+    print(USAGE, file=sys.stderr)
+    return 2
 
 
 def word_cues(words):
@@ -76,23 +70,85 @@ def srt_time(ms):
     return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
 
 
-model_path, wav_path, output_base = sys.argv[1:]
-with wave.open(wav_path, "rb") as audio:
-    samples = array("h", audio.readframes(audio.getnframes()))
-pcm = array("f", (sample / 32768 for sample in samples))
-with Model(model_path) as model, model.session() as session:
-    result = session.run(pcm, timestamps="word")
+def transcribe(model_path, wav_path, output_base):
+    from transcribe_cpp import Model
 
-Path(output_base + ".txt").write_text(result.text + "\n", encoding="utf-8")
-with open(output_base + ".srt", "w", encoding="utf-8") as subtitles:
-    end = 0
-    for number, cue in enumerate(word_cues(result.words), 1):
-        start = max(end, cue[0].t0_ms)
-        end = max(start + 1, cue[-1].t1_ms)
-        text = " ".join(word.text.strip() for word in cue)
-        subtitles.write(f"{number}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n\n")
-PY
-  rm -rf "$tmp"
-  tmp=""
-  printf '%s\n' "$o.txt" "$o.srt"
-done
+    with wave.open(wav_path, "rb") as audio:
+        samples = array("h", audio.readframes(audio.getnframes()))
+    pcm = array("f", (sample / 32768 for sample in samples))
+    with Model(model_path) as model, model.session() as session:
+        result = session.run(pcm, timestamps="word")
+
+    Path(output_base + ".txt").write_text(result.text + "\n", encoding="utf-8")
+    with open(output_base + ".srt", "w", encoding="utf-8") as subtitles:
+        end = 0
+        for number, cue in enumerate(word_cues(result.words), 1):
+            start = max(end, cue[0].t0_ms)
+            end = max(start + 1, cue[-1].t1_ms)
+            text = " ".join(word.text.strip() for word in cue)
+            subtitles.write(f"{number}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n\n")
+
+
+def main():
+    out, inputs = parse_args(sys.argv[1:])
+    model = str(Path.home() / ".t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf")
+    if not os.path.isfile(model):
+        print(
+            f"transcribe: model missing at {model}. Download Parakeet Ultra in T3 Code's speech settings.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # Check every output before converting anything. Resolve existing parent directories
+    # and compare names case-insensitively so the last input cannot overwrite another.
+    outputs, seen = [], set()
+    for src in inputs:
+        if not os.path.isfile(src):
+            print(f"transcribe: no such file: {src}", file=sys.stderr)
+            return 1
+        parent = out or os.path.dirname(src).rstrip("\n") or "."
+        name = os.path.basename(src).rstrip("\n")
+        if "." in name:
+            name = name.rsplit(".", 1)[0]
+        output = f"{parent}/{name}"
+        resolved = os.path.realpath(parent) if os.path.isdir(parent) else parent
+        key = f"{resolved}/{name}".lower()
+        if key in seen:
+            print(f"transcribe: two inputs would write {output}.txt", file=sys.stderr)
+            return 1
+        seen.add(key)
+        outputs.append((parent, output))
+
+    # The model's native library can write to stdout. Keep that out of the CLI output.
+    with os.fdopen(os.dup(1), "w") as stdout, open(os.devnull, "wb") as discard:
+        os.dup2(discard.fileno(), 1)
+        for src, (parent, output) in zip(inputs, outputs):
+            os.makedirs(parent, exist_ok=True)
+            with TemporaryDirectory() as tmp:
+                wav = os.path.join(tmp, "audio.wav")
+                result = subprocess.run(
+                    ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", src, "-vn",
+                     "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
+                    stdout=stdout,
+                    check=False,
+                )
+                if result.returncode:
+                    return result.returncode if result.returncode > 0 else 128 - result.returncode
+                transcribe(model, wav, output)
+            print(output + ".txt", output + ".srt", sep="\n", file=stdout, flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except OSError as exc:
+        print(f"transcribe: {exc}", file=sys.stderr)
+        if exc.filename == "ffmpeg":
+            if isinstance(exc, FileNotFoundError):
+                sys.exit(127)
+            if isinstance(exc, PermissionError):
+                sys.exit(126)
+        sys.exit(1)

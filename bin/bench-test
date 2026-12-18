@@ -846,12 +846,18 @@ step "Client pre-push without global Ruff"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/bin"
 printf '#!/bin/sh\nexit 0\n' > "$tdir/bin/bench-test"
-printf '#!/bin/sh\nprintf "source.py\\\\0"\n' > "$tdir/bin/git"
 printf '#!/bin/sh\necho "$*"\n' > "$tdir/bin/uvx"
-chmod +x "$tdir/bin/"{bench-test,git,uvx}
+chmod +x "$tdir/bin/"{bench-test,uvx}
 ln -s "$(command -v xargs)" "$tdir/bin/xargs"
+ln -s "$(command -v git)" "$tdir/bin/git"
+touch "$tdir/source.py"
+printf '#!/usr/bin/env python3\n' > "$tdir/extensionless"
+cp "$REPO_ROOT/bin/transcribe" "$tdir/transcribe"
+git -C "$tdir" init -q
+git -C "$tdir" add -- source.py extensionless transcribe
 out=$(cd "$tdir" && PATH="$tdir/bin" /bin/bash -c 'OSTYPE=darwin; . "$0"' "$REPO_ROOT/.githooks/pre-push" 2>&1)
-assert_eq "uvx runs both Ruff checks on the client" 2 "$(grep -c '^ruff check -- source.py$' <<<"$out")"
+assert_eq "uvx lints .py files and extensionless Python/uv scripts on the client" \
+  $'ruff check -- source.py\nruff check -- extensionless transcribe' "$out"
 rm -rf "$tdir"
 
 step "install.sh istep self-count"
@@ -996,13 +1002,62 @@ step "transcribe"
 # A fake HOME isolates the model check. Neither stub needs audio or the network.
 tdir=$(mktemp -d)
 model="$tdir/home/.t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf"
-mkdir -p "$tdir/bin" "${model%/*}" "$tdir/out"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\n' "$tdir" > "$tdir/bin/uv"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ffmpeg-args"\n' "$tdir" > "$tdir/bin/ffmpeg"
-printf '#!/bin/sh\nmkdir "%s/wav" && printf "%%s\\n" "%s/wav"\n' "$tdir" "$tdir" > "$tdir/bin/mktemp"
-chmod +x "$tdir/bin/uv" "$tdir/bin/ffmpeg" "$tdir/bin/mktemp"
+mkdir -p "$tdir/bin" "${model%/*}" "$tdir/out" "$tdir/tmp"
+cat > "$tdir/bin/uv" <<'SH'
+#!/bin/sh
+[ "$1 $2 $3" = "run --no-project --script" ] || exit 99
+shift 3
+exec python3 -B "$@"
+SH
+cat > "$tdir/bin/ffmpeg" <<'SH'
+#!/bin/sh
+printf '%s\n' "$@" > "$TRANSCRIBE_FIXTURE/ffmpeg-args"
+for dest do :; done
+cp "$TRANSCRIBE_FIXTURE/mono.wav" "$dest"
+SH
+chmod +x "$tdir/bin/uv" "$tdir/bin/ffmpeg"
+python3 -B - "$tdir/mono.wav" <<'PYTHON'
+import sys
+import wave
+
+with wave.open(sys.argv[1], "wb") as wav:
+    wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+    wav.writeframes(b"\x00\x40")
+PYTHON
+cat > "$tdir/transcribe_cpp.py" <<'PYTHON'
+import os
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+
+
+class Model:
+    def __init__(self, path):
+        assert Path(path) == Path.home() / ".t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf"
+        assert Path(path).is_file()
+        os.write(1, b"native model output\n")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def session(self):
+        return nullcontext(self)
+
+    def run(self, pcm, *, timestamps):
+        assert list(pcm) == [0.5] and timestamps == "word"
+        if os.environ.get("TRANSCRIBE_MODEL_FAIL"):
+            raise SystemExit(8)
+        return SimpleNamespace(text="Hello. Again", words=[
+            SimpleNamespace(text="Hello.", t0_ms=0, t1_ms=1500),
+            SimpleNamespace(text="Again", t0_ms=1200, t1_ms=2000),
+        ])
+PYTHON
 fixture_transcribe() {
-  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/transcribe" "$@"
+  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" PYTHONPATH="$tdir" TMPDIR="$tdir/tmp" \
+    TRANSCRIBE_FIXTURE="$tdir" "$REPO_ROOT/bin/transcribe" "$@"
 }
 : > "$tdir/talk.wav"
 out=$(fixture_transcribe "$tdir/talk.wav" 2>&1)
@@ -1010,27 +1065,41 @@ assert_eq "exits 1 without the T3 model" 1 "$?"
 assert_eq "tells the reader to download Parakeet Ultra in T3 Code" \
   "transcribe: model missing at $model. Download Parakeet Ultra in T3 Code's speech settings." "$out"
 : > "$model"
-assert_ok "runs once the model file exists" fixture_transcribe -o "$tdir/out" "$tdir/talk.wav"
-assert_eq "passes the pinned runtime, exact T3 model path, converted WAV and output base" \
-  "$(printf '%s\n' run --no-project --with transcribe-cpp==0.5.0 python - "$model" "$tdir/wav/audio.wav" "$tdir/out/talk")" \
-  "$(cat "$tdir/args" 2>/dev/null)"
+assert_ok "runs the standalone script once the model file exists" fixture_transcribe -o "$tdir/out" "$tdir/talk.wav"
+assert_ok "inline script metadata pins transcribe-cpp 0.5.0" \
+  grep -Fxq '# dependencies = ["transcribe-cpp==0.5.0"]' "$REPO_ROOT/bin/transcribe"
 assert_eq "converts WAV inputs to 16 kHz mono PCM" \
-  "$(printf '%s\n' -nostdin -loglevel error -y -i "$tdir/talk.wav" -vn -ac 1 -ar 16000 -c:a pcm_s16le "$tdir/wav/audio.wav")" \
-  "$(cat "$tdir/ffmpeg-args" 2>/dev/null)"
-assert_eq "prints the text and SRT paths" "$tdir/out/talk.txt"$'\n'"$tdir/out/talk.srt" \
+  "$(printf '%s\n' -nostdin -loglevel error -y -i "$tdir/talk.wav" -vn -ac 1 -ar 16000 -c:a pcm_s16le)" \
+  "$(sed '$d' "$tdir/ffmpeg-args")"
+wav=$(tail -1 "$tdir/ffmpeg-args")
+assert_ok "converted WAV uses a private temp directory" test "${wav%/*/*}" -ef "$tdir/tmp"
+assert_eq "writes transcript text" "Hello. Again" "$(cat "$tdir/out/talk.txt" 2>/dev/null)"
+assert_eq "writes non-overlapping subtitles" \
+  $'1\n00:00:00,000 --> 00:00:01,500\nHello.\n\n2\n00:00:01,500 --> 00:00:02,000\nAgain' \
+  "$(cat "$tdir/out/talk.srt" 2>/dev/null)"
+assert_eq "prints only the text and SRT paths, not native model output" "$tdir/out/talk.txt"$'\n'"$tdir/out/talk.srt" \
   "$(fixture_transcribe -o "$tdir/out" "$tdir/talk.wav" 2>/dev/null)"
 assert_eq "rejects the retired language option with usage status" 2 \
   "$(fixture_transcribe -l de "$tdir/talk.wav" >/dev/null 2>&1; echo "$?")"
 mkdir -p "$tdir/rec.2026" "$tdir/a" "$tdir/b"; : > "$tdir/rec.2026/talk"; : > "$tdir/a/talk.wav"; : > "$tdir/b/talk.wav"
 fixture_transcribe "$tdir/rec.2026/talk" >/dev/null 2>&1
-assert_ok "names the output after the file, not a dotted folder" grep -qxF "$tdir/rec.2026/talk" "$tdir/args"
-rm -f "$tdir/args"
+assert_ok "names the output after the file, not a dotted folder" test -f "$tdir/rec.2026/talk.txt"
+rm -f "$tdir/ffmpeg-args"
 assert_fail "refuses two inputs that would write one output" \
   fixture_transcribe -o "$tdir/out" "$tdir/a/talk.wav" "$tdir/b/talk.wav"
-assert_fail "before transcribing either" test -e "$tdir/args"
+assert_fail "before converting either" test -e "$tdir/ffmpeg-args"
 : > "$tdir/a/TALK.mp3"
 assert_fail "and two that differ only in spelling or case" \
   fixture_transcribe "$tdir/a/talk.wav" "$tdir/b/../a/TALK.mp3"
+assert_eq "preserves help output" \
+  $'usage: transcribe [-o outdir] file...\n  -o outdir  write there instead of next to each input' \
+  "$(fixture_transcribe -h)"
+assert_eq "propagates runner failure after conversion and cleans up" $'8\ndone' \
+  "$(TRANSCRIBE_MODEL_FAIL=1 fixture_transcribe "$tdir/talk.wav" >/dev/null 2>&1; \
+    echo "$?"; command ls "$tdir/tmp"; printf '%s\n' 'done')"
+printf '#!/bin/sh\nexit 7\n' > "$tdir/bin/ffmpeg"
+assert_eq "propagates ffmpeg failure" 7 "$(fixture_transcribe "$tdir/talk.wav" >/dev/null 2>&1; echo "$?")"
+assert_eq "no temp directory left when ffmpeg fails" "" "$(command ls "$tdir/tmp")"
 unset -f fixture_transcribe
 rm -rf "$tdir"
 
@@ -1647,9 +1716,11 @@ fi
 step "bench-doctor checks cache variables without printing config contents"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/.t3" "$tdir/.codex"
-node_dir=$(dirname "$(node -p 'process.execPath')")
+mkdir "$tdir/bin"
+printf '#!/bin/sh\nexit 99\n' > "$tdir/bin/node"
+chmod +x "$tdir/bin/node"
 doctor_caches() {
-  HOME="$tdir" PATH="$node_dir:$PATH" bash -c "OSTYPE=linux; . '$REPO_ROOT/bin/_lib.sh'
+  HOME="$tdir" PATH="$tdir/bin:$PATH" bash -c "OSTYPE=linux; . '$REPO_ROOT/bin/_lib.sh'
     $(sed -n '/^check_runtime_caches()/,/^}/p' "$REPO_ROOT/bin/bench-doctor")
     check_runtime_caches" 2>&1
 }
@@ -1659,10 +1730,11 @@ config="$tdir/.codex/config.toml"
 printf '%s\n' 'export NODE_DISABLE_COMPILE_CACHE='"'1'" 'BUN_RUNTIME_TRANSPILER_CACHE_PATH="0"' > "$service"
 printf '%s\n' 'shell_environment_policy.set = { NODE_DISABLE_COMPILE_CACHE = "1", BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0" }' > "$config"
 out=$(doctor_caches)
-assert_eq "quoted T3 values and inline TOML both pass" 2 "$(grep -c '✓.*sets both runtime cache variables' <<<"$out")"
-printf '%s\n' 'NODE_DISABLE_COMPILE_CACHE = 1 # comment' 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0' > "$service"
+assert_eq "quoted T3 values and inline TOML both pass without Node" 2 "$(grep -c '✓.*sets both runtime cache variables' <<<"$out")"
+printf '%s\r\n' '' '# comment containing = and a quote "' 'malformed line' \
+  'NODE_DISABLE_COMPILE_CACHE = 1 # comment' "BUN_RUNTIME_TRANSPILER_CACHE_PATH=\`0\`" > "$service"
 out=$(doctor_caches)
-assert_ok "T3 accepts a cache setting with spaces and an inline comment" \
+assert_ok "T3 accepts CRLF, blank and malformed lines, comments and backticks" \
   grep -q '✓.*/service.env sets both runtime cache variables' <<<"$out"
 printf '%s\n' 'UNRELATED="line one' 'NODE_DISABLE_COMPILE_CACHE=1' 'BUN_RUNTIME_TRANSPILER_CACHE_PATH=0' '"' > "$service"
 out=$(doctor_caches)
@@ -1903,37 +1975,6 @@ assert_fail "fails a zsh script named .sh on a syntax error" \
   bash -c "cd '$tdir' && .githooks/pre-commit >/dev/null 2>&1"
 rm -rf "$tdir"
 
-step "transcribe cleans up after a failure"
-tdir=$(mktemp -d)
-model="$tdir/home/.t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf"
-mkdir -p "$tdir/bin" "${model%/*}" "$tdir/tmp"
-# macOS mktemp -d ignores TMPDIR without a template, so a shim pins the location.
-printf '#!/bin/sh\nexec /usr/bin/mktemp -d "%s/tmp/t.XXXXXX"\n' "$tdir" > "$tdir/bin/mktemp"
-printf '#!/bin/sh\nexit 7\n' > "$tdir/bin/ffmpeg"
-chmod +x "$tdir/bin/mktemp" "$tdir/bin/ffmpeg"
-: > "$model"; : > "$tdir/talk.mp4"
-fixture_transcribe_status() {
-  env HOME="$tdir/home" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/transcribe" "$tdir/talk.mp4" >/dev/null 2>&1
-  echo "$?"
-}
-assert_eq "propagates ffmpeg failure" 7 "$(fixture_transcribe_status)"
-assert_eq "no temp directory left when ffmpeg fails" "" "$(command ls "$tdir/tmp")"
-cat > "$tdir/bin/ffmpeg" <<'SH'
-#!/bin/sh
-for dest do :; done
-: > "$dest"
-SH
-cat > "$tdir/bin/uv" <<'SH'
-#!/bin/sh
-[ -f "$7" ] || exit 1
-exit 8
-SH
-chmod +x "$tdir/bin/uv"
-assert_eq "propagates runner failure after conversion and cleans up" $'8\ndone' \
-  "$(fixture_transcribe_status; command ls "$tdir/tmp"; printf '%s\n' 'done')"
-unset -f fixture_transcribe_status
-rm -rf "$tdir"
-
 step "init.zsh caches"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/bin" "$tdir/home/.cache/zsh"
@@ -2139,12 +2180,42 @@ assert_eq "the README names the Brewfile App Store app" \
   "$(sed -n 's/^.*App Store to install \(.*\) with .*\.$/\1/p' "$REPO_ROOT/README.md")"
 
 step "chrome-devtools launcher hands the server only a build in the cache"
+# The launcher is on bench's PATH, including for services and plugin checkouts elsewhere.
+mcp_config_ok() {
+  python3 -B - "$REPO_ROOT/$1" <<'PYTHON'
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+path = Path(sys.argv[1])
+if path.suffix == ".toml":
+    config = tomllib.loads(path.read_text())["mcp_servers"]["chrome-devtools"]
+else:
+    config = json.loads(path.read_text())["mcpServers"]["chrome-devtools"]
+command = "bench-chrome-mcp.mjs"
+args = ["chrome-devtools-mcp@latest", "--headless", "--isolated", "--viewport=1920x1080",
+        "--no-performance-crux", "--no-usage-statistics"]
+if path.name == "mcp_config.json":
+    assert config["cwd"] == "${PLUGIN_ROOT}"
+    args = ["-c", 'cd "$(git rev-parse --show-toplevel)" && exec "$@"', "sh", command, *args]
+    command = "sh"
+assert (config["command"], config["args"]) == (command, args)
+assert config["env"] == {
+    "NODE_DISABLE_COMPILE_CACHE": "1", "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
+}
+PYTHON
+}
+for config in .mcp.json .pi/mcp.json .agents/plugins/repo/mcp_config.json .codex/config.toml; do
+  assert_ok "$config resolves the shared Chrome MCP launcher" mcp_config_ok "$config"
+done
+assert_ok "Chrome MCP launcher is executable" test -x "$REPO_ROOT/bin/bench-chrome-mcp.mjs"
+
 # Offline: a stub @puppeteer/browsers installs a fake build, a stub `bun x` target prints the
-# path the launcher passes. The code is .mcp.json's; .codex/config.toml must carry the same.
-code=$(jaq -r '.mcpServers["chrome-devtools"].args[2]' "$REPO_ROOT/.mcp.json")
-assert_ok "Codex runs the same launcher" grep -qF "$code" "$REPO_ROOT/.codex/config.toml"
+# path the launcher passes. Copy the executable beside the fake dependency, not into the cwd.
 tdir=$(mktemp -d)
-mkdir -p "$tdir/node_modules/@puppeteer/browsers" "$tdir/node_modules/.bin"
+mkdir -p "$tdir/bin" "$tdir/work/node_modules/.bin" "$tdir/node_modules/@puppeteer/browsers"
+cp "$REPO_ROOT/bin/bench-chrome-mcp.mjs" "$tdir/bin/"
 printf '{"name":"@puppeteer/browsers","main":"index.js"}' > "$tdir/node_modules/@puppeteer/browsers/package.json"
 cat > "$tdir/node_modules/@puppeteer/browsers/index.js" <<'JS'
 const { mkdirSync, writeFileSync } = require("node:fs");
@@ -2159,8 +2230,12 @@ exports.install = async ({ buildId, cacheDir }) => {
   return { buildId, executablePath: join(dir, "chrome") };
 };
 JS
-printf '#!/bin/sh\necho "$@"\n' > "$tdir/node_modules/.bin/argecho"; chmod +x "$tdir/node_modules/.bin/argecho"
-launch() { (cd "$tdir" && env -u CHROME_MCP_SEED_COOKIES PUPPETEER_CACHE_DIR="$tdir/cache" bun -e "$code" argecho 2>/dev/null); }
+printf '#!/bin/sh\necho "$@"\n' > "$tdir/work/node_modules/.bin/argecho"
+chmod +x "$tdir/work/node_modules/.bin/argecho"
+launch() {
+  (cd "$tdir/work" && env -u CHROME_MCP_SEED_COOKIES PATH="$tdir/bin:$PATH" \
+    PUPPETEER_CACHE_DIR="$tdir/cache" bench-chrome-mcp.mjs argecho 2>/dev/null)
+}
 build="$tdir/cache/chrome/mac_arm-99.0.0.0/chrome-mac-arm64/chrome"
 
 # Another install's archive beside the build: wait for that build, then take it from the cache.
@@ -2170,7 +2245,6 @@ assert_eq "an unpack under way: the build it unpacked" "--executablePath $build"
 wait
 
 # Verify the launcher passes the allowlist and removes its private profile on exit.
-mkdir "$tdir/bin"
 cat > "$tdir/bin/bench-browser-profile" <<'SH'
 #!/bin/sh
 [ "$#" -eq 5 ] && [ "$1" = dir ] && [ "$2" = --source ] &&
@@ -2179,16 +2253,16 @@ mkdir "$PUPPETEER_CACHE_DIR/seeded-profile"
 echo "$PUPPETEER_CACHE_DIR/seeded-profile"
 SH
 chmod +x "$tdir/bin/bench-browser-profile"
-seed_out=$(cd "$tdir" && PATH="$tdir/bin:$PATH" PUPPETEER_CACHE_DIR="$tdir/cache" \
+seed_out=$(cd "$tdir/work" && PATH="$tdir/bin:$PATH" PUPPETEER_CACHE_DIR="$tdir/cache" \
   CHROME_MCP_SEED_COOKIES=fixture.sqlite CHROME_MCP_SEED_DOMAINS=shared.example \
-  bun -e "$code" argecho --isolated 2>/dev/null)
+  bench-chrome-mcp.mjs argecho --isolated 2>/dev/null)
 assert_eq "chrome MCP uses a filtered private profile in place of its empty isolated profile" \
   "--executablePath $build --userDataDir $tdir/cache/seeded-profile --chromeArg=--password-store=basic --chromeArg=--use-mock-keychain / cleaned" \
   "$seed_out / $([[ ! -e $tdir/cache/seeded-profile ]] && echo cleaned)"
 
 # A build that cannot be moved in: fail, as scaffolding's place() does, never the private copy.
 rm -rf "$tdir/cache"; mkdir -p "$tdir/cache/chrome"; chmod 555 "$tdir/cache/chrome"
-assert_eq "a failed move: no path" "" "$(launch)"
+assert_eq "a failed move: nonzero exit and no path" "1:" "$(out=$(launch); printf '%s:%s' "$?" "$out")"
 assert_eq "and no private install folder left" "" "$(find "$tdir/cache" -maxdepth 1 -name '.install-*')"
 chmod 755 "$tdir/cache/chrome"; rm -rf "$tdir"
 
