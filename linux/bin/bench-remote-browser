@@ -29,13 +29,23 @@ NOVNC_SHA256 = "b1003a11b6e6e8d8f7f5e5586daae7f8ca651d8aee0aa155ff9ac841c48f52c6
 LOOPBACK = "127.0.0.1"
 VIEWER = "/vnc.html?autoconnect=1&resize=scale"
 PROGRAMS = ("xauth", "Xvnc", "xprop", "openbox", "google-chrome-stable", "websockify")
+LINUX_CHILD = """\
+import ctypes, os, signal, sys
+if ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM, 0, 0, 0):  # PR_SET_PDEATHSIG
+    errno = ctypes.get_errno()
+    raise OSError(errno, os.strerror(errno))
+if os.getppid() != int(sys.argv[1]):
+    sys.exit(1)  # The supervisor died before prctl armed the signal.
+os.execv(sys.argv[2], sys.argv[2:])
+"""
 
 
-def private_dir(path):
+def private_dir(path, *, create=True):
     path = path.expanduser().absolute()
     if path.resolve() != path:
         raise ValueError(f"expected a physical directory: {path}")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.stat()
     if (
         not stat.S_ISDIR(info.st_mode)
@@ -235,8 +245,11 @@ def supervise(args, tools, root, profile, assets, state_path, notify):
         nonlocal stopping
         stopping = True
 
-    signal.signal(signal.SIGTERM, stop_signal)
-    signal.signal(signal.SIGINT, stop_signal)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, stop_signal)
+
+    # The trampoline arms the signal without preexec_fn, then keeps the same PID and process group across exec.
+    launcher = [sys.executable, "-I", "-c", LINUX_CHILD, str(os.getpid())] if sys.platform.startswith("linux") else []
 
     def check_children():
         for name, proc in children.items():
@@ -277,7 +290,7 @@ def supervise(args, tools, root, profile, assets, state_path, notify):
 
         def spawn(name, *argv):
             children[name] = sp.Popen(
-                [tools[name], *argv],
+                [*launcher, tools[name], *argv],
                 env=env,
                 stdin=sp.DEVNULL,
                 stdout=log,
@@ -476,7 +489,8 @@ def manage(args, root, profile_lock):
         return 0
 
     if acquired:
-        state_path.unlink(missing_ok=True)
+        if args.action == "stop":
+            state_path.unlink(missing_ok=True)
         print(f"stopped: {args.profile}")
         return int(args.action == "status")
     if not state_path.exists():
@@ -505,8 +519,16 @@ def main():
     os.umask(0o077)
     args = arguments()
     try:
-        root = private_dir(xdg_dir("XDG_STATE_HOME", ".local/state"))
-        with (root / f"{args.profile}.lock").open("a") as profile_lock:
+        status = args.action == "status"
+        try:
+            root = private_dir(xdg_dir("XDG_STATE_HOME", ".local/state"), create=not status)
+            profile_lock = (root / f"{args.profile}.lock").open("r" if status else "a")
+        except FileNotFoundError:
+            if not status:
+                raise
+            print(f"stopped: {args.profile}")
+            return 1
+        with profile_lock:
             return manage(args, root, profile_lock)
     except (
         OSError,

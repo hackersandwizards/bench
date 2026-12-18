@@ -7,7 +7,7 @@ Every command in `bin/` and `linux/bin/`, and what it does on each system. Flags
 - `bench-doctor`: verify the machine setup and see the sign-in command for any missing login. On macOS it checks the client Brewfile and desktop settings. On Linux it also checks T3 maintenance tasks and SSH for GitHub or GitLab remotes under `~/dev`.
 - `bench-update` (`ua`) upgrades Homebrew, Antidote, mise tools, global packages and pi extensions. It refreshes both Stow packages before updating mise and skips mise if a conflicting file blocks Stow. On Linux it leaves system upgrades to the package manager.
 - `bench-export` is read-only. On macOS it lists installed Homebrew leaves and casks outside the client Brewfile. On Linux it prints the package, mise and Bun inventories.
-- `bench-clean` (`cleanup`) prunes stale Claude and Codex project entries and Claude file-watcher probes older than one day. Use `bench-clean --agent-stores-only` to run just that sweep and add `--dry-run` to preview counts. The rest of the sweep depends on the system, below.
+- `bench-clean` (`cleanup`) prunes stale Claude and Codex project entries and Claude file-watcher probes older than one day. Use `bench-clean --agent-stores-only` to run just that sweep. A full clean on either OS also sweeps stale Codex images (30 days) and T3 provider logs (14 days). It deletes a Codex session only when the session and all its descendants are older than 30 days. Add `--dry-run` to preview the sweeps without writing a log.
 - `bench-clean --puppeteer-only` sweeps only the shared Chrome for Testing cache: idle archives older than one day and unpinned builds untouched for seven days. It checks installed Puppeteer revisions in `~/dev` (except `_archive`), `~/opt` and global Bun installs, keeps the newest complete build per browser and platform, and needs an all-user `lsof` scan (non-interactive sudo unless root). Add `--dry-run` to list the candidates.
 - `bench-paths <old> [<new>]`: before moving a folder, list every reference to it; `--apply` after the move. The stores it covers: [path-stores.md](path-stores.md).
 - `bench-migrate`: copy checkouts, settings, sign-ins and cookies to another machine. [Move or clone](migrate.md).
@@ -21,7 +21,7 @@ In a terminal, `bench-update` and `bench-clean` show each step's result and dura
 
 ## macOS
 
-- `bench-clean` also clears caches and `.DS_Store` files. It sweeps finished Claude temp entries, per-run leftovers in `$TMPDIR`, Codex images older than 30 days and T3 provider logs older than 14. It deletes a Codex session only when the session and all its descendants are older than 30 days. `--dry-run` previews those sweeps and writes no log.
+- `bench-clean` also clears caches and `.DS_Store` files. It sweeps finished Claude temp entries and per-run leftovers in `$TMPDIR`, including Playwright transform caches older than two days when neither the entry nor its contents are recent or open.
 - `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.
 - `transcribe <file>` writes a transcript and subtitles using T3 Code's Parakeet Ultra model. [Transcription guide](transcription.md).
 - `safari-favorites`: export or merge the Safari favorites bar.

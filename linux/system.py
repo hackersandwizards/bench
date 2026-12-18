@@ -59,6 +59,7 @@ def limine(menu, entry):
 
 SSH = "etc/ssh/sshd_config.d/20-publickey-only.conf"
 RTW89 = "etc/modprobe.d/rtw89.conf"
+COREDUMP = "etc/systemd/coredump.conf.d/bench.conf"
 ESPS = "(/boot|/efi|/boot/efi)"
 BOOT_CONFIG = f"{ESPS}/limine[.]conf"
 BOOT_OVERRIDE = f"{ESPS}/(EFI/limine|boot/limine|boot|limine)/limine[.]conf"
@@ -82,6 +83,7 @@ def files(settings, user, read, *, sysfs=Path("/sys")):
     result = {
         f"etc/sudoers.d/99-{user}-nopasswd": f"{user} ALL=(ALL:ALL) NOPASSWD: ALL\n" + boot_sudoers(user),
         f"{etc}/journald.conf.d/90-size.conf": "[Journal]\nSystemMaxUse=1G\n",
+        COREDUMP: "[Coredump]\nMaxUse=64M\nExternalSizeMax=64M\n",
         f"{etc}/system.conf.d/90-timeout.conf": timeout,
         f"{etc}/user.conf.d/90-timeout.conf": timeout
         + "DefaultLimitNOFILE=65536:1048576\n",
@@ -334,7 +336,14 @@ def main(root=Path("/")):
         if online and name == SSH:
             written = install_ssh(path, content)
         else:
-            written = install(path, content, mode=0o644 if name == RTW89 else None)
+            if name == COREDUMP:
+                directory = path.parent
+                if directory.is_symlink():
+                    sys.exit(f"Refusing to set permissions on symlink {directory}.")
+                directory.mkdir(mode=0o755, parents=True, exist_ok=True)
+                if directory.stat().st_mode & 0o777 != 0o755:
+                    directory.chmod(0o755)
+            written = install(path, content, mode=0o644 if name in (RTW89, COREDUMP) else None)
         if written:
             changed.add(name)
     if pwd.getpwnam(user).pw_shell != "/usr/bin/zsh":

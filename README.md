@@ -13,7 +13,7 @@ Bench turns an Apple Silicon Mac into a thin **client** and one or more Arch or 
 | See what gets installed | [Brewfile](Brewfile), [docs/setup.md](docs/setup.md) |
 | Set up a new Mac | [Quick start](#quick-start) |
 | Set up an Arch or CachyOS host | [Linux](#linux), then [docs/linux.md](docs/linux.md) |
-| Move or clone your checkouts to another machine | [docs/migrate.md](docs/migrate.md) |
+| Move or clone your checkouts to an Arch or CachyOS LAN workstation | [docs/migrate.md](docs/migrate.md) |
 | Keep a machine current or clean | [Common commands](#common-commands) |
 | Read the setup without running it | [docs/setup.md](docs/setup.md), [docs/linux.md](docs/linux.md) |
 
@@ -54,6 +54,7 @@ The installers put `bin/` on `PATH`. `just` in the checkout lists the same tasks
 | Report package drift or inventory | `just export` | `bench-export` |
 | Preview a move to another machine | `just migrate-plan` | `bench-migrate plan` |
 | Verify the Linux boot entry | `just check-boot` | `bench-system-update check-boot` |
+| Manage the isolated Linux browser | `just remote-browser <start\|status\|stop>` | `bench-remote-browser` |
 | Find every reference before moving a folder | | `bench-paths <old> [<new>]` |
 | Transcribe a recording | | `transcribe <file>` |
 | Correct iCloud events | | `calcopy <ops.json>` |
@@ -64,7 +65,7 @@ What each command touches on macOS and Linux: [docs/commands.md](docs/commands.m
 
 - [docs/setup.md](docs/setup.md): macOS client setup, the checklist after the wizard and the desktop snapshots.
 - [docs/linux.md](docs/linux.md): Arch and CachyOS hosts: `.bench-linux`, services, Qonto, the remote browser, T3 latency, the batch slice, local inference and maintenance schedules.
-- [docs/migrate.md](docs/migrate.md): move or clone checkouts, sign-ins and cookies from macOS to Linux or Linux to Linux.
+- [docs/migrate.md](docs/migrate.md): move or clone checkouts, selected settings and sign-ins, and cookies from macOS or Linux to an Arch or CachyOS workstation on the LAN.
 - [docs/commands.md](docs/commands.md): every `bench-*` command and helper, per system.
 - [docs/path-stores.md](docs/path-stores.md): every store that keeps a `~/dev` or `~/opt` path, the list behind `bench-paths`.
 - [docs/transcription.md](docs/transcription.md): `transcribe`, its model and subtitle timing.

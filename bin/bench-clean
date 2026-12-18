@@ -31,6 +31,7 @@ TEMP_SHAPES = (
     if LINUX else [
         ("Chrome for Testing launch folders", r"\Acom\.google\.chrome\.for\.testing\."),
         ("Rust tempfile entries", r"\A\.tmp[A-Za-z0-9]{6}\Z"),
+        ("Playwright transform caches", r"\Aplaywright-transform-cache-"),
         ("mktemp entries", r"\Atmp\."),
         ("Ruby Dir.mktmpdir folders", r"[0-9]{8}-[0-9]+-[a-z0-9]+\Z"),
         ("node fs.mkdtemp entries", r"-[A-Za-z0-9](?=[A-Za-z0-9]{0,4}[A-Z0-9])[A-Za-z0-9]{5}\Z"),
@@ -562,11 +563,14 @@ def sweep_codex(dry=False):
     except ValueError as error:
         warn(f"Codex sessions: {error}, nothing swept")
         return
+    timeout = None if dry or LINUX else shutil.which("gtimeout")
+    if not dry and not timeout:
+        timeout = shutil.which("timeout")
     removed = kb = 0
     if not (base / "sessions").is_dir():
         skip("Codex sessions: no folder yet")
-    elif not dry and not all(shutil.which(command) for command in ("codex", "gtimeout")):
-        warn("Codex sessions: codex or gtimeout missing, no sessions deleted")
+    elif not dry and not (timeout and shutil.which("codex")):
+        warn("Codex sessions: codex or timeout missing, no sessions deleted")
     else:
         for ident, files in groups.items():
             try:
@@ -575,7 +579,7 @@ def sweep_codex(dry=False):
             except OSError:
                 continue
             if not dry:
-                result = sp.run(["gtimeout", "--signal=KILL", "60s", "codex", "delete", "--force", ident],
+                result = sp.run([timeout, "--signal=KILL", "60s", "codex", "delete", "--force", ident],
                                 check=False, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
                                 env={**os.environ, "CODEX_HOME": str(base)})
                 if result.returncode or any(strict_exists(file) for file, _ in files):
@@ -656,6 +660,8 @@ def sweep_t3_logs(dry=False):
 def clean_linux(dry=False):
     OUTPUT.report("Claude Code temp folders", lambda: sweep_cc_tmp(dry))
     OUTPUT.report("Linux temp entries older than 7 days", lambda: sweep_tmpdir(dry))
+    OUTPUT.report("Codex sessions and images", partial(sweep_codex, dry))
+    OUTPUT.report("T3 provider logs", partial(sweep_t3_logs, dry))
     if dry:
         print("Would clear package cache (pacman) and mise cache where installed")
         print("Would clear Docker builder cache if the daemon is reachable")

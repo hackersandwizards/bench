@@ -1,10 +1,10 @@
-# Move or clone to another machine
+# Move or clone to a Linux workstation
 
-`bench-migrate` runs on the machine you move from and copies folders, settings, sign-ins and cookies to an SSH alias from `~/.ssh/config`, here `my-linux-host`. It works from macOS to Linux, and from Linux to Linux for a second workstation or a cloud host. SSH keys stay on each host: bench-migrate copies none, and the [Linux installer](linux.md#install-the-tools) makes and registers the target's own.
+Run `bench-migrate` on your Mac or Linux source. It copies checkouts, selected settings and sign-ins, and cookies to an Arch or CachyOS workstation on your LAN. Use an SSH alias from `~/.ssh/config`, here `my-linux-host`.
 
 ## Steps
 
-1. On the target, clone bench and run `./install.sh` (see [linux.md](linux.md)). Both ends need Python 3 and rsync 3.2.3+ (`brew install rsync` on a Mac).
+1. On a fresh target, have its administrator use `visudo` to grant your regular account passwordless sudo for `pacman` before you run [the Linux installer](linux.md#install-the-tools). Clone bench and run `./install.sh` as that account. Both ends need Python 3 and rsync 3.2.3+ (`brew install rsync` on a Mac).
 2. On the source, preview the copy. `plan` creates missing target folders and copies nothing:
 
    ```bash
@@ -22,7 +22,14 @@
    ```
 
    Drop `--dry-run` to write.
-7. `bench-migrate leftovers` lists local Git work and ignored files that differ from the copy. On the target, run `./install.sh` again so the copied checkouts get project trust.
+7. If the copied bench checkout includes `secrets.zsh`, set it to mode `600` on the source before copying and check the mode on the target. Otherwise create it privately in the target bench checkout and add the needed exports there. Use `chmod 600 secrets.zsh` and never commit the file.
+8. `bench-migrate leftovers` lists local Git work and ignored files that differ from the copy. On the target, run `./install.sh` again so the copied checkouts get project trust.
+
+## What stays on each host
+
+The default copy skips Git-ignored `.bench-linux`, `.bench-migrate` and `.bench-profile` files. Set them up separately on the target.
+
+The migration does not transfer T3 state or maintenance schedules, Qonto, GitHub (`gh`), GitLab (`glab`), pi or Codex logins, or SSH host and user keys. Sign in separately, set up the target's own schedules, and use its own SSH keys. The [Linux installer](linux.md#install-the-tools) can generate and register the target's Git SSH identity.
 
 ## A standing list: `.bench-migrate`
 

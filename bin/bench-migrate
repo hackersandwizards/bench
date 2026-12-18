@@ -42,7 +42,10 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT = "node_modules,.venv,.terraform,.astro,.next,dist,target,.cache,.DS_Store,__pycache__,.pytest_cache"
+DEFAULT = (
+    "node_modules,.venv,.terraform,.astro,.next,dist,target,.cache,.DS_Store,__pycache__,.pytest_cache,"
+    ".bench-linux,.bench-migrate,.bench-profile"
+)
 ARCHIVE_SKIP = {"auth.json", "mcp-auth.json"}
 TRANSIENT = [
     "MERGE_*",

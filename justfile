@@ -1,6 +1,6 @@
 # Day-to-day and maintenance commands; each wraps a script in bin/ or linux/bin/.
 
-# Pass recipe arguments as "$@" so quoted ~/ paths reach bench-migrate unexpanded.
+# Pass recipe arguments as "$@" to preserve quoting and literal ~/ paths.
 set positional-arguments
 
 # List the recipes
@@ -61,3 +61,7 @@ check-boot:
 # Preview a migration from .bench-migrate or the given flags
 migrate-plan *args:
     ./bin/bench-migrate plan "$@"
+
+# Linux: start, inspect or stop the isolated browser
+remote-browser *args:
+    ./linux/bin/bench-remote-browser "$@"

@@ -9,7 +9,7 @@ check_mac_client() {
   if ! have brew; then
     warn "Homebrew missing — run ./install.sh"
   elif brew_ready; then
-    if brew bundle check --file="$BENCH_BREWFILE"; then
+    if HOMEBREW_NO_AUTO_UPDATE=1 brew bundle check --file="$BENCH_BREWFILE"; then
       ok "Brewfile satisfied"
     else
       warn "Brewfile check failed — run ./install.sh"

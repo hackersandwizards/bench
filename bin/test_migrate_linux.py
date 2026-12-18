@@ -224,6 +224,22 @@ echo 'dummy diagnostic' >&2
             },
         )
 
+    def test_default_copy_excludes_ignored_bench_host_config(self):
+        src, dst = (home / "dev/bench" for home in (self.alice, self.bob))
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        sp.run(["git", "init", "-q", src], env=self.env, check=True)
+        names = (".bench-linux", ".bench-migrate", ".bench-profile")
+        (src / ".gitignore").write_text("".join(f"/{name}\n" for name in names))
+        for name in names:
+            (src / name).write_text("source host\n")
+        (dst / ".bench-linux").write_text("target host\n")
+
+        self.success(self.migrate("copy", "--folder", "~/dev", "~/dev", "default", "rw"))
+        self.assertTrue((dst / ".gitignore").is_file(), "the checkout was not copied")
+        self.assertEqual((dst / ".bench-linux").read_text(), "target host\n")
+        self.assertEqual([name for name in names[1:] if (dst / name).exists()], [])
+
     def test_folder_worktree_without_iconv(self):
         root = self.alice / "tree"
         repo = root / "repo"

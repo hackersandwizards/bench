@@ -1,5 +1,6 @@
 """Remote browser checks with loopback/Unix sockets and stub programs."""
 
+import contextlib
 import hashlib
 import io
 import json
@@ -19,7 +20,7 @@ from unittest.mock import patch
 CLI = Path(__file__).resolve().parent / "bin/bench-remote-browser"
 
 STUB = r"""
-import json, os, pathlib, signal, socket, sys, time
+import ctypes, json, os, pathlib, signal, socket, sys, time
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ['COMMAND_LOG'], 'a') as log:
@@ -34,6 +35,11 @@ if name == 'Xvnc':
     sock.bind(args[args.index('-rfbunixpath') + 1])
     sock.listen()
 if name == 'websockify':
+    if sys.platform.startswith("linux"):
+        parent_death_signal = ctypes.c_int()
+        if ctypes.CDLL(None).prctl(2, ctypes.byref(parent_death_signal), 0, 0, 0):
+            sys.exit(6)
+        pathlib.Path(os.environ["HOME"], "parent-death-signal").write_text(str(parent_death_signal.value))
     address, port = args[-1].split(':')
     sock = socket.socket()
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -186,6 +192,23 @@ class BrowserTest(unittest.TestCase):
                 self.assertIn(message, result.stderr)
         self.assertFalse(self.log.exists())
 
+    def test_stopped_status_does_not_create_or_remove_state(self):
+        before = sorted(self.root.rglob("*"))
+        result = self.cli("status", "--profile", "fixture")
+        self.assertEqual((result.returncode, result.stdout), (1, "stopped: fixture\n"))
+        self.assertEqual(sorted(self.root.rglob("*")), before, "status created state")
+
+        self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stale = self.state / "fixture.json"
+        stale.write_text("{}")
+        lockfile = self.state / "fixture.lock"
+        lockfile.unlink(missing_ok=True)
+        self.assertEqual(self.cli("status", "--profile", "fixture").returncode, 1)
+        self.assertFalse(lockfile.exists(), "status created a profile lock")
+        lockfile.touch()
+        self.assertEqual(self.cli("status", "--profile", "fixture").returncode, 1)
+        self.assertEqual(stale.read_text(), "{}", "status removed stale state")
+
     def test_background_readiness_status_and_stop(self):
         port = self.available_port()
         self.env["IGNORE_TERM"] = "1"
@@ -200,6 +223,9 @@ class BrowserTest(unittest.TestCase):
         self.assertIn(f"127.0.0.1:{port}/vnc.html?autoconnect=1&resize=scale", out)
         state = self.state / "fixture.json"
         data = json.loads(state.read_text())
+        if sys.platform.startswith("linux"):
+            self.assertEqual((self.root / "parent-death-signal").read_text(), str(signal.SIGTERM))
+            self.assertEqual(os.getpgid(data["pids"]["websockify"]), data["pids"]["websockify"])
         self.assertEqual(state.stat().st_mode & 0o777, 0o600)
         profile = Path(data["profile"])
         runtime = Path(data["runtime_dir"])
@@ -252,7 +278,7 @@ class BrowserTest(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
 
-    def test_foreground_signals_clean_up_custom_profile(self):
+    def test_sighup_cleans_up_foreground_custom_profile(self):
         port = self.available_port()
         profile = self.root / "custom"
         with sp.Popen(
@@ -274,21 +300,31 @@ class BrowserTest(unittest.TestCase):
             stderr=sp.PIPE,
             text=True,
         ) as proc:
+            pids = []
+            state = self.state / "default.json"
             try:
                 self.assertTrue(
                     select.select([proc.stdout], [], [], 12)[0], "foreground readiness"
                 )
                 self.assertIn("running", proc.stdout.readline())
                 self.assertEqual(profile.stat().st_mode & 0o777, 0o700)
-                proc.send_signal(signal.SIGTERM)
-                self.assertEqual(proc.wait(timeout=10), 0)
+                pids = list(json.loads(state.read_text())["pids"].values())
+                proc.send_signal(signal.SIGHUP)
+                self.assertEqual(proc.wait(timeout=10), 0, "SIGHUP did not shut down cleanly")
+                self.assertFalse(state.exists())
+                self.assertEqual(list(self.root.glob("bench-brb-*")), [])
+                for pid in pids:
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(pid, 0)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
                     proc.wait(timeout=10)
+                if proc.returncode:
+                    for pid in pids:
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(pid, signal.SIGKILL)
         self.assertEqual(self.cli("status").returncode, 1)
-        self.assertFalse((self.state / "default.json").exists())
-        self.assertEqual(list(self.root.glob("bench-brb-*")), [])
 
     def test_failed_background_start_leaves_no_runtime(self):
         self.env["CHROME_FAIL"] = "1"

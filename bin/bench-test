@@ -783,6 +783,7 @@ cat > "$tdir/stub/tool" <<'SH'
 #!/bin/sh
 echo "${0##*/} $*" >> "$HOME/calls"
 case "${0##*/} $*" in
+  'brew bundle check '*) printf '%s\n' "${HOMEBREW_NO_AUTO_UPDATE:-unset}" > "$HOME/brew-check-auto-update" ;;
   'brew leaves') echo stow; echo incoai/tap/splash; [ ! -f "$HOME/brew-fail" ] || exit 1; echo gh ;;
   'brew list --cask') echo zed; echo orbstack ;;
   'dockutil --list') printf 'item\t/fixture\n' ;;
@@ -829,6 +830,7 @@ assert_fail "Mac doctor skips qonto" grep -F qonto <<<"$out"
 assert_ok "client doctor still detects Dock drift" grep -F 'Dock drifted' <<<"$out"
 assert_fail "no T3 service check or suggestion to export the Dock" grep -E 'service.env|bench-export to keep' <<<"$out"
 assert_ok "doctor checks the client bundle" grep -qxF "brew bundle check --file=$tdir/repo/macos/Brewfile" "$tdir/home/calls"
+assert_eq "doctor disables Homebrew auto-update during the bundle check" 1 "$(<"$tdir/home/brew-check-auto-update")"
 assert_fail "doctor skips workstation checks" grep -Ei 'T3 maintenance|default repos|orbstack|docker|ruby|scrapling|terraform|ruff| (gh|glab|pip)( |$)|T3 Connect|not to this repo' <<<"$out"
 for tool in Claude Codex 'pi (anthropic)' agy gws; do
   assert_ok "doctor checks $tool" grep -qF " $tool" <<<"$out"
@@ -1281,8 +1283,10 @@ clean_fixture() (
   HOME="$home" PATH="$stub:/usr/bin:/bin:/usr/sbin" clean_operation "$1" "${2:-}" 2>&1
 )
 old_temp=('com.google.chrome.for.testing.launch' '.tmpAb12Cd' 'tmp.old'
-          'bundler20261124-51234-x1y2z3' 'a b-Ab12Cd' $'line\nbreak-Zb12Cd')
-kept_temp=('tmp.recent' 'tmp.tree' 'tmp.unreadable' 'tmp.open' $'tmp.open\nline'
+          'bundler20261124-51234-x1y2z3' 'a b-Ab12Cd' $'line\nbreak-Zb12Cd'
+          'playwright-transform-cache-old')
+kept_temp=('playwright-transform-cache-recent' 'playwright-transform-cache-open'
+           'tmp.recent' 'tmp.tree' 'tmp.unreadable' 'tmp.open' $'tmp.open\nline'
            'tmp.link' 'tmp.pipe' 'com.apple.x-Ab12Cd' 'StatusKitAgent'
            'mediaanalysisd-access' 'node-compile-cache' 'x-Helper')
 for n in "${old_temp[@]}" "${kept_temp[@]}"; do mkdir "$tmp/$n"; done
@@ -1293,20 +1297,20 @@ ln -s "$home/target" "$tmp/com.google.chrome.for.testing.launch/target"
 touch -h -t 202001010000 "$tmp/tmp.link" "$tmp/com.google.chrome.for.testing.launch/target"
 mkfifo "$tmp/tmp.pipe"
 mkdir "$tmp/tmp.unreadable/blocked"
-touch "$tmp/tmp.tree/new" "$tmp/tmp.open/n" "$tmp/"$'tmp.open\nline/n'
+touch "$tmp/tmp.tree/new" "$tmp/tmp.open/n" "$tmp/"$'tmp.open\nline/n' "$tmp/playwright-transform-cache-open/n"
 find "$tmp" ! -type l -exec touch -t "$(touch_stamp_days_ago 3)" {} +
-touch -t "$(touch_stamp_days_ago 1)" "$tmp/tmp.recent" "$tmp/tmp.tree/new"
+touch -t "$(touch_stamp_days_ago 1)" "$tmp/tmp.recent" "$tmp/tmp.tree/new" "$tmp/playwright-transform-cache-recent"
 chmod 000 "$tmp/tmp.unreadable/blocked"
-exec 9<"$tmp/tmp.open/n" 8<"$tmp/"$'tmp.open\nline/n'
+exec 9<"$tmp/tmp.open/n" 8<"$tmp/"$'tmp.open\nline/n' 7<"$tmp/playwright-transform-cache-open/n"
 
 out=$(clean_fixture sweep_tmpdir --dry-run)
 for n in "${old_temp[@]}"; do
   assert_ok "temp dry run keeps ${n//$'\n'/\\n}" test -e "$tmp/$n"
 done
-assert_ok "temp dry run reports all six eligible entries and counts the rest" grep -qE \
-  "Temp dir: would remove 6 \([0-9]+ KB\), kept 7 \(3 changed within 2 days or unreadable, 2 files open, 2 not the user's plain file or folder\), 5 other entries left alone" <<<"$out"
+assert_ok "temp dry run reports all seven eligible entries and counts the rest" grep -qE \
+  "Temp dir: would remove 7 \([0-9]+ KB\), kept 9 \(4 changed within 2 days or unreadable, 3 files open, 2 not the user's plain file or folder\), 5 other entries left alone" <<<"$out"
 for shape in 'Chrome for Testing launch folders' 'Rust tempfile entries' 'mktemp entries' \
-  'Ruby Dir.mktmpdir folders' 'node fs.mkdtemp entries'; do
+  'Ruby Dir.mktmpdir folders' 'node fs.mkdtemp entries' 'Playwright transform caches'; do
   assert_ok "temp dry run reports $shape" grep -qF "$shape (" <<<"$out"
 done
 
@@ -1350,9 +1354,9 @@ for n in "${kept_temp[@]}"; do
 done
 assert_ok "temp symlink leaves its target untouched" test -f "$home/target"
 assert_ok "temp removal reports the summary without a line for each entry" grep -qE \
-  "Temp dir: removed 6 \([0-9]+ KB\), kept 7 \(3 changed within 2 days or unreadable, 2 files open, 2 not the user's plain file or folder\), 5 other entries left alone" <<<"$out"
-assert_eq "temp reports only the five shapes and the summary" 6 "$(grep -c 'Temp dir:' <<<"$out")"
-exec 9<&- 8<&-
+  "Temp dir: removed 7 \([0-9]+ KB\), kept 9 \(4 changed within 2 days or unreadable, 3 files open, 2 not the user's plain file or folder\), 5 other entries left alone" <<<"$out"
+assert_eq "temp reports only the six shapes and the summary" 7 "$(grep -c 'Temp dir:' <<<"$out")"
+exec 9<&- 8<&- 7<&-
 main_tmp=$tmp
 tmp="$tdir/failed-lsof"
 mkdir "$tmp"
@@ -1482,7 +1486,7 @@ for mode in leaves fails timeout; do
 done
 mv "$stub/codex" "$stub/disabled-codex"
 out=$(clean_fixture sweep_codex)
-assert_ok "missing Codex warns" grep -q '⚠.*codex or gtimeout missing' <<<"$out"
+assert_ok "missing Codex warns" grep -q '⚠.*codex or timeout missing' <<<"$out"
 assert_ok "missing Codex leaves old sessions on disk" test -f "$old_session" -a -f "$second_session"
 mv "$stub/disabled-codex" "$stub/codex"
 mkdir "$images/$orphan_id"
@@ -2328,6 +2332,47 @@ fi
 
 unset -f clean_operation
 
+step "Linux bench-clean prunes Codex sessions and T3 provider logs"
+tdir=$(mktemp -d)
+home="$tdir/home" stub="$tdir/stub"
+id=aaaaaaaa-0000-0000-0000-000000000000
+session="$home/.codex/sessions/rollout-fixture-$id.jsonl"
+log="$home/.t3/userdata/logs/provider/old"
+mkdir -p "$(dirname "$session")" "$(dirname "$log")" "$stub"
+printf '{"type":"session_meta","payload":{"id":"%s"}}\n' "$id" > "$session"
+touch -t 202001010000 "$session" "$log"
+cat > "$stub/timeout" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" > "$HOME/timeout-calls"
+[ "$1 $2" = '--signal=KILL 60s' ] || exit 99
+shift 2
+exec "$@"
+SH
+cat > "$stub/codex" <<'SH'
+#!/bin/sh
+[ "$1 $2" = 'delete --force' ] || exit 99
+exec /bin/rm "$CODEX_HOME/sessions/rollout-fixture-$3.jsonl"
+SH
+chmod +x "$stub/timeout" "$stub/codex"
+python_bin=$(command -v python3)
+HOME="$home" PATH="$stub" "$python_bin" - "$REPO_ROOT/bin/bench-clean" <<'PYTHON'
+import runpy
+import sys
+from pathlib import Path
+
+script = Path(sys.argv[1])
+sys.path.insert(0, str(script.parent))
+clean = runpy.run_path(str(script))["clean_linux"]
+# Do not scan the real temp directories or run package/cache tools.
+clean.__globals__.update(LINUX=True, sweep_cc_tmp=lambda dry: None, sweep_tmpdir=lambda dry: None)
+clean()
+PYTHON
+assert_eq "Linux runs Codex deletion under timeout" "--signal=KILL 60s codex delete --force $id" \
+  "$(if [[ -f $home/timeout-calls ]]; then cat "$home/timeout-calls"; fi)"
+assert_fail "Linux removes the old Codex session" test -e "$session"
+assert_fail "Linux removes the old T3 provider log" test -e "$log"
+rm -rf "$tdir"
+
 step "bench-system-update: news gate, update and restart decision"
 tdir=$(mktemp -d); sr="$tdir/root"; stub="$tdir/stub"; sysu="$REPO_ROOT/linux/bin/bench-system-update"
 now=$(date +%s)
@@ -2481,6 +2526,8 @@ step "justfile recipes"
 just_file="$REPO_ROOT/justfile"
 if have just; then
   assert_ok "just parses the justfile" just --justfile "$just_file" --summary
+  assert_eq "just forwards remote-browser arguments" './linux/bin/bench-remote-browser "$@"' \
+    "$(just --justfile "$just_file" --dry-run remote-browser status --profile fixture 2>&1)"
 fi
 just_scripts=$(grep -oE '\./(linux/)?bin/[A-Za-z0-9_.-]+' "$just_file" | sort -u)
 assert_ok "the justfile wraps at least one script" test -n "$just_scripts"

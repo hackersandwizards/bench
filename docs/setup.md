@@ -12,7 +12,7 @@ The wizard finds its own folder. It offers these steps:
 
 - **Packages**: desktop apps, fonts, shell and GNU tools from [macos/Brewfile](../macos/Brewfile). The wizard trusts the listed taps before offering `brew bundle`.
 - **Config**: Stow symlinks, Git identity, repository hooks, shell startup, Ghostty, fonts, atuin history import, Homebrew zsh as login shell and Touch ID for sudo.
-- **Agents**: Claude Code and Antigravity via their installers, Codex and pi via Bun. The wizard configures Claude Code in T3. T3 runs on demand, without a LaunchAgent, maintenance tasks or changes to sleep settings.
+- **Agents**: Claude Code and Antigravity via their installers, Codex and pi via Bun. The wizard configures Claude Code in T3. T3 runs on demand: its `com.t3tools.t3code.service.plist` LaunchAgent sets both `RunAtLoad` and `KeepAlive` to `false`. The wizard does not add maintenance tasks or change sleep settings.
 - **Keys**: the wizard creates a private `secrets.zsh` (mode 600) and prompts for missing names from `docs/secret-keys.txt`. It doesn't sign in to Git hosting services or clone projects.
 - **Desktop**: merge Safari favorites, replace the Dock layout, mirror the Finder sidebar (installs mysides via sudo from a GitHub package) and import Moom settings from `docs/`.
 

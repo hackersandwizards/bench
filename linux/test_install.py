@@ -622,7 +622,7 @@ class StrataTest(unittest.TestCase):
                     self.assertIn("Set STRATA_PROFILE", result.stdout)
 
 
-class WifiPolicyTest(unittest.TestCase):
+class SystemPolicyTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.rtw89 = self.root / "etc/modprobe.d/rtw89.conf"
@@ -642,6 +642,22 @@ class WifiPolicyTest(unittest.TestCase):
         ):
             user.return_value.pw_shell = "/usr/bin/zsh"
             system.main(self.root)
+
+    def test_coredump_limits_and_permissions_are_idempotent(self):
+        path = self.root / "etc/systemd/coredump.conf.d/bench.conf"
+        previous_umask = os.umask(0o077)
+        try:
+            self.apply_policy()
+        finally:
+            os.umask(previous_umask)
+        self.assertTrue(path.is_file(), "system policy did not install the coredump drop-in")
+        self.assertEqual(path.read_bytes(), b"[Coredump]\nMaxUse=64M\nExternalSizeMax=64M\n")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o755)
+        before = path.stat()
+        self.apply_policy()
+        after = path.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
 
     def test_rtw89_wifi_policy_writes_exact_config_and_is_idempotent(self):
         for driver in ("sys/module/rtw89_pci", "sys/bus/pci/drivers/rtw89_8922ae"):
