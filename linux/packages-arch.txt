@@ -35,6 +35,7 @@ parallel
 just
 stow
 poppler
+libreoffice-fresh
 ffmpeg
 7zip
 git-filter-repo
