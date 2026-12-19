@@ -91,9 +91,38 @@ class ScheduleGateTest(unittest.TestCase):
         self.db.unlink()
         self.assertEqual(self.gate(), (0, "error_allow"))
         self.assertFalse(self.db.exists())
-        self.assertEqual(self.gate(elapsed=-1), (1, "dispatch_cooldown"))
         self.assertEqual(self.gate(elapsed=300), (1, "error_cooldown"))
         self.assertEqual(self.gate(elapsed=3600), (0, "error_allow"))
+
+    def test_future_stamps_do_not_delay_recovery_after_clock_reset(self):
+        self.db.unlink()
+        self.assertEqual(self.gate(), (0, "error_allow"))
+        self.assertEqual(self.gate(elapsed=-1), (0, "error_allow"))
+        self.assertEqual(self.gate(elapsed=-1), (1, "dispatch_cooldown"))
+
+    def test_dispatch_and_error_stamps_are_private(self):
+        self.db.unlink()
+        old_umask = os.umask(0)
+        try:
+            self.assertEqual(self.gate(), (0, "error_allow"))
+        finally:
+            os.umask(old_umask)
+        for suffix in ("dispatch-ts", "error-ts"):
+            self.assertEqual((self.state / f"{DAILY}.{suffix}").stat().st_mode & 0o777, 0o600)
+
+    def test_cli_writes_dedicated_log_unless_disabled(self):
+        t3_home = self.root / "t3"
+        logs = t3_home / "userdata" / "logs"
+        env = dict(os.environ, T3CODE_HOME=str(t3_home), T3_STATE_DB=str(self.db),
+                   BENCH_SCHEDULE_STATE_DIR=str(self.state))
+        env.pop("BENCH_SCHEDULE_LOG_FILE", None)
+        env.pop("GATE_NO_LOG", None)
+        command = [sys.executable, str(SCRIPT.resolve()), WEEKLY]
+        self.assertEqual(subprocess.run(command, check=False, env=dict(env, GATE_NO_LOG="1")).returncode, 0)
+        self.assertFalse(logs.exists())
+        self.assertEqual(subprocess.run(command, check=False, env=env).returncode, 1)
+        self.assertTrue((logs / "bench-gate.ndjson").exists())
+        self.assertFalse((logs / "gate.ndjson").exists())
 
     def test_duplicate_tasks_are_a_history_error(self):
         self.sql("INSERT INTO scheduled_tasks SELECT * FROM scheduled_tasks WHERE task_id='daily';")

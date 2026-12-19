@@ -86,13 +86,15 @@ def cooling_down(stamp, now, seconds):
         return False
     if not math.isfinite(previous):
         raise ValueError("invalid cooldown stamp")
-    # Keep suppressing dispatch while the wall clock is behind the recorded attempt.
-    return now - previous < seconds
+    return 0 <= now - previous < seconds
 
 
 def write_stamp(stamp, now):
     tmp = stamp.with_suffix(stamp.suffix + ".tmp")
-    tmp.write_text(str(now) + "\n")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as file:
+        os.fchmod(file.fileno(), 0o600)
+        file.write(str(now) + "\n")
     tmp.replace(stamp)
 
 
@@ -148,17 +150,18 @@ def main(args):
     state = Path(os.environ.get("BENCH_SCHEDULE_STATE_DIR", Path.home() / ".local/state/bench-schedule"))
     t3_home = Path(os.environ.get("T3CODE_HOME", Path.home() / ".t3"))
     db = Path(os.environ.get("T3_STATE_DB", t3_home / "userdata/statev2.sqlite"))
-    log = Path(os.environ.get("BENCH_SCHEDULE_LOG_FILE", t3_home / "userdata/logs/gate.ndjson"))
+    log = Path(os.environ.get("BENCH_SCHEDULE_LOG_FILE", t3_home / "userdata/logs/bench-gate.ndjson"))
     now = datetime.fromtimestamp(time.time())
     try:
         code, reason = gate(name, state, db, now)
     except (OSError, ValueError):
         # Without a writable reservation the gate cannot safely dispatch.
         code, reason = 1, "state_error"
-    try:
-        log_decision(log, name, now, reason)
-    except OSError as error:
-        print(f"bench-schedule-gate: logging failed: {error}", file=sys.stderr)
+    if os.environ.get("GATE_NO_LOG") != "1":
+        try:
+            log_decision(log, name, now, reason)
+        except OSError as error:
+            print(f"bench-schedule-gate: logging failed: {error}", file=sys.stderr)
     return code
 
 

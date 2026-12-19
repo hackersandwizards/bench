@@ -7,10 +7,8 @@ cron: "30 4 * * *"
 Work in this machine's bench checkout, the clone whose `origin` is `hackersandwizards/bench`. Its
 path differs per machine: resolve it at run time.
 
-Before acting, verify that the operator opted in on this host and approved the current versions
-of this definition and its skill. Keep the approval in local records. If it is missing, expired
-or no longer matches the host or scope, report outcome blocked. Check again after any checkout
-update before running further maintenance.
+Before acting, verify that the host owner explicitly enabled this task in their own local T3
+instance. If they have not, report outcome blocked.
 
 Run the whole sweep in this session yourself, without a subagent, under this instruction:
 
@@ -40,12 +38,13 @@ Run the whole sweep in this session yourself, without a subagent, under this ins
 > Nobody is present to answer questions. Make reasonable calls, say which ones you made, and report
 > the decisions that need a person instead of taking them.
 
-Optional remote maintenance requires local approval for each target and action. Use only SSH aliases
-from the local `.bench-linux` file's `remote_clients` array. Probe each alias with
-`ssh -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=5 -- <alias> true`.
-Skip an unreachable or powered-off client silently. Report other SSH or maintenance failures.
-Use the same SSH options for the approved remote command and set its remote environment with
-`export PATH="$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"`.
-Apply the same checks and approval limits on the client.
+If the local `.bench-linux` file defines a non-empty `remote_clients` array, run only the
+following remote command for each configured SSH alias:
+
+```sh
+ssh -o BatchMode=yes -o ControlMaster=no -o ControlPath=none <alias> 'export PATH="$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" && bench-update'
+```
+
+Skip an unreachable or powered-off client silently. Report any other SSH or maintenance failure.
 
 End with the outcome, done, deferred or blocked, and the reason for anything but done.

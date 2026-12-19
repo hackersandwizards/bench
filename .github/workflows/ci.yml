@@ -39,7 +39,7 @@ jobs:
       - name: Test and lint
         shell: bash
         run: |
-          tools=(bun@latest fd@latest ripgrep@latest just@latest shellcheck@latest ruff@latest jaq@latest betterleaks@latest)
+          tools=(bun@latest fd@latest ripgrep@latest just@latest shellcheck@latest ruff@latest jaq@latest betterleaks@latest zoxide@latest gh@latest)
           mise install "${tools[@]}"
           mise exec "${tools[@]}" -- just lint
           mise exec "${tools[@]}" -- just test
