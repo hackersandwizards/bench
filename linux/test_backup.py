@@ -17,7 +17,7 @@ class BackupTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(tmp.name).resolve()
         self.home = root / 'home'
         self.home.mkdir()
         self.repo = root / 'checkout'
