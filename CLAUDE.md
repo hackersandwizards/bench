@@ -27,6 +27,7 @@ bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/
                       # bench-browser-profile seeds ephemeral Chromium profiles and Playwright storageState
                       # bench-chrome-mcp.mjs launches the Chrome DevTools MCP with an optional cookie seed
                       # _clean_agent_stores.py and test_agent_stores.py cover stale agent project stores
+                      # _pi_extensions.py and test_pi_extensions.py provision and retire targeted Pi npm overrides
                       # calcopy corrects iCloud events over CalDAV (test_calcopy.py)
                       # test_migrate_linux.py covers Linux-to-Linux migration
                       # Mac commands: bench-prefs-diff, safari-favorites and transcribe

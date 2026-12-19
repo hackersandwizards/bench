@@ -221,6 +221,59 @@ class InstallTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 services.codex_env(config)
 
+    def test_fresh_linux_install_provisions_qonto_cleartext_for_t3_and_codex(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(os.environ, XDG_CACHE_HOME=""),
+        ):
+            home = Path(folder)
+            self.assertEqual(services.configure(home), (True, True, True))
+            service_env = home / ".t3/service.env"
+            codex_cfg = home / ".codex/config.toml"
+            manager_env = home / ".config/environment.d/90-bench.conf"
+            self.assertEqual(service_env.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(codex_cfg.stat().st_mode & 0o777, 0o600)
+            self.assertIn("QONTO_CLI_STORE_CLEARTEXT=1\n", service_env.read_text())
+            self.assertIn("QONTO_CLI_STORE_CLEARTEXT=1\n", manager_env.read_text())
+            self.assertEqual(
+                tomllib.loads(codex_cfg.read_text())["shell_environment_policy"]["set"][
+                    "QONTO_CLI_STORE_CLEARTEXT"
+                ],
+                "1",
+            )
+            doctor = services.HERE.parent / "bin/bench-doctor"
+            lib = services.HERE.parent / "bin/_lib.sh"
+            script = (
+                f'OSTYPE=linux-gnu; HOME={folder!r}; '
+                f'source {str(lib)!r}; '
+                f'eval "$(awk \'/^check_runtime_env\\(\\)/,/^\\}}/\' {str(doctor)!r})"; '
+                'check_runtime_env'
+            )
+            check = sp.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+            self.assertIn("service.env sets the runtime environment", check.stdout)
+            self.assertIn("config.toml [shell_environment_policy.set] sets the runtime environment", check.stdout)
+            self.assertNotIn("⚠", check.stdout)
+
+    def test_codex_env_cli_mode_and_linux_installer_wiring(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            with (
+                patch.object(sys, "argv", ["services.py", "--codex-env"]),
+                patch.object(Path, "home", return_value=home),
+            ):
+                services.main()
+            config = home / ".codex/config.toml"
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(
+                tomllib.loads(config.read_text())["shell_environment_policy"]["set"][
+                    "QONTO_CLI_STORE_CLEARTEXT"
+                ],
+                "1",
+            )
+        installer = (services.HERE / "install.sh").read_text()
+        self.assertIn('"$REPO_ROOT/linux/services.py" --codex-env', installer)
+        self.assertIn('"$REPO_ROOT/bin/_pi_extensions.py" --seed', installer)
+
     def test_desktop_portal_setup_masks_the_gtk_backend(self):
         with (
             patch.object(sys, "argv", ["services.py", "--disable-desktop-portal"]),

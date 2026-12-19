@@ -277,6 +277,9 @@ def main():
     if sys.argv[1:] == ["--disable-desktop-portal"]:
         disable_desktop_portal()
         return
+    if sys.argv[1:] == ["--codex-env"]:
+        codex_env(Path.home() / ".codex/config.toml")
+        return
     settings = json.load(sys.stdin)
     account = settings.get("t3_account")
     if not account and not settings.get("lan"):

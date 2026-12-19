@@ -54,7 +54,7 @@ The installer checks the T3 tasks `update-bench-daily` and `cleanup-bench-weekly
 
 ## Qonto
 
-On headless Linux, the Qonto CLI stores credentials in cleartext: bench exports `QONTO_CLI_STORE_CLEARTEXT=1` in the shell and writes it into `~/.t3/service.env`. Sign in with `qonto auth login --manual --no-browser --store-cleartext`; `bench-doctor` checks the login.
+On headless Linux, the Qonto CLI stores credentials in cleartext: bench exports `QONTO_CLI_STORE_CLEARTEXT=1` in the shell, writes it into `~/.codex/config.toml` under `[shell_environment_policy.set]`, and includes it in `~/.t3/service.env` (plus `environment.d/90-bench.conf`) when T3 services are enabled. Sign in manually with `qonto auth login --manual --no-browser --store-cleartext`; `bench-doctor` checks the login and both runtime files.
 
 ## Chrome and the remote browser
 

@@ -683,6 +683,7 @@ rm -rf "$tdir"
 # Needs Python 3.11+ (tomllib); a Mac without Homebrew Python skips it.
 if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
   assert_ok "CalDAV discovery, corrections and safeguards" python3 -B "$REPO_ROOT/bin/test_calcopy.py"
+  assert_ok "Pi extensions override provisioning and retirement" python3 -B "$REPO_ROOT/bin/test_pi_extensions.py"
   assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
   assert_ok "Agent store cleanup on the current system" python3 -B "$REPO_ROOT/bin/test_agent_stores.py"
 fi
@@ -811,7 +812,7 @@ step "Mac client install, doctor, export and update"
 tdir=$(mktemp -d)
 fixture_lib "$tdir/repo"
 mkdir -p "$tdir"/{stub,home,repo/docs}
-cp "$REPO_ROOT/bin/bench-"{doctor,export,update} "$tdir/repo/bin/"
+cp "$REPO_ROOT/bin/bench-"{doctor,export,update} "$REPO_ROOT/bin/_pi_extensions.py" "$tdir/repo/bin/"
 cp "$REPO_ROOT/macos/"{install.sh,doctor.sh,Brewfile} "$tdir/repo/macos/"
 mkdir -p "$tdir/repo/home/.config/mise"
 cp "$REPO_ROOT/home/.config/mise/"{config,miserc}.toml "$tdir/repo/home/.config/mise/"
@@ -892,11 +893,17 @@ for tool in bun node uv cswap yt-dlp splash chrome-devtools-mcp mcp-remote; do
   assert_ok "client doctor finds $tool" grep -Fx $'\033[32m✓\033[0m '"$tool" <<<"$out"
 done
 : > "$tdir/home/calls"
-mkdir -p "$tdir/home/.bun/install/global"
+mkdir -p "$tdir/home/.bun/install/global" "$tdir/home/.pi/agent/npm"
 echo '{"dependencies":{"mcp-remote":"1","@openai/codex":"1","node-gyp":"1","@shopify/cli":"1"}}' > "$tdir/home/.bun/install/global/package.json"
+echo '{"name":"pi-extensions","private":true}' > "$tdir/home/.pi/agent/npm/package.json"
 mac_fixture bin/bench-update >/dev/null
 assert_eq "only installed shared globals are upgraded" 'bun add -g --exact @openai/codex@latest mcp-remote@latest' \
   "$(grep '^bun add' "$tdir/home/calls")"
+assert_ok "bench-update seeds, updates, syncs and audits pi extensions" grep -qxF "python3 -B $tdir/repo/bin/_pi_extensions.py --seed" "$tdir/home/calls"
+assert_ok "bench-update updates pi extensions" grep -qxF "pi update --extensions" "$tdir/home/calls"
+assert_ok "bench-update syncs pi overrides after update" grep -qxF "python3 -B $tdir/repo/bin/_pi_extensions.py --sync" "$tdir/home/calls"
+assert_ok "bench-update runs non-breaking legacy-peer-deps audit fix" grep -qxF "npm --prefix $tdir/home/.pi/agent/npm audit fix --legacy-peer-deps" "$tdir/home/calls"
+assert_ok "bench-update verifies moderate+ audit clean" grep -qxF "npm --prefix $tdir/home/.pi/agent/npm audit --audit-level=moderate" "$tdir/home/calls"
 assert_ok "client links the shared mise core and its own additions" test \
   "$tdir/home/.config/mise/config.toml" -ef "$tdir/repo/home/.config/mise/config.toml" -a \
   "$tdir/home/.config/mise/conf.d/platform-tools.toml" -ef "$tdir/repo/macos/home/.config/mise/conf.d/platform-tools.toml"

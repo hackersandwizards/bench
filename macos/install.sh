@@ -363,6 +363,9 @@ elif ask "Install Bun globals from docs/buns.txt?"; then
       printf '%s\n' "$output" | tail -n 8 | indent
     fi
   done <<< "$packages"
+  if [[ -f "$REPO_ROOT/bin/_pi_extensions.py" ]] && have python3; then
+    python3 -B "$REPO_ROOT/bin/_pi_extensions.py" --seed || warn "Could not seed Pi extension overrides"
+  fi
 else
   skip "Skipped Bun globals"
 fi

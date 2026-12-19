@@ -62,10 +62,18 @@ fi
 # `bun add -g` only bumps the pi CLI itself (@earendil-works/pi-coding-agent).
 # pi's own extensions (npm:pi-web-access etc., see `pi list`) live under a
 # separate package manager and need their own update call.
-have pi && run "pi extensions" pi update --extensions
-# Non-breaking audit fixes only (no --force). Runs after the update, which can
-# bring a vulnerable transitive version back.
-[[ -f "$HOME/.pi/agent/npm/package.json" ]] && have npm && \
-  run "pi extensions audit" npm --prefix "$HOME/.pi/agent/npm" audit fix
+if have pi; then
+  [[ -f "$REPO_ROOT/bin/_pi_extensions.py" ]] && have python3 && \
+    python3 -B "$REPO_ROOT/bin/_pi_extensions.py" --seed
+  run "pi extensions" pi update --extensions
+fi
+if [[ -f "$HOME/.pi/agent/npm/package.json" ]] && have npm; then
+  [[ -f "$REPO_ROOT/bin/_pi_extensions.py" ]] && have python3 && \
+    run "pi extensions overrides" python3 -B "$REPO_ROOT/bin/_pi_extensions.py" --sync
+  # Non-breaking audit fixes only (no --force), with --legacy-peer-deps so npm does not
+  # pull host-provided @earendil-works/pi-* peer deps. Then verify zero moderate+ findings.
+  run "pi extensions audit" npm --prefix "$HOME/.pi/agent/npm" audit fix --legacy-peer-deps
+  run "pi extensions audit check" npm --prefix "$HOME/.pi/agent/npm" audit --audit-level=moderate
+fi
 
 step "Done"

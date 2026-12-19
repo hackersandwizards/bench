@@ -39,5 +39,5 @@ selection-foreground = #000000
 
 copy-on-select = false
 quit-after-last-window-closed = true
-shell-integration-features = no-cursor
+shell-integration-features = no-cursor,ssh-terminfo,ssh-env
 working-directory = home

@@ -45,4 +45,5 @@ tigervnc
 openbox
 xorg-xauth
 xorg-xprop
+ghostty-terminfo
 zsh

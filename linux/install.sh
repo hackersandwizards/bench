@@ -88,6 +88,7 @@ for entry in gws:@googleworkspace/cli codex:@openai/codex pi:@earendil-works/pi-
 done
 # The gws npm launcher otherwise downloads its binary on the first real command.
 timeout 3m gws --version >/dev/null
+/usr/bin/python -B "$REPO_ROOT/bin/_pi_extensions.py" --seed
 
 install_vendor() {
   local cmd=$1 url=$2 interpreter=$3
@@ -156,6 +157,9 @@ if ! grep -qF -- "$REPO_ROOT/init.zsh" "$zshrc" 2>/dev/null; then
   line="[[ ! -f '$quoted_repo/init.zsh' ]] || source '$quoted_repo/init.zsh'"
   grep -qxF -- "$line" "$zshrc" 2>/dev/null || printf '\n%s\n' "$line" >> "$zshrc"
 fi
+# Provision Codex shell_environment_policy.set (incl. QONTO_CLI_STORE_CLEARTEXT)
+# even on Linux machines without T3 services in .bench-linux.
+/usr/bin/python -B "$REPO_ROOT/linux/services.py" --codex-env
 
 register_ssh_key() {
   local tool=$1 host=$2 endpoint=$3 keys body present
