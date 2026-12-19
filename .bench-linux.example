@@ -10,5 +10,8 @@
   "limine_entry": null,
   "t3_account": "",
   "lan": "",
-  "hub": ""
+  "hub": "",
+  "media_share": null,
+  "backup": null,
+  "remote_clients": []
 }

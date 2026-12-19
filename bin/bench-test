@@ -685,6 +685,7 @@ if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; th
   assert_ok "CalDAV discovery, corrections and safeguards" python3 -B "$REPO_ROOT/bin/test_calcopy.py"
   assert_ok "Pi extensions override provisioning and retirement" python3 -B "$REPO_ROOT/bin/test_pi_extensions.py"
   assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
+  assert_ok "Backup snapshots, retention and reporting" python3 -B "$REPO_ROOT/linux/test_backup.py"
   assert_ok "Agent store cleanup on the current system" python3 -B "$REPO_ROOT/bin/test_agent_stores.py"
 fi
 
@@ -718,7 +719,7 @@ rm -rf "$tdir"
 step "Mac client packages"
 brewfile="$REPO_ROOT/macos/Brewfile"
 assert_eq "client keeps exactly the shell, media, VPN, hook and model tools" \
-  "$(printf '%s\n' git stow mise mas dockutil duti mole ykman rsync unzip p7zip curl wget less nano vim \
+  "$(printf '%s\n' git gh stow mise mas dockutil duti mole ykman rsync unzip p7zip curl wget less nano vim \
     zsh bash file-formula diffutils gzip rename tree parallel git-delta git-lfs git-filter-repo shellcheck \
     betterleaks antidote starship atuin fzf zoxide eza bat fd bfs ripgrep ugrep jaq xh coreutils findutils \
     gnu-sed gnu-tar gnu-which gawk grep watch ffmpeg wireguard-tools just jq incoai/tap/splash | sort)" \
@@ -740,8 +741,25 @@ for finder_key in AppleShowAllFiles _FXShowPosixPathInTitle; do
 done
 assert_ok "macos/macos.sh enables the Application Firewall with signed apps allowed" \
   grep -qF 'sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on --setallowsigned on' "$REPO_ROOT/macos/macos.sh"
-assert_ok "macos/macos.sh sets the thin-client pmset sleep schedule" \
-  grep -qF 'sudo pmset -b displaysleep 5 sleep 10 powernap 0 -c displaysleep 15 sleep 30 womp 0' "$REPO_ROOT/macos/macos.sh"
+assert_ok "macos/macos.sh enables Firewall Stealth Mode" \
+  grep -qiF '/usr/libexec/ApplicationFirewall/socketfilterfw --setstealthmode on' "$REPO_ROOT/macos/macos.sh"
+assert_ok "macos/macos.sh keeps Wake-on-LAN off on battery" \
+  grep -qF 'sudo pmset -b displaysleep 5 sleep 10 powernap 0 womp 0' "$REPO_ROOT/macos/macos.sh"
+assert_ok "macos/macos.sh enables Wake-on-LAN on AC" \
+  grep -qF 'sudo pmset -c displaysleep 15 sleep 30 womp 1' "$REPO_ROOT/macos/macos.sh"
+tdir=$(mktemp -d)
+mkdir -p "$tdir/.t3" "$tdir/.cache/huggingface"
+spotlight_fixture() {
+  HOME="$tdir" bash -c "$(awk '/^for unindexed in /,/^done$/' "$REPO_ROOT/macos/macos.sh")"
+}
+spotlight_fixture
+assert_ok "Spotlight skips existing T3 and Hugging Face directories" test \
+  -f "$tdir/.t3/.metadata_never_index" -a -f "$tdir/.cache/huggingface/.metadata_never_index"
+assert_fail "Spotlight setup does not create missing Backups directory" test -e "$tdir/Backups"
+mkdir "$tdir/Backups"
+spotlight_fixture
+assert_ok "Spotlight skips Backups once present" test -f "$tdir/Backups/.metadata_never_index"
+rm -rf "$tdir"
 assert_eq "remove Google Cloud SDK and gcloud references from macos/" 1 \
   "$(git -C "$REPO_ROOT" grep -niE 'google-cloud-sdk|gcloud' -- macos/ >&2; echo "$?")"
 
@@ -845,6 +863,7 @@ case "${0##*/} $*" in
   'brew leaves') echo stow; echo incoai/tap/splash; [ ! -f "$HOME/brew-fail" ] || exit 1; echo gh ;;
   'brew list --cask') echo zed; echo orbstack ;;
   'dockutil --list') printf 'item\t/fixture\n' ;;
+  'zsh -i -c exit') [ ! -f "$HOME/zsh-exit-fail" ] || exit 7 ;;
   'node '*|'sudo '*|'brew --cache '*) exit 1 ;;
   *) echo fixture ;;
 esac
@@ -873,7 +892,7 @@ env -i HOME="$tdir/home" PATH="$PATH" git -C "$tdir/repo" add -- home/.vimrc
 out=$(mac_fixture bin/bench-export)
 assert_eq "export never copies a local dotfile into the public repo" baseline "$(<"$tdir/repo/home/.vimrc")"
 mv "$tdir/home/.vimrc" "$tdir/local-vimrc"
-assert_eq "export names undeclared leaves and casks, not declared or tapped packages" $'gh\norbstack' \
+assert_eq "export names undeclared leaves and casks, not declared or tapped packages" orbstack \
   "$(awk '/^    / {print $1}' <<<"$out")"
 touch "$tdir/home/brew-fail"
 out=$(mac_fixture bin/bench-export)
@@ -896,6 +915,10 @@ done
 for tool in bun node uv cswap yt-dlp splash chrome-devtools-mcp mcp-remote; do
   assert_ok "client doctor finds $tool" grep -Fx $'\033[32m✓\033[0m '"$tool" <<<"$out"
 done
+touch "$tdir/home/zsh-exit-fail"
+out=$(mac_fixture bin/bench-doctor)
+assert_ok "doctor catches a silent interactive startup failure" grep -qF 'interactive startup exited 7' <<<"$out"
+assert_fail "failed startup is not clean" grep -qF 'interactive startup clean' <<<"$out"
 : > "$tdir/home/calls"
 mkdir -p "$tdir/home/.bun/install/global" "$tdir/home/.pi/agent/npm"
 echo '{"dependencies":{"mcp-remote":"1","@openai/codex":"1","node-gyp":"1","@shopify/cli":"1"}}' > "$tdir/home/.bun/install/global/package.json"
@@ -1886,10 +1909,45 @@ sqlite3 "$schedule_db" "INSERT INTO scheduled_tasks VALUES ('Scheduled run clean
 out=$(schedule_fixture install)
 assert_ok "installer reports a disabled task" grep -qF 'cleanup-bench-weekly disabled' <<<"$out"
 assert_fail "installer leaves a disabled task alone" grep -qF 'thread started' <<<"$out"
+sqlite3 "$schedule_db" "ALTER TABLE scheduled_tasks ADD COLUMN task_id TEXT;
+  ALTER TABLE scheduled_tasks ADD COLUMN gate_script TEXT;
+  ALTER TABLE scheduled_tasks ADD COLUMN last_run_at TEXT;
+  ALTER TABLE scheduled_tasks ADD COLUMN last_run_status TEXT;
+  ALTER TABLE scheduled_tasks ADD COLUMN last_run_queued INTEGER;
+  ALTER TABLE scheduled_tasks ADD COLUMN pending_outcome_message_id TEXT;
+  INSERT INTO scheduled_tasks (task_id, enabled, gate_script, last_run_at, last_run_status, last_run_queued)
+    VALUES ('queued', 1, 'fixture-gate', datetime('now', '-9 days'), 'succeeded', 1);
+  UPDATE scheduled_tasks SET task_id='quiet', gate_script='fixture-gate',
+    last_run_status='succeeded', last_run_at=datetime('now') WHERE prompt GLOB '*daily:*';
+  UPDATE scheduled_tasks SET task_id='stale', last_run_status='failed',
+    last_run_at=datetime('now', '-9 days') WHERE prompt GLOB '*extra:*';"
+out=$(T3CODE_HOME="$t3_home" check_t3_schedule_health 2>&1)
+assert_ok "doctor counts active schedules" grep -qF '3 active T3 scheduled tasks' <<<"$out"
+assert_ok "doctor reports database size" grep -qE 'statev2.sqlite: [0-9.]+ MiB' <<<"$out"
+assert_ok "doctor flags an enabled task with no gate" grep -qF 'stale: missing gate_script' <<<"$out"
+assert_ok "doctor flags stale completed runs" grep -qF 'stale: last completed run is older than 8 days' <<<"$out"
+assert_fail "doctor does not print the gate or flag a healthy task" grep -qE 'fixture-gate|quiet:|queued:' <<<"$out"
 sqlite3 "$schedule_db" 'DROP TABLE scheduled_tasks;'
 out=$(schedule_fixture install)
 assert_ok "installer distinguishes an unreadable schedule schema" grep -qF 'Cannot check T3 maintenance schedules' <<<"$out"
 assert_fail "an unreadable schedule schema never triggers setup" grep -qF 'thread started' <<<"$out"
+
+mkdir -p "$tdir/backup-repo/linux/bin"
+cat > "$tdir/backup-repo/linux/bin/bench-backup" <<'SH'
+#!/bin/sh
+[ "$1" = status ] || exit 2
+echo "bench-backup: fixture status"
+exit "${BACKUP_RC:-0}"
+SH
+chmod +x "$tdir/backup-repo/linux/bin/bench-backup"
+backup_doctor_fixture() {
+  local REPO_ROOT="$tdir/backup-repo"
+  check_backup_status
+}
+assert_eq "doctor skips an unconfigured backup" '' "$(backup_doctor_fixture)"
+printf '{"backup":{"repo":"/backup","password_file":"/fixture"}}\n' > "$tdir/backup-repo/.bench-linux"
+assert_ok "doctor reports configured backup status" grep -qF '✓' <<<"$(backup_doctor_fixture)"
+assert_ok "doctor warns when the backup status fails" grep -qF '⚠' <<<"$(BACKUP_RC=1 backup_doctor_fixture)"
 rm -rf "$tdir"
 
 if [[ $OSTYPE == linux* ]]; then
@@ -2045,6 +2103,16 @@ assert_fail "fails a zsh script named .sh on a syntax error" \
   bash -c "cd '$tdir' && .githooks/pre-commit >/dev/null 2>&1"
 rm -rf "$tdir"
 
+step "CI and portable dotfiles"
+assert_ok "CI tests Linux and macOS with the same local gates" python3 -c '
+from pathlib import Path
+import sys
+text = Path(sys.argv[1]).read_text()
+for expected in ("ubuntu-latest", "macos-latest", "just lint", "just test", "shellcheck", "ruff"):
+    assert expected in text, expected
+' "$REPO_ROOT/.github/workflows/ci.yml"
+assert_fail "Pi has no shared device ID" grep -q '"deviceId"' "$REPO_ROOT/home/.pi/agent/settings.json"
+assert_fail "shared SSH config does not include OrbStack" grep -qi 'orbstack' "$REPO_ROOT/home/.ssh/config"
 step "init.zsh caches"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/bin" "$tdir/home/.cache/zsh"
@@ -2076,6 +2144,34 @@ HOME="$tdir/home" zsh -fc 'autoload -Uz compinit; compinit'
 touch -t 202001010000 "$tdir/home/.zcompdump"
 HOME="$tdir/home" zsh -fc "setopt EXTENDED_GLOB; $(sed -n '/^autoload -Uz compinit$/,/^fi$/p' "$REPO_ROOT/init.zsh")"
 assert_ok "a full compinit check renews the dump's age" test -n "$(find "$tdir/home/.zcompdump" -mmin -5)"
+mkdir "$tdir/init"
+cp "$REPO_ROOT/init.zsh" "$tdir/init/"
+for file in exports fzf functions aliases plugins plugins-post; do : > "$tdir/init/$file.zsh"; done
+mkdir "$tdir/init/macos"
+cp "$REPO_ROOT/macos/init.zsh" "$tdir/init/macos/"
+cat > "$tdir/home/.zshrc" <<'ZSH'
+OSTYPE=$TEST_OS
+source "$HOME/../init/init.zsh"
+ZSH
+cat > "$tdir/bin/mise" <<'SH'
+#!/bin/sh
+echo "$*" >> "$HOME/${0##*/}.log"
+SH
+cp "$tdir/bin/mise" "$tdir/bin/fzf"
+chmod +x "$tdir/bin/"{mise,fzf}
+startup_fixture() {
+  TEST_OS="$1" BENCH_MISE_ACTIVATE="$2" HOME="$tdir/home" ZDOTDIR="$tdir/home" \
+    PATH="$tdir/home/.local/share/mise/shims:$tdir/bin:$PATH" zsh -i -c exit
+}
+assert_ok "Mac interactive shell exits successfully with shims" startup_fixture darwin 0
+assert_fail "Mac skips mise activation with shims" test -e "$tdir/home/mise.log"
+assert_ok "Mac loads the shared fzf integration" grep -qxF -- --zsh "$tdir/home/fzf.log"
+assert_ok "Mac allows explicit mise activation" startup_fixture darwin 1
+assert_ok "Linux interactive shell exits successfully with shims" startup_fixture linux 0
+assert_eq "mise activates for the Mac override and Linux" $'activate zsh\nactivate zsh' "$(<"$tdir/home/mise.log")"
+assert_ok "Mac activates mise when shims are absent" env TEST_OS=darwin BENCH_MISE_ACTIVATE=0 \
+  HOME="$tdir/home" ZDOTDIR="$tdir/home" PATH="$tdir/bin:/usr/bin:/bin" zsh -i -c exit
+assert_eq "Mac without shims adds one activation" 3 "$(grep -c '^activate zsh$' "$tdir/home/mise.log")"
 rm -rf "$tdir"
 
 step "bench-paths"
@@ -2264,7 +2360,7 @@ if path.suffix == ".toml":
 else:
     config = json.loads(path.read_text())["mcpServers"]["chrome-devtools"]
 command = "bench-chrome-mcp.mjs"
-args = ["chrome-devtools-mcp@latest", "--headless", "--isolated", "--viewport=1920x1080",
+args = ["chrome-devtools-mcp@1.17.0", "--headless", "--isolated", "--viewport=1920x1080",
         "--no-performance-crux", "--no-usage-statistics"]
 if path.name == "mcp_config.json":
     assert config["cwd"] == "${PLUGIN_ROOT}"

@@ -1,15 +1,67 @@
 """Opt-in Arch policy, run through non-interactive sudo by install.sh."""
 
+import grp
 import json
 import os
 import pwd
 import re
+import shutil
 import socket
 import subprocess as sp
 import sys
 import tempfile
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
+
+BACKUP_SCHEDULE = "*-*-* 03:15:00"
+SHARE_USER = r"[a-z_][a-z0-9_-]{0,31}"
+INTERFACE = r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,14}"
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def nonempty_line(value):
+    return isinstance(value, str) and bool(value.strip()) and not re.search(r"[\x00-\x1f\x7f]", value)
+
+
+def read_settings(source):
+    try:
+        settings = json.load(source)
+    except (ValueError, UnicodeError):
+        sys.exit("Invalid JSON in .bench-linux.")
+    if not isinstance(settings, dict):
+        sys.exit("Set .bench-linux to a JSON object.")
+    share = settings.get("media_share")
+    if share is not None:
+        if not isinstance(share, dict) or not matches(r"[A-Za-z0-9_-]{1,32}", share.get("name")):
+            sys.exit("Set media_share.name to a safe SMB share name in .bench-linux.")
+        if share["name"].lower() in {"global", "homes", "printers"}:
+            sys.exit("Set media_share.name to a non-reserved share name in .bench-linux.")
+        path = share.get("path")
+        if (not nonempty_line(path) or not path.startswith("/") or ".." in Path(path).parts
+                or Path(path) in {Path("/"), Path("//")} or re.search(r"[%\\]", path)):
+            sys.exit("Set media_share.path to an absolute directory without traversal in .bench-linux.")
+        share["path"] = str(Path("/" + path.lstrip("/")))
+        if not matches(SHARE_USER, share.get("user")) or share["user"] == "root":
+            sys.exit("Set media_share.user to a safe non-root account in .bench-linux.")
+        if "interface" in share and (not matches(INTERFACE, share["interface"]) or share["interface"] == "lo"):
+            sys.exit("Set media_share.interface to a non-loopback interface name in .bench-linux.")
+    backup = settings.get("backup")
+    if backup is not None:
+        if not isinstance(backup, dict) or not all(nonempty_line(backup.get(key)) for key in ("repo", "password_file")):
+            sys.exit("Set backup.repo and backup.password_file to non-empty strings in .bench-linux.")
+        schedule = backup.get("schedule", BACKUP_SCHEDULE)
+        if not nonempty_line(schedule) or schedule.endswith("\\"):
+            sys.exit("Set backup.schedule to a systemd OnCalendar expression in .bench-linux.")
+        excludes = backup.get("excludes", [])
+        if not isinstance(excludes, list) or not all(isinstance(item, str) and "\0" not in item for item in excludes):
+            sys.exit("Set backup.excludes to a list of strings in .bench-linux.")
+    clients = settings.get("remote_clients", [])
+    if not isinstance(clients, list) or not all(matches(r"[A-Za-z0-9._-]{1,64}", alias) for alias in clients):
+        sys.exit("Set remote_clients to a list of SSH aliases in .bench-linux.")
+    return settings
 
 
 def replace_line(text, pattern, value, path):
@@ -60,6 +112,10 @@ def limine(menu, entry):
 SSH = "etc/ssh/sshd_config.d/20-publickey-only.conf"
 RTW89 = "etc/modprobe.d/rtw89.conf"
 COREDUMP = "etc/systemd/coredump.conf.d/bench.conf"
+DOCKER = "etc/docker/daemon.json"
+SAMBA = "etc/samba/smb.conf"
+SMB_IPV6 = ("ufw", "reject", "from", "::/0", "to", "any", "port", "445", "proto", "tcp", "comment", "bench-smb-ipv6")
+SMB_IPV6_SHOWN = "ufw reject 445/tcp comment 'bench-smb-ipv6'"
 ESPS = "(/boot|/efi|/boot/efi)"
 BOOT_CONFIG = f"{ESPS}/limine[.]conf"
 BOOT_OVERRIDE = f"{ESPS}/(EFI/limine|boot/limine|boot|limine)/limine[.]conf"
@@ -93,6 +149,20 @@ def files(settings, user, read, *, sysfs=Path("/sys")):
             "AuthenticationMethods publickey\n"
         ),
     }
+    try:
+        docker = read(DOCKER)
+    except FileNotFoundError:
+        docker = "{}"
+    try:
+        daemon = json.loads(docker)
+    except ValueError:
+        daemon = None
+    if not isinstance(daemon, dict):
+        sys.exit("Expected a JSON object in /etc/docker/daemon.json; left it unchanged.")
+    if daemon.get("log-driver") != "local":
+        daemon["log-driver"] = "local"
+        docker = json.dumps(daemon, indent=2) + "\n"
+    result[DOCKER] = docker
     pac = "etc/pacman.conf"
     result[pac] = replace_line(
         read(pac), r"^#?[ \t]*CheckSpace[ \t]*$", "CheckSpace", pac
@@ -208,7 +278,75 @@ def ssh_rules(settings):
     )
 
 
-def install(path, content, mode=None):
+def samba_rules(settings):
+    return f"ufw allow from {private_lan(settings)} to any port 445 proto tcp", SMB_IPV6_SHOWN
+
+
+def samba_config(settings):
+    share = settings["media_share"]
+    iface = share.get("interface")
+    if not iface:
+        routes = json.loads(output("ip", "-j", "-4", "route", "show", "default"))
+        iface = next((route["dev"] for route in routes
+                      if matches(INTERFACE, route.get("dev")) and route["dev"] != "lo"), None)
+    if not iface:
+        sys.exit("No IPv4 default-route interface; set media_share.interface in .bench-linux.")
+    return f"""[global]
+workgroup = WORKGROUP
+server role = standalone server
+server min protocol = SMB3_00
+server smb encrypt = desired
+map to guest = Never
+guest account = nobody
+bind interfaces only = yes
+interfaces = lo {iface}
+hosts allow = 127.0.0.1 {private_lan(settings)}
+hosts deny = 0.0.0.0/0
+load printers = no
+disable spoolss = yes
+
+[{share['name']}]
+path = {share['path']}
+valid users = {share['user']}
+read only = yes
+browseable = yes
+guest ok = no
+"""
+
+
+def validate_samba(candidate):
+    run("testparm", "-s", candidate)
+
+
+def provision_samba(share, owner, root):
+    directory = root / share["path"].lstrip("/")
+    if directory.resolve() != directory:
+        sys.exit("Refusing to set ownership on a media_share.path with symlink components.")
+    if sp.run(("pacman", "-Q", "samba"), check=False, stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode:
+        run("pacman", "-S", "--needed", "--noconfirm", "samba")
+    user = share["user"]
+    try:
+        account = pwd.getpwnam(user)
+    except KeyError:
+        run("useradd", "--system", "--no-create-home", "--shell", "/usr/bin/nologin", user)
+        account = pwd.getpwnam(user)
+    try:
+        group = grp.getgrnam(user)
+    except KeyError:
+        run("groupadd", "--system", user)
+        group = grp.getgrnam(user)
+    if account.pw_gid != group.gr_gid and user not in group.gr_mem:
+        run("usermod", "-aG", user, user)
+    directory.mkdir(mode=0o750, parents=True, exist_ok=True)
+    metadata = directory.stat()
+    uid = pwd.getpwnam(owner).pw_uid
+    if (metadata.st_uid, metadata.st_gid) != (uid, group.gr_gid):
+        os.chown(directory, uid, group.gr_gid)
+    if metadata.st_mode & 0o7777 != 0o750:
+        directory.chmod(0o750)
+
+
+def install(path, content, mode=None, *, validate=None):
     if path.is_symlink():
         sys.exit(
             f"Refusing to overwrite {path}; replace the symlink with a regular file."
@@ -229,6 +367,8 @@ def install(path, content, mode=None):
         os.chmod(tmp.name, 0o440 if sudo else mode)
         if sudo:
             run("visudo", "-cf", tmp.name)
+        if validate:
+            validate(tmp.name)
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
@@ -287,6 +427,12 @@ def activate(settings, changed):
     for rule in ssh_rules(settings):
         if rule not in added:
             run(*rule.split())
+    if settings.get("media_share"):
+        allow, reject = samba_rules(settings)
+        if allow not in added:
+            run(*allow.split())
+        if reject not in added:
+            run(*SMB_IPV6)
     if broad_ssh:
         run("ufw", "--force", "delete", "allow", "22")
     if not deny_incoming:
@@ -298,6 +444,8 @@ def activate(settings, changed):
     if SSH in changed and not sp.call(["systemctl", "is-active", "--quiet", "sshd"]):
         run("systemctl", "reload", "sshd")
     units = ["sshd", "ufw", "smartd"]
+    if settings.get("media_share"):
+        units.append("smb.service")
     if output("findmnt", "-n", "-o", "FSTYPE", "/") == "btrfs":
         units.append("btrfs-scrub@-.timer")
     for unit in units:
@@ -308,6 +456,8 @@ def activate(settings, changed):
             run("systemctl", "enable", "--now", unit)
         elif sp.call(["systemctl", "is-active", "--quiet", unit]):
             run("systemctl", "start", unit)
+        elif unit == "smb.service" and SAMBA in changed:
+            run("systemctl", "reload-or-restart", unit)
     if (
         settings.get("headless") is True
         and output("systemctl", "get-default") != "multi-user.target"
@@ -329,7 +479,7 @@ def activate(settings, changed):
 
 def main(root=Path("/")):
     os.environ["LC_ALL"] = "C"
-    settings = json.load(sys.stdin)
+    settings = read_settings(sys.stdin)
     user = os.environ["SUDO_USER"]
     if (
         settings.get("system") is not True
@@ -351,12 +501,20 @@ def main(root=Path("/")):
         allowed = {"ufw allow 22", *ssh_rules(settings)}
         if settings.get("t3_account"):
             allowed.update((lan_rule(settings), T3_IPV6_REJECT))
+        if settings.get("media_share"):
+            allowed.update(samba_rules(settings))
         for rule in output("ufw", "show", "added").splitlines():
             if rule.startswith("ufw ") and rule not in allowed:
                 sys.exit(
                     "Unexpected firewall rule. Review ufw show added before installing."
                 )
     paths = files(settings, user, lambda name: (root / name).read_text(), sysfs=root / "sys")
+    share = settings.get("media_share")
+    if share and online:
+        if share.get("interface") and not (root / "sys/class/net" / share["interface"]).exists():
+            sys.exit("Check media_share.interface against /sys/class/net.")
+        paths[SAMBA] = samba_config(settings)
+        provision_samba(share, user, root)
     changed = set()
     for name, content in paths.items():
         path = root / name
@@ -370,7 +528,9 @@ def main(root=Path("/")):
                 directory.mkdir(mode=0o755, parents=True, exist_ok=True)
                 if directory.stat().st_mode & 0o777 != 0o755:
                     directory.chmod(0o755)
-            written = install(path, content, mode=0o644 if name in (RTW89, COREDUMP) else None)
+            validator = validate_samba if name == SAMBA and shutil.which("testparm") else None
+            written = install(path, content, mode=0o644 if name in (RTW89, COREDUMP, DOCKER, SAMBA) else None,
+                              validate=validator)
         if written:
             changed.add(name)
     if pwd.getpwnam(user).pw_shell != "/usr/bin/zsh":

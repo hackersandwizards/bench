@@ -6,7 +6,7 @@ tui.status_line = ["current-dir", "git-branch", "model-with-reasoning", "context
 
 [mcp_servers.chrome-devtools]
 command = "bench-chrome-mcp.mjs"
-args = ["chrome-devtools-mcp@latest", "--headless", "--isolated", "--viewport=1920x1080", "--no-performance-crux", "--no-usage-statistics"]
+args = ["chrome-devtools-mcp@1.17.0", "--headless", "--isolated", "--viewport=1920x1080", "--no-performance-crux", "--no-usage-statistics"]
 
 [mcp_servers.chrome-devtools.env]
 NODE_DISABLE_COMPILE_CACHE = "1"

@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Back up the workstation to its configured restic repository."""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(REPO / 'linux'))
+from system import install, read_settings
+
+CACHE_PATTERNS = ('node_modules', '.venv', 'target', 'dist', '.astro', '.next', '.terraform',
+                  '.gradle', '__pycache__', 'build', 'coverage', '.cache', '*.tmp')
+CHECK = ('check', '--read-data-subset=5%')
+TAG = 'bench-backup'
+GROUP = 'host,tags'
+T3_DATA = '.t3/userdata'
+
+
+def restic(args, env, *, cwd=REPO):
+    sp.run(['restic', *args], env=env, cwd=cwd, stdin=sp.DEVNULL, stdout=sp.DEVNULL,
+           stderr=sp.DEVNULL, check=True)
+
+
+def restic_env(config):
+    password_file = Path(config['password_file']).expanduser()
+    env = {**os.environ, 'RESTIC_REPOSITORY': config['repo'],
+           'RESTIC_PASSWORD_FILE': str(REPO / password_file)}
+    for key in ('RESTIC_PASSWORD', 'RESTIC_PASSWORD_COMMAND', 'RESTIC_REPOSITORY_FILE'):
+        env.pop(key, None)
+    return env
+
+
+def sources(home, settings):
+    protected = [Path('/srv/media'), home / '.local/share/strata']
+    if share := settings.get('media_share'):
+        protected.append(Path(share['path']))
+    paths = [home / T3_DATA / name for name in ('settings.json', 'secrets', 'attachments')]
+    paths += [home / name for name in ('dev', 'opt', '.claude', '.config/gws', '.mcp-auth', '.ssh',
+                                       '.local/share/atuin')]
+    paths.append(REPO / 'secrets.zsh')
+    return ([p for p in paths if p.exists() and not any(p.is_relative_to(blocked) for blocked in protected)],
+            protected)
+
+
+def literal_pattern(path):
+    return re.sub(r'([*?\[\]\\])', r'\\\1', str(path))
+
+
+def backup(home, settings, state, env, paths, protected):
+    user_excludes = settings['backup'].get('excludes', [])
+    excludes = [f'{literal_pattern(home / folder)}/**/{pattern}'
+                for folder in ('dev', 'opt') for pattern in CACHE_PATTERNS]
+    excludes += [*user_excludes, *(literal_pattern(path) for path in protected)]
+    db = home / T3_DATA / 'statev2.sqlite'
+    with tempfile.TemporaryDirectory(prefix='snapshot-', dir=state) as work:
+        inputs = list(paths)
+        if db.exists():
+            # The output path is relative to the private directory, not interpolated into a dot command.
+            sp.run(['sqlite3', '-batch', '-readonly', '-init', '/dev/null',
+                    '-cmd', '.timeout 10000', str(db), '.backup statev2.sqlite'],
+                   cwd=work, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+            inputs.append(db.name)
+        if not inputs:
+            raise FileNotFoundError
+        restic(['backup', '--tag', TAG, '--group-by', GROUP,
+                *(f'--exclude={pattern}' for pattern in excludes), '--', *inputs], env, cwd=work)
+    restic(['forget', '--prune', '--keep-daily', '14', '--keep-weekly', '8', '--keep-monthly', '6',
+            '--tag', TAG, '--group-by', GROUP], env)
+    restic(CHECK, env)
+
+
+def status(summary):
+    try:
+        last = json.loads(summary.read_text())
+        timestamp = datetime.fromisoformat(last['timestamp'])
+        code = last['exit_code']
+        if last['status'] not in ('ok', 'failed') or type(code) is not int:
+            raise ValueError
+    except FileNotFoundError:
+        print('bench-backup: no runs recorded')
+        return 1
+    except (OSError, ValueError, TypeError, KeyError):
+        print('bench-backup: cannot read last-run status')
+        return 1
+    print(f"bench-backup: {last['status']} at {timestamp.isoformat()} (exit {code})")
+    return int(last['status'] != 'ok' or code != 0)
+
+
+def stop(_signal, _frame):
+    raise KeyboardInterrupt
+
+
+def record_run(home, settings, summary, env, paths, protected):
+    state = summary.parent
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if state.is_symlink():
+        sys.exit('bench-backup: refusing a symlinked state directory')
+    state.chmod(0o700)
+    fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit('bench-backup: another backup is running')
+        started = time.monotonic()
+        code = 1
+        try:
+            backup(home, settings, state, env, paths, protected)
+            code = 0
+        except sp.CalledProcessError as error:
+            code = error.returncode if error.returncode > 0 else 128 - error.returncode
+            print(f'bench-backup: {Path(error.cmd[0]).name} {error.cmd[1]} failed (exit {code})', file=sys.stderr)
+        except OSError:
+            print('bench-backup: cannot access backup inputs or tools', file=sys.stderr)
+        except KeyboardInterrupt:
+            code = 130
+            print('bench-backup: interrupted', file=sys.stderr)
+        finally:
+            install(summary, json.dumps({
+                'timestamp': datetime.now(UTC).isoformat(timespec='seconds'),
+                'status': 'failed' if code else 'ok', 'exit_code': code,
+                'duration_s': round(time.monotonic() - started, 3),
+            }) + '\n', 0o600)
+        if not code:
+            print('bench-backup: backup, retention and check completed')
+        return code
+    finally:
+        os.close(fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command', choices=('run', 'status', 'check'), default='run', nargs='?')
+    parser.add_argument('--dry-run', action='store_true', help='show the plan without running SQLite or restic')
+    args = parser.parse_args()
+    try:
+        with (REPO / '.bench-linux').open() as source:
+            settings = read_settings(source)
+    except FileNotFoundError:
+        settings = {}
+    except OSError:
+        sys.exit('bench-backup: cannot read .bench-linux')
+    if not (config := settings.get('backup')):
+        print('bench-backup: not configured in .bench-linux')
+        return 0
+    home = Path.home()
+    summary = home / '.local/state/bench-backup/last-run.json'
+    if args.command == 'status':
+        return status(summary)
+    paths, protected = sources(home, settings)
+    if args.dry_run:
+        if args.command == 'run':
+            snapshot = ' with a T3 SQLite snapshot' if (home / T3_DATA / 'statev2.sqlite').exists() else ''
+            print(f'bench-backup: would back up {len(paths)} existing paths{snapshot}, apply retention and check 5%')
+        else:
+            print('bench-backup: would check 5% of repository data')
+        return 0
+    try:
+        env = restic_env(config)
+        if args.command == 'check':
+            restic(CHECK, env)
+            print('bench-backup: check completed')
+            return 0
+        signal.signal(signal.SIGTERM, stop)
+        return record_run(home, settings, summary, env, paths, protected)
+    except sp.CalledProcessError as error:
+        sys.exit(f'bench-backup: check failed (exit {error.returncode})')
+    except (OSError, RuntimeError):
+        sys.exit('bench-backup: cannot access backup state or tools')
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    sys.exit(main())

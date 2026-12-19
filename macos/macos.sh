@@ -94,14 +94,24 @@ defaults write com.apple.screensaver askForPasswordDelay -int 0
 # Gatekeeper's first-open assessment (notarization check) entirely; only
 # baseline code-signature validation at exec remains.
 defaults write com.apple.LaunchServices LSQuarantine -bool false
-# Application Firewall on (signed apps allowed) and client sleep schedule:
-# battery 5/10 min (no Power Nap), charger 15/30 min (no Wake-on-LAN).
+# Battery: no Power Nap or Wake-on-LAN. AC: allow Wake-on-LAN.
 if sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on --setallowsigned on >/dev/null \
-    && sudo pmset -b displaysleep 5 sleep 10 powernap 0 -c displaysleep 15 sleep 30 womp 0; then
-  ok "Firewall enabled (signed apps allowed) and client sleep schedule set"
+    && sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setstealthmode on >/dev/null \
+    && sudo pmset -b displaysleep 5 sleep 10 powernap 0 womp 0 \
+    && sudo pmset -c displaysleep 15 sleep 30 womp 1; then
+  ok "Firewall and Stealth Mode enabled; client sleep schedule set"
 else
   warn "Could not apply Firewall or pmset settings (sudo required) — re-run ./macos.sh"
 fi
+
+# ============================================================================
+# Spotlight: skip existing app caches and backup data
+# ============================================================================
+for unindexed in "$HOME/.t3" "$HOME/.cache/huggingface" "$HOME/Backups"; do
+  if [[ -d $unindexed && ! -e $unindexed/.metadata_never_index ]]; then
+    touch "$unindexed/.metadata_never_index"
+  fi
+done
 
 # ============================================================================
 # Software Updates: fully automatic

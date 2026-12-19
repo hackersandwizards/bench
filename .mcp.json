@@ -7,7 +7,7 @@
       },
       "command": "bench-chrome-mcp.mjs",
       "args": [
-        "chrome-devtools-mcp@latest",
+        "chrome-devtools-mcp@1.17.0",
         "--headless",
         "--isolated",
         "--viewport=1920x1080",

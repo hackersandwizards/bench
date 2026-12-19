@@ -18,7 +18,7 @@ The wizard finds its own folder. It offers these steps:
 
 The wizard can set Pi web searches to run without the Curator. It creates a private `~/.pi/agent/web-search.json` and leaves existing files alone. The extension can store credentials in that file, so bench does not symlink or export it. If you already have a Pi web search config, run `/curator off` at the Pi prompt to change it.
 
-`./macos.sh` sets about 60 macOS system defaults, the default apps, the macOS Application Firewall (with signed apps allowed) and the thin-client sleep schedule (`pmset` battery 5/10 min without Power Nap, charger 15/30 min without Wake-on-LAN); the wizard offers it as one of its steps. Zed opens txt/md/json/yaml/toml, Ghostty runs .sh/.command/.tool. Its trackpad and keyboard defaults apply after a logout.
+`./macos.sh` sets about 60 macOS system defaults, the default apps, the macOS Application Firewall (signed apps allowed, Stealth Mode on) and the thin-client sleep schedule (battery 5/10 min without Power Nap or Wake-on-LAN, charger 15/30 min with Wake-on-LAN); the wizard offers it as one of its steps. Zed opens txt/md/json/yaml/toml, Ghostty runs .sh/.command/.tool. Its trackpad and keyboard defaults apply after a logout. It marks existing `~/.t3`, `~/.cache/huggingface` and `~/Backups` directories to skip Spotlight indexing.
 
 The Dock, Finder sidebar and Moom steps replace your own layout with the snapshots in `docs/`. Say no to them to keep yours.
 
@@ -26,7 +26,7 @@ The Mac wizard uses [macos/Brewfile](../macos/Brewfile), the same list as `brew 
 
 static.adguard.com drops TLS handshakes on some routes, so the adguard cask download hangs. The wizard's `brew bundle` step works around it and pre-seeds brew's cache from AdGuard's adtidy.org mirror. A manual `brew bundle` run skips that workaround.
 
-Accept Stow before installing mise tools. Both installers link `home/` and their own overlay, `macos/home/` or `linux/home/`. The shared mise config supplies Bun, Node, uv and the `cswap` CLI. The Mac adds `yt-dlp`. Linux adds its development tools, including Ruby, npm, Ruff and Scrapling. Both install pi, Codex, `gws`, `chrome-devtools-mcp` and `mcp-remote` from [docs/buns.txt](buns.txt).
+Accept Stow before installing mise tools. Both installers link `home/` and their own overlay, `macos/home/` or `linux/home/`. The shared mise config supplies Bun, Node, uv and the `cswap` CLI. The Mac adds `yt-dlp` and uses mise shims by default; set `BENCH_MISE_ACTIVATE=1` before sourcing `init.zsh` to enable per-directory activation. Homebrew supplies `gh` for mise's GitHub credentials. Linux adds its development tools, including Ruby, npm, Ruff and Scrapling. Both install pi, Codex, `gws`, `chrome-devtools-mcp` and `mcp-remote` from [docs/buns.txt](buns.txt).
 
 On an existing machine, `bench-update` refreshes those links before updating mise. If Stow reports a conflict, move the named file aside and rerun `bench-update`.
 

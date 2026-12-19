@@ -9,7 +9,15 @@ import sys
 import tomllib
 from pathlib import Path
 
-from system import T3_IPV6_REJECT, install, lan_rule, output, run
+from system import (
+    BACKUP_SCHEDULE,
+    T3_IPV6_REJECT,
+    install,
+    lan_rule,
+    output,
+    read_settings,
+    run,
+)
 
 HERE = Path(__file__).resolve().parent
 CSWAP = """[Unit]
@@ -23,6 +31,9 @@ RestartSec=60
 [Install]
 WantedBy=default.target
 """
+
+# Keep explicit local opt-ins when filling missing defaults.
+LOCAL_ENV = {"CHROME_MCP_SEED_DOMAINS", "T3CODE_TELEMETRY_ENABLED", "T3CODE_OTEL_SDK_DISABLED"}
 
 # The values service.env sets for T3, for the commands Codex runs.
 CODEX_ENV = {
@@ -90,7 +101,7 @@ def configure(home):
         key = entry.partition("=")[0]
         pattern = rf"^[ \t]*(?:export[ \t]+)?{key}[ \t]*=.*$"
         if re.search(pattern, content, re.MULTILINE):
-            if key != "CHROME_MCP_SEED_DOMAINS":
+            if key not in LOCAL_ENV:
                 content = re.sub(pattern, entry, content, flags=re.MULTILINE)
         else:
             if content and not content.endswith("\n"):
@@ -103,6 +114,50 @@ def configure(home):
     path_changed = install(config / "environment.d/90-bench.conf", manager_env)
     unit_changed = install(config / "systemd/user/cswap.service", CSWAP)
     return env_changed, path_changed, unit_changed
+
+
+def configure_backup(home, backup, *, online):
+    schedule = backup.get("schedule", BACKUP_SCHEDULE)
+    script = str(HERE / "bin/bench-backup")
+    if re.search(r'[\r\n"\\$]', script):
+        sys.exit("Use a bench path without quotes, backslashes, newlines or $ for backups.")
+    script = script.replace("%", "%%")
+    if online and sp.call(
+        ["systemd-analyze", "calendar", "--", schedule], stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+    ):
+        sys.exit("Set backup.schedule to a valid systemd OnCalendar expression in .bench-linux.")
+    units = home / ".config/systemd/user"
+    service_changed = install(units / "bench-backup.service", f"""[Unit]
+Description=Bench restic backup
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+ExecStart="{script}" run
+""", 0o644)
+    timer_changed = install(units / "bench-backup.timer", f"""[Unit]
+Description=Bench restic backup schedule
+
+[Timer]
+OnCalendar={schedule}
+Persistent=true
+RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target
+""", 0o644)
+    if online:
+        manager = ("systemctl", "--user")
+        timer = "bench-backup.timer"
+        if service_changed or timer_changed:
+            run(*manager, "daemon-reload")
+        if sp.call([*manager, "is-enabled", "--quiet", timer]):
+            run(*manager, "enable", "--now", timer)
+        elif sp.call([*manager, "is-active", "--quiet", timer]):
+            run(*manager, "start", timer)
+        elif timer_changed:
+            run(*manager, "restart", timer)
 
 
 def connect(account):
@@ -281,26 +336,25 @@ def main():
     if sys.argv[1:] == ["--codex-env"]:
         codex_env(Path.home() / ".codex/config.toml")
         return
-    settings = json.load(sys.stdin)
+    settings = read_settings(sys.stdin)
     account = settings.get("t3_account")
-    if not account and not settings.get("lan"):
-        return
-    if (
-        not account
-        or not re.fullmatch(r"[^@\s-][^@\s]*@[^@\s]+", account)
-        or not settings.get("lan")
-    ):
+    if account and (not re.fullmatch(r"[^@\s-][^@\s]*@[^@\s]+", account) or not settings.get("lan")):
         sys.exit("Set t3_account and lan together in .bench-linux.")
+    online = Path("/run/systemd/system").is_dir()
+    home = Path.home()
+    if backup := settings.get("backup"):
+        configure_backup(home, backup, online=online)
+    if not account:
+        return
     rule = lan_rule(settings)
-    if Path("/run/systemd/system").is_dir():
+    if online:
         require_outside_t3()
     os.environ["LC_ALL"] = "C"
-    home = Path.home()
     user = output("id", "-un")
     if "docker" not in output("id", "-nG", user).split():
         run("sudo", "-n", "usermod", "-aG", "docker", user)
     changes = configure(home)
-    if Path("/run/systemd/system").is_dir():
+    if online:
         activate(user, home, rule, account, changes)
 
 

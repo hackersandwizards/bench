@@ -103,6 +103,45 @@ maintenance_report() {
   "$@"
 }
 
+check_t3_schedule_health() {
+  local db="${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" bytes rows task flags count=0
+  [[ -f $db ]] || return 0
+  if bytes=$(stat -c %s -- "$db" 2>/dev/null || stat -f %z "$db" 2>/dev/null); then
+    LC_ALL=C awk -v bytes="$bytes" 'BEGIN {
+      if (bytes >= 1073741824) printf "  statev2.sqlite: %.2f GiB\n", bytes/1073741824
+      else printf "  statev2.sqlite: %.2f MiB\n", bytes/1048576
+    }'
+  fi
+  if ! rows=$(sqlite3 -batch -readonly -init /dev/null -list -separator '|' "$db" "
+    SELECT CASE WHEN task_id NOT GLOB '*[^A-Za-z0-9._-]*' THEN task_id ELSE '(task ID unavailable)' END,
+      CASE WHEN trim(coalesce(gate_script,''), char(9,10,13,32)) = '' THEN 'gate' ELSE '' END ||
+      CASE WHEN last_run_status IN ('succeeded','failed')
+        AND coalesce(last_run_queued, 0) = 0 AND pending_outcome_message_id IS NULL
+        AND julianday(last_run_at) < julianday('now','-8 days') THEN ' stale' ELSE '' END
+    FROM scheduled_tasks WHERE enabled = 1 ORDER BY task_id;" 2>/dev/null); then
+    warn 'Cannot read T3 scheduled task health from statev2.sqlite'
+    return
+  fi
+  if [[ -n $rows ]]; then
+    while IFS='|' read -r task flags; do
+      count=$((count + 1))
+      if [[ $flags == *gate* ]]; then warn "$task: missing gate_script"; fi
+      if [[ $flags == *stale* ]]; then warn "$task: last completed run is older than 8 days"; fi
+    done <<< "$rows"
+  fi
+  echo "  $count active T3 scheduled tasks"
+}
+
+check_backup_status() {
+  local settings="$REPO_ROOT/.bench-linux" summary
+  [[ -r $settings ]] && jaq -e '.backup != null' "$settings" >/dev/null 2>&1 || return 0
+  if summary=$("$REPO_ROOT/linux/bin/bench-backup" status 2>&1); then
+    ok "$summary"
+  else
+    warn "$summary"
+  fi
+}
+
 check_bench_schedules() {
   local mode=${1:-report} t3_home=${T3CODE_HOME:-$HOME/.t3}
   local db rows name status missing_schedules=() thread prompt

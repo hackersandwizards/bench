@@ -1,5 +1,4 @@
-# mise shims serve non-interactive shells and apps; interactive shells get
-# `mise activate` from init.zsh on top.
+# mise shims serve non-interactive shells and the Mac client. See init.zsh for activation.
 if [[ $OSTYPE == darwin* ]]; then
   source "$ZSH_SETTINGS_DIR/macos/exports.zsh"
   export CLAUDE_CODE_TMPDIR="$HOME/Library/Caches/claude-code-tmp"

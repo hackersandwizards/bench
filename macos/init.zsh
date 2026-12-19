@@ -1,16 +1,5 @@
-# Set the completion path before compinit and load fzf before the history bindings.
+# Set the Homebrew completion path before compinit.
 fpath=("$BENCH_BREW"/share/zsh/site-functions ${fpath:#/usr/local/share/zsh/site-functions})
-
-# --- Completion & key bindings (interactive shells only) ---
-# Both scripts save and restore the whole option set via `eval options=(...)`,
-# which trips "(eval):1: can't change option: zle". zle is read-only, so
-# restoring it errors. The bindings still install; the error is pure noise on
-# every shell start, so silence both. (completion.zsh also emits harmless
-# compdef warnings, since it is sourced before compinit.)
-if [[ $- == *i* ]]; then
-  source "$BENCH_BREW/opt/fzf/shell/completion.zsh" 2>/dev/null
-  source "$BENCH_BREW/opt/fzf/shell/key-bindings.zsh" 2>/dev/null
-fi
 
 alias b="brew"
 alias localip="ipconfig getifaddr en0"

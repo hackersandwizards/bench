@@ -1,5 +1,6 @@
 # Core, bench and hooks
 brew "git"
+brew "gh"
 brew "stow"
 brew "mise"
 brew "just"

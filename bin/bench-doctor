@@ -136,6 +136,8 @@ if [[ $OSTYPE == linux* ]]; then
   echo
   echo "=== T3 maintenance schedules ==="
   check_bench_schedules
+  check_t3_schedule_health
+  check_backup_status
 fi
 
 echo
@@ -366,10 +368,14 @@ echo "=== Startup ==="
 zsh -i -c exit >/dev/null 2>&1   # warm-up: absorb any stale-cache regeneration
 # A clean interactive shell prints nothing on stderr; capture it so a silent
 # startup error (like fzf's "can't change option: zle") surfaces as a warning.
-startup_err=$(zsh -i -c exit 2>&1 >/dev/null)
-if [[ -z "$startup_err" ]]; then
+startup_status=0
+startup_err=$(zsh -i -c exit 2>&1 >/dev/null) || startup_status=$?
+if (( startup_status )); then
+  warn "interactive startup exited $startup_status"
+fi
+if [[ -z "$startup_err" ]] && (( startup_status == 0 )); then
   ok "interactive startup clean (no stderr)"
-else
+elif [[ -n "$startup_err" ]]; then
   warn "interactive startup emits stderr:"
   printf '%s\n' "$startup_err" | indent
 fi

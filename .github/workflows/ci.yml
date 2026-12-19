@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: jdx/mise-action@v3
+        with:
+          install: false
+      - name: Install Linux test dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y lsof sqlite3 stow zsh
+      - name: Install Mac test dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash sqlite stow
+          echo "$(brew --prefix sqlite)/bin" >> "$GITHUB_PATH"
+      - name: Test and lint
+        shell: bash
+        run: |
+          tools=(just@latest shellcheck@latest ruff@latest jaq@latest betterleaks@latest)
+          mise install "${tools[@]}"
+          mise exec "${tools[@]}" -- just lint
+          mise exec "${tools[@]}" -- just test

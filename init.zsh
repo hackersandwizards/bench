@@ -64,7 +64,8 @@ _init_cache atuin init zsh
 
 if [[ $OSTYPE == darwin* ]]; then
   source "$ZSH_SETTINGS_DIR/macos/init.zsh"
-elif [[ -o interactive ]]; then
+fi
+if [[ -o interactive ]]; then
   _init_cache fzf --zsh
 fi
 
@@ -123,8 +124,10 @@ zstyle ':fzf-tab:complete:kill:*' fzf-preview 'ps -p $word -o pid,user,%cpu,%mem
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
 
-# mise switches tool versions per directory through a precmd hook. Never
-# _init_cache it: the output embeds the PATH of the shell that generated it.
-eval "$(mise activate zsh)"
+# Linux needs per-directory tool activation. The Mac client uses shims by default.
+if [[ $OSTYPE != darwin* || ${BENCH_MISE_ACTIVATE:-0} == 1 ||
+      :$PATH: != *":$HOME/.local/share/mise/shims:"* ]]; then
+  eval "$(mise activate zsh)"
+fi
 
-[[ -n "$ZSH_PROFILE" ]] && zprof
+if [[ -n "$ZSH_PROFILE" ]]; then zprof; fi

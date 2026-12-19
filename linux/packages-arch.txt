@@ -6,6 +6,7 @@ curl
 openssh
 python
 sqlite
+restic
 jq
 ufw
 smartmontools

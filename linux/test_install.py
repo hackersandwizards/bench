@@ -234,6 +234,8 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(service_env.stat().st_mode & 0o777, 0o600)
             self.assertEqual(codex_cfg.stat().st_mode & 0o777, 0o600)
             self.assertIn("QONTO_CLI_STORE_CLEARTEXT=1\n", service_env.read_text())
+            self.assertIn("T3CODE_TELEMETRY_ENABLED=false\n", service_env.read_text())
+            self.assertIn("T3CODE_OTEL_SDK_DISABLED=true\n", service_env.read_text())
             self.assertIn("QONTO_CLI_STORE_CLEARTEXT=1\n", manager_env.read_text())
             self.assertEqual(
                 tomllib.loads(codex_cfg.read_text())["shell_environment_policy"]["set"][
@@ -555,7 +557,7 @@ class InstallTest(unittest.TestCase):
     def test_system(self):
         before = "etc/ufw/before.rules"
         pac = "etc/pacman.conf"
-        base = {before: "*filter\nCOMMIT\n", pac: "[options]\n#CheckSpace\n"}
+        base = {before: "*filter\nCOMMIT\n", pac: "[options]\n#CheckSpace\n", system.DOCKER: "{}"}
         settings = {"router": str(IPv4Address(socket.INADDR_LOOPBACK))}
         files = system.files(settings, "fixture", base.__getitem__)
         self.assertEqual(files[pac], "[options]\nCheckSpace\n")
@@ -702,7 +704,7 @@ class StrataTest(unittest.TestCase):
 
 class SystemPolicyTest(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.rtw89 = self.root / "etc/modprobe.d/rtw89.conf"
         self.nm = self.root / "etc/NetworkManager/conf.d/90-wifi-powersave-off.conf"
         (self.root / "sys/class/net/wlan0").mkdir(parents=True)
@@ -720,6 +722,170 @@ class SystemPolicyTest(unittest.TestCase):
         ):
             user.return_value.pw_shell = "/usr/bin/zsh"
             system.main(self.root)
+
+    def test_docker_log_driver_merges_and_is_idempotent(self):
+        path = self.root / "etc/docker/daemon.json"
+        path.parent.mkdir()
+        path.write_text('{"storage-driver":"overlay2","log-driver":"json-file"}')
+        path.chmod(0o600)
+        self.apply_policy()
+        self.assertEqual(json.loads(path.read_text()), {
+            "storage-driver": "overlay2", "log-driver": "local",
+        })
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        before = path.stat()
+        self.apply_policy()
+        self.assertEqual(path.stat().st_ino, before.st_ino)
+
+    def test_invalid_docker_config_is_not_overwritten(self):
+        path = self.root / system.DOCKER
+        path.parent.mkdir()
+        path.write_text("[1, 2]")
+        with self.assertRaisesRegex(SystemExit, "Expected a JSON object"):
+            self.apply_policy()
+        self.assertEqual(path.read_text(), "[1, 2]")
+
+    def test_optional_settings_reject_invalid_values(self):
+        share = {"name": "Media", "path": "/srv/media", "user": "media"}
+        for settings, field in (
+            ({"media_share": {**share, "name": "[global]"}}, "media_share"),
+            ({"media_share": {**share, "path": "/srv/../etc"}}, "media_share"),
+            ({"media_share": {**share, "path": "/srv/media\nread only = no"}}, "media_share"),
+            ({"media_share": {**share, "user": "-root"}}, "media_share"),
+            ({"media_share": {**share, "interface": "lan lo"}}, "media_share"),
+            ({"remote_clients": ["client;command"]}, "remote_clients"),
+            ({"backup": {"repo": ""}}, "backup"),
+            ({"backup": {"repo": "sftp:fixture:/backup", "password_file": "/fixture", "excludes": [1]}}, "backup"),
+            ({"backup": {"repo": "sftp:fixture:/backup", "password_file": "/fixture", "schedule": "daily\n[Service]"}}, "backup"),
+        ):
+            with self.subTest(field=field, settings=settings), self.assertRaisesRegex(SystemExit, field):
+                self.apply_policy(**settings)
+
+    def test_media_config_and_firewall(self):
+        share = {"name": "Media", "path": "/srv/media", "user": "media"}
+        settings = {"lan": "10.0.0.0/24", "media_share": share}
+        with patch("system.output", return_value='[{"dev":"eth0"}]') as output:
+            config = system.samba_config(settings)
+        output.assert_called_once_with("ip", "-j", "-4", "route", "show", "default")
+        for line in ("interfaces = lo eth0", "hosts allow = 127.0.0.1 10.0.0.0/24",
+                     "server min protocol = SMB3_00", "map to guest = Never",
+                     "[Media]", "path = /srv/media", "valid users = media",
+                     "read only = yes", "guest ok = no"):
+            self.assertIn(line, config.splitlines())
+        self.assertIn("interfaces = lo lan0", system.samba_config({
+            **settings, "media_share": {**share, "interface": "lan0"},
+        }).splitlines())
+        self.assertEqual(system.samba_rules(settings), (
+            "ufw allow from 10.0.0.0/24 to any port 445 proto tcp",
+            "ufw reject 445/tcp comment 'bench-smb-ipv6'",
+        ))
+
+    def test_samba_provision_firewall_and_service_are_idempotent(self):
+        share = {"name": "Media", "path": "/srv/media", "user": "media", "interface": "wlan0"}
+        config = {"system": True, "router": "192.0.2.1", "lan": "10.0.0.0/24", "media_share": share}
+        (self.root / "run/systemd/system").mkdir(parents=True)
+        allowed = list(system.ssh_rules(config))
+        ssh = ("port 22\nauthenticationmethods publickey\npubkeyauthentication yes\n"
+               "passwordauthentication no\nkbdinteractiveauthentication no\npermitrootlogin no")
+        answers = {("sshd", "-T"): ssh, ("ufw", "status", "verbose"): "Status: active\nDefault: deny (incoming)",
+                   ("findmnt", "-n", "-o", "FSTYPE", "/"): "ext4"}
+        installed = False
+
+        def output(*args):
+            if args == ("ufw", "show", "added"):
+                return "\n".join(allowed)
+            if args[:2] == ("systemctl", "show"):
+                return "disabled" if args[-1] == "smb.service" and not installed else "enabled"
+            return answers[args]
+
+        media = self.root / "srv/media"
+        smb = self.root / system.SAMBA
+        with (
+            patch.dict(os.environ, SUDO_USER="fixture"),
+            patch("system.output", side_effect=output),
+            patch("system.run") as run,
+            patch("system.sp.call", return_value=0),
+            patch("system.sp.run") as probe,
+            patch("system.shutil.which", return_value="/usr/bin/testparm"),
+            patch("system.os.chown") as chown,
+            patch("system.grp.getgrnam", return_value=SimpleNamespace(gr_gid=os.getgid(), gr_mem=[])),
+            patch("system.pwd.getpwnam") as user,
+        ):
+            owner = SimpleNamespace(pw_shell="/usr/bin/zsh", pw_uid=os.getuid())
+            account = SimpleNamespace(pw_gid=os.getgid())
+            user.side_effect = [KeyError("media"), account, owner, owner]
+            probe.return_value.returncode = 1
+            with patch("sys.stdin", io.StringIO(json.dumps(config))):
+                system.main(self.root)
+            self.assertIn(call("pacman", "-S", "--needed", "--noconfirm", "samba"), run.call_args_list)
+            self.assertIn(call("useradd", "--system", "--no-create-home", "--shell", "/usr/bin/nologin", "media"), run.call_args_list)
+            self.assertIn(call(*system.samba_rules(config)[0].split()), run.call_args_list)
+            self.assertIn(call(*system.SMB_IPV6), run.call_args_list)
+            self.assertIn(call("systemctl", "enable", "--now", "smb.service"), run.call_args_list)
+            self.assertTrue(any(c.args[:2] == ("testparm", "-s") for c in run.call_args_list))
+            self.assertEqual(media.stat().st_mode & 0o777, 0o750)
+            self.assertEqual(smb.stat().st_mode & 0o777, 0o644)
+            chown.assert_not_called()
+            self.assertFalse(any(c.args[0] == "chattr" for c in run.call_args_list))
+
+            installed = True
+            probe.return_value.returncode = 0
+            allowed.extend(system.samba_rules(config))
+            user.side_effect = lambda name: account if name == "media" else owner
+            run.reset_mock()
+            before = smb.stat()
+            with patch("sys.stdin", io.StringIO(json.dumps(config))):
+                system.main(self.root)
+            run.assert_not_called()
+            self.assertEqual(smb.stat().st_ino, before.st_ino)
+
+            config["media_share"]["name"] = "ReadOnly"
+            with patch("sys.stdin", io.StringIO(json.dumps(config))):
+                system.main(self.root)
+            self.assertIn(call("systemctl", "reload-or-restart", "smb.service"), run.call_args_list)
+            self.assertIn("[ReadOnly]", smb.read_text())
+
+    def test_backup_units_are_independent_of_t3_and_idempotent(self):
+        settings = {"backup": {"repo": "/backup", "password_file": "/fixture"}}
+        with (
+            patch("sys.stdin", io.StringIO(json.dumps(settings))),
+            patch("sys.argv", ["services.py"]),
+            patch("services.Path.home", return_value=self.root),
+            patch("services.run") as run,
+            patch("services.sp.call", side_effect=lambda argv, **_: int(argv[0] != "systemd-analyze")),
+        ):
+            services.main()
+        units = self.root / ".config/systemd/user"
+        service = (units / "bench-backup.service").read_text()
+        self.assertIn("Nice=15\nIOSchedulingClass=idle", service)
+        self.assertIn(f'ExecStart="{services.HERE / "bin/bench-backup"}" run', service)
+        timer = units / "bench-backup.timer"
+        self.assertIn("OnCalendar=*-*-* 03:15:00\nPersistent=true\nRandomizedDelaySec=15m", timer.read_text())
+        before = timer.stat()
+        with patch("services.run") as rerun, patch("services.sp.call", return_value=0):
+            services.configure_backup(self.root, settings["backup"], online=True)
+        self.assertEqual(timer.stat().st_ino, before.st_ino)
+        rerun.assert_not_called()
+        if Path("/run/systemd/system").is_dir():
+            self.assertIn(call("systemctl", "--user", "enable", "--now", "bench-backup.timer"), run.call_args_list)
+        with patch("services.run") as rerun, patch("services.sp.call", return_value=0):
+            services.configure_backup(self.root, {**settings["backup"], "schedule": "weekly"}, online=True)
+        self.assertIn("OnCalendar=weekly", timer.read_text())
+        self.assertEqual(rerun.call_args_list, [
+            call("systemctl", "--user", "daemon-reload"),
+            call("systemctl", "--user", "restart", "bench-backup.timer"),
+        ])
+
+    def test_telemetry_defaults_keep_existing_override(self):
+        env = self.root / ".t3/service.env"
+        env.parent.mkdir()
+        env.write_text("export T3CODE_TELEMETRY_ENABLED=true\n")
+        services.configure(self.root)
+        self.assertIn("export T3CODE_TELEMETRY_ENABLED=true", env.read_text().splitlines())
+        self.assertIn("T3CODE_OTEL_SDK_DISABLED=true", env.read_text().splitlines())
+        before = env.stat()
+        services.configure(self.root)
+        self.assertEqual(env.stat().st_ino, before.st_ino)
 
     def test_power_profile_validation(self):
         for profile in ("performance", "balanced", "power-saver", None):

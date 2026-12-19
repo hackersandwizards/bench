@@ -33,14 +33,31 @@ Copy `.bench-linux.example` to `.bench-linux` (ignored by Git) and set only what
 | `local_llm` | `"strata"` installs [Strata](#local-inference-on-amd-rx-9070-xt) |
 | `t3_account`, `lan` | verified T3 email and private IPv4 subnet in CIDR notation; both enable [services](#t3-service) |
 | `hub` | URL of your trusted [agent configuration repository](#agent-configuration-hub) |
+| `media_share` | `null` by default; with `system`, enables [read-only SMB](#media-share) |
+| `backup` | `null` by default; configures [restic backups](#backups) independently of T3 |
+| `remote_clients` | `[]` by default; optional SSH aliases, 1–64 letters, digits, dots, underscores or hyphens; bench does not connect to them |
 
 ### System policy
 
-Test SSH key login on port 22 first. `system: true` keeps sudo passwordless for your user. It disables root SSH login, requires public keys, and limits TCP port 22 to the configured RFC1918 `lan` and Tailscale peers on `tailscale0`. Apply from the console or a tested LAN or Tailscale IPv4 SSH session. Before tightening UFW, the installer refuses SSH clients outside the configured LAN and Tailscale's IPv4 range. It adds the scoped rules before removing the old unrestricted SSH rule. It also drops IGMP queries from `router`, sets zsh as your shell and configures logging, limits, disk checks and monitoring.
+Test SSH key login on port 22 first. `system: true` keeps sudo passwordless for your user. It disables root SSH login, requires public keys, and limits TCP port 22 to the configured RFC1918 `lan` and Tailscale peers on `tailscale0`. Apply from the console or a tested LAN or Tailscale IPv4 SSH session. Before tightening UFW, the installer refuses SSH clients outside the configured LAN and Tailscale's IPv4 range. It adds the scoped rules before removing the old unrestricted SSH rule. It also drops IGMP queries from `router`, sets zsh as your shell and configures logging, limits, disk checks and monitoring. Docker's default log driver is set to the rotating `local` driver without replacing other daemon settings. It takes effect after a Docker daemon restart and applies to newly created containers.
+
+### Media share
+
+To serve media on the LAN, set `media_share` to an object such as `{"name":"Media","path":"/srv/media","user":"media"}`. Choose a share name with 1–32 letters, digits, underscores or hyphens and a non-root Unix account name. Use an absolute directory without `..` or symlink components. Bench owns `/etc/samba/smb.conf` and sets the share directory to mode `0750` with the installing user as owner and the share account's group. The optional `interface` overrides the IPv4 default-route interface.
+
+Set the SMB password locally with `sudo smbpasswd -a media` (substitute the configured account). The share requires SMB3 and authentication, is read-only and allows TCP 445 from `lan` on IPv4 only. Existing files need to be readable by the share account. If you remove the configuration, disable `smb.service` and remove its two UFW rules before reapplying system policy; bench does not undo prior setup.
+
+### Backups
+
+Set `backup.repo` to an initialized restic repository (for example `sftp:backup-host:/backups/bench`) and `backup.password_file` to a private password file outside the backup sources. The file path can be absolute, use `~/`, or be relative to the bench checkout. For SFTP, set up non-interactive SSH authentication before enabling the timer. Optional `backup.schedule` is a systemd OnCalendar expression (default `*-*-* 03:15:00`); `backup.excludes` adds restic patterns.
+
+Run `bench-backup --dry-run` to see the plan without contacting the repository, `bench-backup run` to back up now, `bench-backup status` for the last run, or `bench-backup check` to check a 5% sample without starting a backup. The user timer adds up to 15 minutes of jitter and catches up after downtime. Enable lingering for the account if backups must run while logged out. To stop scheduled backups, disable `bench-backup.timer` with `systemctl --user disable --now bench-backup.timer` and unset `backup`.
+
+Backups include T3 settings, secrets and attachments; `~/dev`, `~/opt`, `~/.claude`, `~/.config/gws`, `~/.mcp-auth`, `~/.ssh`, bench's `secrets.zsh` and Atuin history. Protect access to the repository: it contains credentials. When T3's database exists, restic stores a consistent SQLite copy as `/statev2.sqlite`, not the live file. Development build caches, Strata and media are excluded. Bench keeps 14 daily, 8 weekly and 6 monthly snapshots per host under its backup tag and checks 5% of repository data after pruning. The private last-run summary lives at `~/.local/state/bench-backup/last-run.json`.
 
 ### T3 service
 
-To enable services, set both `t3_account` and `lan`. Apply T3 service changes from a shell outside T3. This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. It writes `~/.t3/service.env` from [service.env.example](../linux/service.env.example). The private IPv4 LAN gets TCP port 3773; ufw rejects IPv6 on that port so clients can fall back to IPv4 without waiting on a dropped connection. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
+To enable services, set both `t3_account` and `lan`. Apply T3 service changes from a shell outside T3. This requires passwordless sudo and an active ufw firewall with incoming connections denied by default. It grants root-equivalent Docker access, enables lingering, starts T3 and `cswap auto`, sets up the browser and protects T3 and detected SSH and Tailscale services from memory pressure. It writes `~/.t3/service.env` from [service.env.example](../linux/service.env.example); telemetry and the OpenTelemetry SDK are off by default. The private IPv4 LAN gets TCP port 3773; ufw rejects IPv6 on that port so clients can fall back to IPv4 without waiting on a dropped connection. Check `t3 connect request status` and approve the matching code on a signed-in device. Reboot before checking Docker access from T3.
 
 ### Agent configuration hub
 
@@ -48,7 +65,7 @@ After signing in to Git, set `hub`. The installer clones it into `~/.claude`, in
 
 ## Maintenance schedules
 
-The installer checks the T3 tasks `update-bench-daily` and `cleanup-bench-weekly`. If either is missing, it starts a setup thread in the running T3 environment. This needs an authenticated pi provider and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched.
+The installer checks the T3 tasks `update-bench-daily` and `cleanup-bench-weekly`. If either is missing, it starts a setup thread in the running T3 environment. This needs an authenticated pi provider and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched. On Linux, `bench-doctor` reports the number of enabled tasks, warns about missing gate scripts and completed runs older than eight days, and shows database size and configured backup status.
 
 `update-bench-daily` runs the [update-bench skill](../.claude/skills/update-bench/SKILL.md). It checks Arch news before upgrading packages and restarts the host only when required and no other T3 thread is running. `bench-update` itself leaves system upgrades to the package manager. `bench-system-update check-boot` (`just check-boot`) verifies Limine's default kernel and boot images without updating packages or changing restart state.
 
