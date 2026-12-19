@@ -104,7 +104,7 @@ maintenance_report() {
 }
 
 check_t3_schedule_health() {
-  local db="${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" bytes rows task flags count=0
+  local db="${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" bytes rows task title flags count=0
   [[ -f $db ]] || return 0
   if bytes=$(stat -c %s -- "$db" 2>/dev/null || stat -f %z "$db" 2>/dev/null); then
     LC_ALL=C awk -v bytes="$bytes" 'BEGIN {
@@ -113,7 +113,8 @@ check_t3_schedule_health() {
     }'
   fi
   if ! rows=$(sqlite3 -batch -readonly -init /dev/null -list -separator '|' "$db" "
-    SELECT CASE WHEN task_id NOT GLOB '*[^A-Za-z0-9._-]*' THEN task_id ELSE '(task ID unavailable)' END,
+    SELECT CASE WHEN task_id NOT GLOB '*[^A-Za-z0-9._:-]*' THEN task_id ELSE '(task ID unavailable)' END,
+      replace(replace(replace(replace(substr(coalesce(title,''),1,160), char(10),' '), char(13),' '), '|',' '), char(27),''),
       CASE WHEN trim(coalesce(gate_script,''), char(9,10,13,32)) = '' THEN 'gate' ELSE '' END ||
       CASE WHEN last_run_status IN ('succeeded','failed')
         AND coalesce(last_run_queued, 0) = 0 AND pending_outcome_message_id IS NULL
@@ -123,8 +124,12 @@ check_t3_schedule_health() {
     return
   fi
   if [[ -n $rows ]]; then
-    while IFS='|' read -r task flags; do
+    while IFS='|' read -r task title flags; do
       count=$((count + 1))
+      if [[ -n $flags && -n $title ]]; then
+        title=$(printf '%s' "$title" | LC_ALL=C tr -d '\000-\037\177')
+        if [[ -n $title ]]; then task="$title ($task)"; fi
+      fi
       if [[ $flags == *gate* ]]; then warn "$task: missing gate_script"; fi
       if [[ $flags == *stale* ]]; then warn "$task: last completed run is older than 8 days"; fi
     done <<< "$rows"

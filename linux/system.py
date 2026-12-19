@@ -41,8 +41,8 @@ def read_settings(source):
             sys.exit("Set media_share.name to a non-reserved share name in .bench-linux.")
         path = share.get("path")
         if (not nonempty_line(path) or not path.startswith("/") or ".." in Path(path).parts
-                or Path(path) in {Path("/"), Path("//")} or re.search(r"[%\\]", path)):
-            sys.exit("Set media_share.path to an absolute directory without traversal in .bench-linux.")
+                or len(Path(path).parts) < 3 or re.search(r"[%\\]", path)):
+            sys.exit("Set media_share.path to an absolute nested directory without traversal in .bench-linux.")
         share["path"] = str(Path("/" + path.lstrip("/")))
         if not matches(SHARE_USER, share.get("user")) or share["user"] == "root":
             sys.exit("Set media_share.user to a safe non-root account in .bench-linux.")
@@ -301,7 +301,8 @@ guest account = nobody
 bind interfaces only = yes
 interfaces = lo {iface}
 hosts allow = 127.0.0.1 {private_lan(settings)}
-hosts deny = 0.0.0.0/0
+hosts deny = ALL
+smb ports = 445
 load printers = no
 disable spoolss = yes
 
@@ -449,14 +450,14 @@ def activate(settings, changed):
     if output("findmnt", "-n", "-o", "FSTYPE", "/") == "btrfs":
         units.append("btrfs-scrub@-.timer")
     for unit in units:
-        if (
-            output("systemctl", "show", "-p", "UnitFileState", "--value", unit)
-            != "enabled"
-        ):
+        enabled = output("systemctl", "show", "-p", "UnitFileState", "--value", unit) == "enabled"
+        reload_smb = unit == "smb.service" and SAMBA in changed
+        running = (enabled or reload_smb) and not sp.call(["systemctl", "is-active", "--quiet", unit])
+        if not enabled:
             run("systemctl", "enable", "--now", unit)
-        elif sp.call(["systemctl", "is-active", "--quiet", unit]):
+        elif not running:
             run("systemctl", "start", unit)
-        elif unit == "smb.service" and SAMBA in changed:
+        if reload_smb and running:
             run("systemctl", "reload-or-restart", unit)
     if (
         settings.get("headless") is True

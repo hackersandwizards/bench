@@ -761,6 +761,11 @@ class SystemPolicyTest(unittest.TestCase):
             with self.subTest(field=field, settings=settings), self.assertRaisesRegex(SystemExit, field):
                 self.apply_policy(**settings)
 
+    def test_media_path_must_be_a_nested_directory(self):
+        for folder in ("/", "/srv", "/home", "/etc", "/usr", "/var", "/opt", "/root", "/tmp", "/mnt"):
+            with self.subTest(path=folder), self.assertRaisesRegex(SystemExit, "media_share.path"):
+                self.apply_policy(media_share={"name": "Media", "path": folder, "user": "media"})
+
     def test_media_config_and_firewall(self):
         share = {"name": "Media", "path": "/srv/media", "user": "media"}
         settings = {"lan": "10.0.0.0/24", "media_share": share}
@@ -769,6 +774,7 @@ class SystemPolicyTest(unittest.TestCase):
         output.assert_called_once_with("ip", "-j", "-4", "route", "show", "default")
         for line in ("interfaces = lo eth0", "hosts allow = 127.0.0.1 10.0.0.0/24",
                      "server min protocol = SMB3_00", "map to guest = Never",
+                     "hosts deny = ALL", "smb ports = 445",
                      "[Media]", "path = /srv/media", "valid users = media",
                      "read only = yes", "guest ok = no"):
             self.assertIn(line, config.splitlines())
@@ -839,6 +845,7 @@ class SystemPolicyTest(unittest.TestCase):
             run.assert_not_called()
             self.assertEqual(smb.stat().st_ino, before.st_ino)
 
+            installed = False  # Active but disabled: enabling alone would not load the new config.
             config["media_share"]["name"] = "ReadOnly"
             with patch("sys.stdin", io.StringIO(json.dumps(config))):
                 system.main(self.root)
@@ -858,6 +865,7 @@ class SystemPolicyTest(unittest.TestCase):
         units = self.root / ".config/systemd/user"
         service = (units / "bench-backup.service").read_text()
         self.assertIn("Nice=15\nIOSchedulingClass=idle", service)
+        self.assertIn("TimeoutStartSec=2h", service)
         self.assertIn(f'ExecStart="{services.HERE / "bin/bench-backup"}" run', service)
         timer = units / "bench-backup.timer"
         self.assertIn("OnCalendar=*-*-* 03:15:00\nPersistent=true\nRandomizedDelaySec=15m", timer.read_text())

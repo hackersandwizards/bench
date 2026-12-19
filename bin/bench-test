@@ -1910,6 +1910,7 @@ out=$(schedule_fixture install)
 assert_ok "installer reports a disabled task" grep -qF 'cleanup-bench-weekly disabled' <<<"$out"
 assert_fail "installer leaves a disabled task alone" grep -qF 'thread started' <<<"$out"
 sqlite3 "$schedule_db" "ALTER TABLE scheduled_tasks ADD COLUMN task_id TEXT;
+  ALTER TABLE scheduled_tasks ADD COLUMN title TEXT;
   ALTER TABLE scheduled_tasks ADD COLUMN gate_script TEXT;
   ALTER TABLE scheduled_tasks ADD COLUMN last_run_at TEXT;
   ALTER TABLE scheduled_tasks ADD COLUMN last_run_status TEXT;
@@ -1919,13 +1920,14 @@ sqlite3 "$schedule_db" "ALTER TABLE scheduled_tasks ADD COLUMN task_id TEXT;
     VALUES ('queued', 1, 'fixture-gate', datetime('now', '-9 days'), 'succeeded', 1);
   UPDATE scheduled_tasks SET task_id='quiet', gate_script='fixture-gate',
     last_run_status='succeeded', last_run_at=datetime('now') WHERE prompt GLOB '*daily:*';
-  UPDATE scheduled_tasks SET task_id='stale', last_run_status='failed',
+  UPDATE scheduled_tasks SET task_id='scheduled-task:12345678-1234-1234-1234-123456789abc',
+    title='Weekly sweep' || char(10) || 'watch | report' || char(27), last_run_status='failed',
     last_run_at=datetime('now', '-9 days') WHERE prompt GLOB '*extra:*';"
 out=$(T3CODE_HOME="$t3_home" check_t3_schedule_health 2>&1)
 assert_ok "doctor counts active schedules" grep -qF '3 active T3 scheduled tasks' <<<"$out"
 assert_ok "doctor reports database size" grep -qE 'statev2.sqlite: [0-9.]+ MiB' <<<"$out"
-assert_ok "doctor flags an enabled task with no gate" grep -qF 'stale: missing gate_script' <<<"$out"
-assert_ok "doctor flags stale completed runs" grep -qF 'stale: last completed run is older than 8 days' <<<"$out"
+assert_ok "doctor flags an enabled task with no gate" grep -qF 'Weekly sweep watch   report (scheduled-task:12345678-1234-1234-1234-123456789abc): missing gate_script' <<<"$out"
+assert_ok "doctor flags stale completed runs" grep -qF 'Weekly sweep watch   report (scheduled-task:12345678-1234-1234-1234-123456789abc): last completed run is older than 8 days' <<<"$out"
 assert_fail "doctor does not print the gate or flag a healthy task" grep -qE 'fixture-gate|quiet:|queued:' <<<"$out"
 sqlite3 "$schedule_db" 'DROP TABLE scheduled_tasks;'
 out=$(schedule_fixture install)
@@ -1936,7 +1938,7 @@ mkdir -p "$tdir/backup-repo/linux/bin"
 cat > "$tdir/backup-repo/linux/bin/bench-backup" <<'SH'
 #!/bin/sh
 [ "$1" = status ] || exit 2
-echo "bench-backup: fixture status"
+echo "bench-backup: ${BACKUP_STATUS:-ok}"
 exit "${BACKUP_RC:-0}"
 SH
 chmod +x "$tdir/backup-repo/linux/bin/bench-backup"
@@ -1947,7 +1949,9 @@ backup_doctor_fixture() {
 assert_eq "doctor skips an unconfigured backup" '' "$(backup_doctor_fixture)"
 printf '{"backup":{"repo":"/backup","password_file":"/fixture"}}\n' > "$tdir/backup-repo/.bench-linux"
 assert_ok "doctor reports configured backup status" grep -qF '✓' <<<"$(backup_doctor_fixture)"
-assert_ok "doctor warns when the backup status fails" grep -qF '⚠' <<<"$(BACKUP_RC=1 backup_doctor_fixture)"
+assert_ok "doctor warns when the backup status fails" grep -qF '⚠' <<<"$(BACKUP_RC=1 BACKUP_STATUS=failed backup_doctor_fixture)"
+out=$(BACKUP_RC=1 BACKUP_STATUS=incomplete backup_doctor_fixture)
+assert_ok "doctor warns but does not fail on an incomplete backup" grep -qF $'\033[33m⚠\033[0m bench-backup: incomplete' <<<"$out"
 rm -rf "$tdir"
 
 if [[ $OSTYPE == linux* ]]; then

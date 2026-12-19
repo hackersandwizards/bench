@@ -6,11 +6,13 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
+import sqlite3
 import subprocess as sp
 import sys
-import tempfile
 import time
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,14 +24,20 @@ from system import install, read_settings
 CACHE_PATTERNS = ('node_modules', '.venv', 'target', 'dist', '.astro', '.next', '.terraform',
                   '.gradle', '__pycache__', 'build', 'coverage', '.cache', '*.tmp')
 CHECK = ('check', '--read-data-subset=5%')
+SFTP_ARGS = ('-o', 'sftp.args=-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3')
 TAG = 'bench-backup'
 GROUP = 'host,tags'
 T3_DATA = '.t3/userdata'
 
 
 def restic(args, env, *, cwd=REPO):
-    sp.run(['restic', *args], env=env, cwd=cwd, stdin=sp.DEVNULL, stdout=sp.DEVNULL,
-           stderr=sp.DEVNULL, check=True)
+    options = SFTP_ARGS if env['RESTIC_REPOSITORY'].startswith('sftp:') else ()
+    sp.run(['restic', args[0], *options, *args[1:]], env=env, cwd=cwd,
+           stdin=sp.DEVNULL, stdout=sp.DEVNULL, check=True)
+
+
+def scheduled_check(now):
+    return CHECK if now.weekday() == 6 else ('check',)
 
 
 def restic_env(config):
@@ -58,26 +66,43 @@ def literal_pattern(path):
 
 
 def backup(home, settings, state, env, paths, protected):
+    check = scheduled_check(datetime.now())
     user_excludes = settings['backup'].get('excludes', [])
     excludes = [f'{literal_pattern(home / folder)}/**/{pattern}'
                 for folder in ('dev', 'opt') for pattern in CACHE_PATTERNS]
     excludes += [*user_excludes, *(literal_pattern(path) for path in protected)]
     db = home / T3_DATA / 'statev2.sqlite'
-    with tempfile.TemporaryDirectory(prefix='snapshot-', dir=state) as work:
+    work = state / 't3-snapshot'
+    # Recover staging left by SIGKILL before creating a new copy. The run lock covers this directory.
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(mode=0o700)
+    code = 0
+    try:
         inputs = list(paths)
         if db.exists():
-            # The output path is relative to the private directory, not interpolated into a dot command.
-            sp.run(['sqlite3', '-batch', '-readonly', '-init', '/dev/null',
-                    '-cmd', '.timeout 10000', str(db), '.backup statev2.sqlite'],
-                   cwd=work, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+            with (
+                closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True, timeout=10)) as src,
+                closing(sqlite3.connect(work / db.name)) as dst,
+            ):
+                src.backup(dst)
             inputs.append(db.name)
         if not inputs:
             raise FileNotFoundError
-        restic(['backup', '--tag', TAG, '--group-by', GROUP,
-                *(f'--exclude={pattern}' for pattern in excludes), '--', *inputs], env, cwd=work)
+        try:
+            restic(['backup', '--tag', TAG, '--group-by', GROUP,
+                    *(f'--exclude={pattern}' for pattern in excludes), '--', *inputs], env, cwd=work)
+        except sp.CalledProcessError as error:
+            if error.returncode != 3:
+                raise
+            code = 3
+            print('bench-backup: snapshot incomplete; some source files were not backed up', file=sys.stderr)
+    finally:
+        shutil.rmtree(work)
     restic(['forget', '--prune', '--keep-daily', '14', '--keep-weekly', '8', '--keep-monthly', '6',
             '--tag', TAG, '--group-by', GROUP], env)
-    restic(CHECK, env)
+    restic(check, env)
+    return code
 
 
 def status(summary):
@@ -85,7 +110,7 @@ def status(summary):
         last = json.loads(summary.read_text())
         timestamp = datetime.fromisoformat(last['timestamp'])
         code = last['exit_code']
-        if last['status'] not in ('ok', 'failed') or type(code) is not int:
+        if last['status'] not in ('ok', 'incomplete', 'failed') or type(code) is not int:
             raise ValueError
     except FileNotFoundError:
         print('bench-backup: no runs recorded')
@@ -115,9 +140,12 @@ def record_run(home, settings, summary, env, paths, protected):
             sys.exit('bench-backup: another backup is running')
         started = time.monotonic()
         code = 1
+        outcome = 'failed'
         try:
-            backup(home, settings, state, env, paths, protected)
-            code = 0
+            code = backup(home, settings, state, env, paths, protected)
+            outcome = 'incomplete' if code == 3 else 'ok'
+        except sqlite3.Error:
+            print('bench-backup: sqlite3 backup failed', file=sys.stderr)
         except sp.CalledProcessError as error:
             code = error.returncode if error.returncode > 0 else 128 - error.returncode
             print(f'bench-backup: {Path(error.cmd[0]).name} {error.cmd[1]} failed (exit {code})', file=sys.stderr)
@@ -129,12 +157,12 @@ def record_run(home, settings, summary, env, paths, protected):
         finally:
             install(summary, json.dumps({
                 'timestamp': datetime.now(UTC).isoformat(timespec='seconds'),
-                'status': 'failed' if code else 'ok', 'exit_code': code,
+                'status': outcome, 'exit_code': code,
                 'duration_s': round(time.monotonic() - started, 3),
             }) + '\n', 0o600)
         if not code:
             print('bench-backup: backup, retention and check completed')
-        return code
+        return code if outcome == 'failed' else 0
     finally:
         os.close(fd)
 
@@ -162,7 +190,8 @@ def main():
     if args.dry_run:
         if args.command == 'run':
             snapshot = ' with a T3 SQLite snapshot' if (home / T3_DATA / 'statev2.sqlite').exists() else ''
-            print(f'bench-backup: would back up {len(paths)} existing paths{snapshot}, apply retention and check 5%')
+            check = 'sample 5% of repository data' if scheduled_check(datetime.now()) == CHECK else 'check metadata'
+            print(f'bench-backup: would back up {len(paths)} existing paths{snapshot}, apply retention and {check}')
         else:
             print('bench-backup: would check 5% of repository data')
         return 0

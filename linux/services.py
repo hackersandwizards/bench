@@ -134,6 +134,7 @@ Description=Bench restic backup
 Type=oneshot
 Nice=15
 IOSchedulingClass=idle
+TimeoutStartSec=2h
 ExecStart="{script}" run
 """, 0o644)
     timer_changed = install(units / "bench-backup.timer", f"""[Unit]
