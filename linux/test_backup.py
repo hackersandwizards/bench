@@ -15,7 +15,9 @@ from pathlib import Path
 
 class BackupTest(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
         self.home = root / 'home'
         self.home.mkdir()
         self.repo = root / 'checkout'

@@ -34,12 +34,12 @@ jobs:
       - name: Install Mac test dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install bash sqlite stow
+          brew install bash rsync sqlite stow
           echo "$(brew --prefix sqlite)/bin" >> "$GITHUB_PATH"
       - name: Test and lint
         shell: bash
         run: |
-          tools=(just@latest shellcheck@latest ruff@latest jaq@latest betterleaks@latest)
+          tools=(bun@latest fd@latest ripgrep@latest just@latest shellcheck@latest ruff@latest jaq@latest betterleaks@latest)
           mise install "${tools[@]}"
           mise exec "${tools[@]}" -- just lint
           mise exec "${tools[@]}" -- just test
