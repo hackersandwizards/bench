@@ -775,18 +775,22 @@ zed_models = zed["language_models"]["openai_compatible"]
 model_id = "qwen4-35b-a3b"
 assert set(pi) == set(zed_models) == {"workstation", "macbook"}
 assert zed["agent"]["default_model"] == {"provider": "workstation", "model": model_id}
-for provider, port, context, images, label in [
-    ("workstation", 8002, 262144, False, "Workstation · Strata"),
-    ("macbook", 8001, 1048576, True, "MacBook · Splash"),
+for provider, port, context, images, label, medium_effort in [
+    ("workstation", 8002, 262144, False, "Workstation · Strata", "medium"),
+    ("macbook", 8001, 1048576, True, "MacBook · Splash", None),
 ]:
     url = f"http://127.0.0.1:{port}/v1"
     name = f"Qwen4 35B ({label})"
     assert pi[provider] == {
         "baseUrl": url, "api": "openai-completions", "apiKey": "local",
-        "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": True, "thinkingFormat": "qwen"},
+        "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": True, "thinkingFormat": "openai"},
         "models": [{
             "id": model_id, "name": name, "contextWindow": context, "maxTokens": 32768,
             "input": ["text", "image"] if images else ["text"], "reasoning": True,
+            "thinkingLevelMap": {
+                "off": "none", "minimal": None, "low": "low",
+                "medium": medium_effort, "high": "high", "xhigh": "xhigh",
+            },
             "cost": dict.fromkeys(["input", "output", "cacheRead", "cacheWrite"], 0),
         }],
     }

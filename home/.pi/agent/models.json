@@ -7,7 +7,7 @@
       "compat": {
         "supportsDeveloperRole": false,
         "supportsReasoningEffort": true,
-        "thinkingFormat": "qwen"
+        "thinkingFormat": "openai"
       },
       "models": [
         {
@@ -17,6 +17,14 @@
           "contextWindow": 262144,
           "maxTokens": 32768,
           "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh"
+          },
           "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }
         }
       ]
@@ -28,7 +36,7 @@
       "compat": {
         "supportsDeveloperRole": false,
         "supportsReasoningEffort": true,
-        "thinkingFormat": "qwen"
+        "thinkingFormat": "openai"
       },
       "models": [
         {
@@ -38,6 +46,14 @@
           "contextWindow": 1048576,
           "maxTokens": 32768,
           "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": null,
+            "low": "low",
+            "medium": null,
+            "high": "high",
+            "xhigh": "xhigh"
+          },
           "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }
         }
       ]

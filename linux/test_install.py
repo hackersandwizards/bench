@@ -304,6 +304,11 @@ class InstallTest(unittest.TestCase):
                 "macbook/qwen4-35b-a3b",
                 "openai-codex/gpt-6-luna",
             ])
+            self.assertIn({"provider": "pi", "model": "workstation/qwen4-35b-a3b"}, settings["favorites"])
+            self.assertIn({"provider": "pi", "model": "macbook/qwen4-35b-a3b"}, settings["favorites"])
+            self.assertIn("gemini-helium", settings["providerModelPreferences"]["antigravity"]["hiddenModels"])
+            self.assertIn("google-ai-ultra/gemini-helium", pi["hiddenModels"])
+            self.assertIn({"kind": "at", "day": "tomorrow", "time": "09:00"}, settings["snoozePresets"])
 
     def test_t3_preserves_explicit_local_pi_model_order(self):
         for order in (["example/model-b", "example/model-a"], []):

@@ -43,6 +43,14 @@
     {
       "provider": "pi",
       "model": "openai-codex/gpt-6.2-sol"
+    },
+    {
+      "provider": "pi",
+      "model": "workstation/qwen4-35b-a3b"
+    },
+    {
+      "provider": "pi",
+      "model": "macbook/qwen4-35b-a3b"
     }
   ],
   "disabledAgentMcpServers": [
@@ -193,7 +201,8 @@
         "antigravity/claude-opus-5-5",
         "google-ai-ultra/gemini-3.5-flash-lite",
         "google-ai-ultra/gemini-4-carbon",
-        "google-ai-ultra/gemini-4-hydrogen"
+        "google-ai-ultra/gemini-4-hydrogen",
+        "google-ai-ultra/gemini-helium"
       ],
       "modelOrder": [
         "openai-codex/gpt-6.3-astra",
@@ -244,7 +253,8 @@
         "gemini-3.8-flash",
         "claude-sonnet-5-5",
         "gpt-oss-120b-medium",
-        "gemini-pro-orchestrator-neon"
+        "gemini-pro-orchestrator-neon",
+        "gemini-helium"
       ],
       "modelOrder": []
     }
@@ -264,11 +274,6 @@
   "snoozePresets": [
     {
       "kind": "at",
-      "day": "today",
-      "time": "19:00"
-    },
-    {
-      "kind": "at",
       "day": "tomorrow",
       "time": "19:00"
     },
@@ -276,6 +281,16 @@
       "kind": "at",
       "day": "saturday",
       "time": "19:00"
+    },
+    {
+      "kind": "at",
+      "day": "today",
+      "time": "19:00"
+    },
+    {
+      "kind": "at",
+      "day": "tomorrow",
+      "time": "09:00"
     }
   ],
   "threadTitleInstructions": "2-4 words, at most 25 characters, sentence case, in English.\nStart with the specific topic. Name an external client only where it tells threads apart.\nNever add the project or company name, an area prefix, quotes or trailing punctuation.",
