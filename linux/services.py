@@ -267,7 +267,8 @@ def disable_desktop_portal():
     # Without a signed-in display the GTK backend fails on every boot.
     unit = "xdg-desktop-portal-gtk.service"
     run("systemctl", "--user", "mask", "--now", unit)
-    run("systemctl", "--user", "reset-failed", unit)
+    if sp.call(["systemctl", "--user", "is-failed", "--quiet", unit]) == 0:
+        run("systemctl", "--user", "reset-failed", unit)
 
 
 def main():

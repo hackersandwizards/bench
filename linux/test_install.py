@@ -275,16 +275,30 @@ class InstallTest(unittest.TestCase):
         self.assertIn('"$REPO_ROOT/bin/_pi_extensions.py" --seed', installer)
 
     def test_desktop_portal_setup_masks_the_gtk_backend(self):
-        with (
-            patch.object(sys, "argv", ["services.py", "--disable-desktop-portal"]),
-            patch("sys.stdin", io.StringIO("{}")),
-            patch("services.run") as run,
+        for is_failed, expected in (
+            (
+                0,
+                [
+                    call("systemctl", "--user", "mask", "--now", "xdg-desktop-portal-gtk.service"),
+                    call("systemctl", "--user", "reset-failed", "xdg-desktop-portal-gtk.service"),
+                ],
+            ),
+            (
+                1,
+                [
+                    call("systemctl", "--user", "mask", "--now", "xdg-desktop-portal-gtk.service"),
+                ],
+            ),
         ):
-            services.main()
-        self.assertEqual(run.call_args_list, [
-            call("systemctl", "--user", "mask", "--now", "xdg-desktop-portal-gtk.service"),
-            call("systemctl", "--user", "reset-failed", "xdg-desktop-portal-gtk.service"),
-        ])
+            with (
+                self.subTest(is_failed=is_failed),
+                patch.object(sys, "argv", ["services.py", "--disable-desktop-portal"]),
+                patch("sys.stdin", io.StringIO("{}")),
+                patch("services.sp.call", return_value=is_failed),
+                patch("services.run") as run,
+            ):
+                services.main()
+            self.assertEqual(run.call_args_list, expected)
 
     def test_secret_service_setup_masks_and_stops_both_activation_paths(self):
         manager = ("systemctl", "--user")
