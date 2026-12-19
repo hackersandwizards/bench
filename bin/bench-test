@@ -194,6 +194,7 @@ rm -rf "$tdir"; unset -f claude_carry
 
 step "Linux-to-Linux migration and remote browser"
 assert_ok "Linux migration over fixture SSH" python3 -B "$REPO_ROOT/bin/test_migrate_linux.py"
+assert_ok "bench schedule gate and CLI" python3 -B "$REPO_ROOT/linux/test_schedule_gate.py"
 assert_ok "remote browser assets, guardrails and lifecycle" python3 -B "$REPO_ROOT/linux/test_remote_browser.py"
 
 step "bench-migrate cookies & bench-browser-profile: priority merge, merge-upsert, lock protection"
@@ -1879,15 +1880,11 @@ rm "$tdir/bin/zsh"
 
 step "T3 maintenance schedule checks and setup handoff"
 t3_home="$tdir/t3 home"
-mkdir -p "$t3_home/userdata" "$tdir/home/.claude/schedules" "$tdir/home/.claude/skills/schedules"
-printf 'fixture\n' > "$tdir/home/.claude/skills/schedules/SKILL.md"
+mkdir -p "$t3_home/userdata"
 schedule_db="$t3_home/userdata/statev2.sqlite"
 sqlite3 "$schedule_db" "CREATE TABLE scheduled_tasks(prompt TEXT, enabled INTEGER);
   INSERT INTO scheduled_tasks VALUES ('Scheduled run update-bench-daily: Read the file.', 1),
     ('Scheduled run cleanup-bench-weekly: Read the file.', 1);"
-for name in update-bench-daily cleanup-bench-weekly; do
-  printf 'fixture\n' > "$tdir/home/.claude/schedules/$name.md"
-done
 printf '#!/bin/sh\nprintf "%%s\\n" "$@"; /bin/cat\n' > "$tdir/bin/t3"
 ln -s "$(command -v sqlite3)" "$tdir/bin/sqlite3"
 schedule_fixture() {
@@ -1904,6 +1901,8 @@ assert_ok "doctor still sees the daily task" grep -qF 'update-bench-daily presen
 assert_ok "doctor reports the missing weekly task despite a similar prompt" grep -qF 'cleanup-bench-weekly missing' <<<"$out"
 out=$(schedule_fixture install)
 assert_ok "installer starts a T3 thread for the missing weekly task" grep -qF 'thread started' <<<"$out"
+assert_ok "setup thread uses the repo-native gate" grep -qF 'linux/bin/bench-schedule-gate <name>' <<<"$out"
+assert_ok "setup thread asks for disabled registration" grep -qF 'Keep them disabled' <<<"$out"
 assert_ok "setup thread receives only the missing task" grep -qxF 'Missing: cleanup-bench-weekly' <<<"$out"
 sqlite3 "$schedule_db" "INSERT INTO scheduled_tasks VALUES ('Scheduled run cleanup-bench-weekly: Read the file.', 0);"
 out=$(schedule_fixture install)

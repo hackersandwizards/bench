@@ -74,7 +74,7 @@ Agent histories are kept 14 days. Delete each path these `find` calls list:
 
 - `find ~/.codex/sessions ~/.codex/archived_sessions -type f -mtime +14`
 - `find ~/.gemini/antigravity-cli/conversations ~/.gemini/antigravity-cli/brain -mindepth 1 -maxdepth 1 -mtime +14`
-- each folder `~/Library/Caches/claude-code-tmp/claude-501/*/*` for which `find <folder> -mtime -14 -print -quit` prints nothing
+- each folder `~/Library/Caches/claude-code-tmp/claude-$(id -u)/*/*` for which `find <folder> -mtime -14 -print -quit` prints nothing
 
 Claude Code's transcripts follow its own `cleanupPeriodDays` setting. T3's threads and database are not this step's.
 

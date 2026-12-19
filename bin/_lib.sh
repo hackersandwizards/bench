@@ -178,27 +178,28 @@ check_bench_schedules() {
     warn "T3 CLI not installed — install T3 Code, then re-run install.sh"
     return
   fi
-  if [[ ! -r $HOME/.claude/skills/schedules/SKILL.md ]]; then
-    warn "Missing the schedules skill — sync the agent configuration, then re-run install.sh"
+  if [[ ! -x $REPO_ROOT/linux/bin/bench-schedule-gate ]]; then
+    warn "Missing linux/bin/bench-schedule-gate in the bench checkout"
     return
   fi
   for name in "${missing_schedules[@]}"; do
-    if [[ ! -r $HOME/.claude/schedules/$name.md ]]; then
-      warn "Missing ~/.claude/schedules/$name.md — sync the agent configuration, then re-run install.sh"
+    if [[ ! -r $REPO_ROOT/.claude/schedules/$name.md ]]; then
+      warn "Missing .claude/schedules/$name.md in the bench checkout"
       return
     fi
   done
-  prompt="This run is unattended: nobody answers questions. Decide, and report what you decided.
-Register the missing bench maintenance tasks on this T3 environment.
+  prompt="Prepare disabled bench maintenance tasks on this T3 environment.
 Missing: ${missing_schedules[*]}
 
-Read ~/.claude/skills/schedules/SKILL.md and the named files under
-~/.claude/schedules/. Use their cron in local time and the skill's exact
-Scheduled run prompt format. Recheck the prompt prefixes before creating
-anything. Use schedule_task only for listed tasks that are still absent.
-Follow the skill's project checkout, fresh session and next-run checks.
-Leave existing tasks (including disabled ones) unchanged. Do not run
-either maintenance job. If setup is blocked, report why in this thread."
+Read the named files under .claude/schedules/ in this checkout. For each,
+use the prompt Scheduled run <name>: read .claude/schedules/<name>.md and carry it out.
+Use a daily local trigger at the cron's time, including for weekly cleanup
+so its gate can catch up a missed Sunday. Set gateScript to
+linux/bin/bench-schedule-gate <name>, use the project checkout and choose
+one thread with a fresh session per run. Recheck the exact prompt prefixes
+before creating anything. Create only the listed, still absent tasks.
+Keep them disabled pending the operator's local approval and verification.
+Leave existing tasks untouched. Do not run maintenance."
   # A fresh machine has no bench project yet; on one that has it, the add fails and changes nothing.
   t3 project add "$REPO_ROOT" --base-dir "$t3_home" </dev/null >/dev/null 2>&1 || true
   if thread=$(t3 thread start "$REPO_ROOT" - --base-dir "$t3_home" \

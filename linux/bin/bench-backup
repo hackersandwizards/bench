@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Back up the workstation to its configured restic repository."""
 
+# ruff: noqa: UP017 -- macOS system Python 3.9 uses timezone.utc.
 import argparse
 import fcntl
 import json
@@ -13,7 +14,7 @@ import subprocess as sp
 import sys
 import time
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -156,7 +157,7 @@ def record_run(home, settings, summary, env, paths, protected):
             print('bench-backup: interrupted', file=sys.stderr)
         finally:
             install(summary, json.dumps({
-                'timestamp': datetime.now(UTC).isoformat(timespec='seconds'),
+                'timestamp': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                 'status': outcome, 'exit_code': code,
                 'duration_s': round(time.monotonic() - started, 3),
             }) + '\n', 0o600)

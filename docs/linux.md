@@ -35,7 +35,7 @@ Copy `.bench-linux.example` to `.bench-linux` (ignored by Git) and set only what
 | `hub` | URL of your trusted [agent configuration repository](#agent-configuration-hub) |
 | `media_share` | `null` by default; with `system`, enables [read-only SMB](#media-share) |
 | `backup` | `null` by default; configures [restic backups](#backups) independently of T3 |
-| `remote_clients` | `[]` by default; optional SSH aliases, 1–64 letters, digits, dots, underscores or hyphens; bench does not connect to them |
+| `remote_clients` | `[]` by default; optional SSH aliases, 1–64 letters, digits, dots, underscores or hyphens; used only for optional, locally approved remote maintenance |
 
 ### System policy
 
@@ -65,7 +65,19 @@ After signing in to Git, set `hub`. The installer clones it into `~/.claude`, in
 
 ## Maintenance schedules
 
-The installer checks the T3 tasks `update-bench-daily` and `cleanup-bench-weekly`. If either is missing, it starts a setup thread in the running T3 environment. This needs an authenticated pi provider and the schedule files and skill from your agent configuration. If setup is unavailable, the installer prints what to check before you re-run it. It leaves disabled tasks untouched. On Linux, `bench-doctor` reports the number of enabled tasks, warns about missing gate scripts and completed runs older than eight days, and shows database size and configured backup status.
+The installer checks for `update-bench-daily` and `cleanup-bench-weekly` in T3. It starts a setup
+thread for missing tasks using the definitions in `.claude/schedules/`. Setup needs an
+authenticated pi provider. New tasks stay disabled until the operator approves the host and scope
+locally and verifies the gate. Existing tasks keep their IDs. For migration, change the definition
+path and gate in place while the task is idle, preserving its prompt prefix and run history.
+
+Use `linux/bin/bench-schedule-gate <name>` from the bench checkout. Configure daily local triggers
+at 04:30 for updates and 07:00 for cleanup. The gate selects Sunday for cleanup and catches up a
+missed Sunday on later ticks. It checks read-only T3 history for completed and active runs. A
+per-task lock and five-minute dispatch reservation cover the gap before T3 records a run. A gate
+error allows one attempt per hour. Decisions go to the rotating `~/.t3/userdata/logs/gate.ndjson`.
+Manual Run now bypasses the gate. On Linux, `bench-doctor` reports enabled tasks, missing gate
+scripts, completed runs older than eight days, database size and configured backup status.
 
 `update-bench-daily` runs the [update-bench skill](../.claude/skills/update-bench/SKILL.md). It checks Arch news before upgrading packages and restarts the host only when required and no other T3 thread is running. `bench-update` itself leaves system upgrades to the package manager. `bench-system-update check-boot` (`just check-boot`) verifies Limine's default kernel and boot images without updating packages or changing restart state.
 
