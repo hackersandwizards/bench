@@ -18,11 +18,11 @@ The wizard finds its own folder. It offers these steps:
 
 The wizard can set Pi web searches to run without the Curator. It creates a private `~/.pi/agent/web-search.json` and leaves existing files alone. The extension can store credentials in that file, so bench does not symlink or export it. If you already have a Pi web search config, run `/curator off` at the Pi prompt to change it.
 
-`./macos.sh` sets about 60 macOS system defaults and the default apps; the wizard offers it as one of its steps. Zed opens txt/md/json/yaml/toml, Ghostty runs .sh/.command/.tool. Its trackpad and keyboard defaults apply after a logout.
+`./macos.sh` sets about 60 macOS system defaults, the default apps, the macOS Application Firewall (with signed apps allowed) and the thin-client sleep schedule (`pmset` battery 5/10 min without Power Nap, charger 15/30 min without Wake-on-LAN); the wizard offers it as one of its steps. Zed opens txt/md/json/yaml/toml, Ghostty runs .sh/.command/.tool. Its trackpad and keyboard defaults apply after a logout.
 
 The Dock, Finder sidebar and Moom steps replace your own layout with the snapshots in `docs/`. Say no to them to keep yours.
 
-The Mac wizard uses [macos/Brewfile](../macos/Brewfile), the same list as `brew bundle` at the repository root. It skips Docker, OrbStack, development toolchains, Git hosting logins and project clones. It leaves sleep settings and existing apps and schedules alone. Run maintenance on demand.
+The Mac wizard uses [macos/Brewfile](../macos/Brewfile), the same list as `brew bundle` at the repository root. It skips Docker, OrbStack, development toolchains, Git hosting logins and project clones. It leaves existing apps and schedules alone (sleep and Firewall live in `./macos.sh`). Run maintenance on demand.
 
 static.adguard.com drops TLS handshakes on some routes, so the adguard cask download hangs. The wizard's `brew bundle` step works around it and pre-seeds brew's cache from AdGuard's adtidy.org mirror. A manual `brew bundle` run skips that workaround.
 

@@ -738,6 +738,10 @@ for finder_key in AppleShowAllFiles _FXShowPosixPathInTitle; do
     "defaults write com.apple.finder $finder_key -bool false" \
     "$(grep -E "^defaults write com\.apple\.finder $finder_key " "$REPO_ROOT/macos/macos.sh")"
 done
+assert_ok "macos/macos.sh enables the Application Firewall with signed apps allowed" \
+  grep -qF 'sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on --setallowsigned on' "$REPO_ROOT/macos/macos.sh"
+assert_ok "macos/macos.sh sets the thin-client pmset sleep schedule" \
+  grep -qF 'sudo pmset -b displaysleep 5 sleep 10 powernap 0 -c displaysleep 15 sleep 30 womp 0' "$REPO_ROOT/macos/macos.sh"
 assert_eq "remove Google Cloud SDK and gcloud references from macos/" 1 \
   "$(git -C "$REPO_ROOT" grep -niE 'google-cloud-sdk|gcloud' -- macos/ >&2; echo "$?")"
 

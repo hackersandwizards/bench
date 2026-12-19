@@ -86,7 +86,7 @@ defaults write com.apple.screencapture type -string "png"
 defaults write com.apple.screencapture disable-shadow -bool false
 
 # ============================================================================
-# Security
+# Security, Firewall & Energy (thin client)
 # ============================================================================
 defaults write com.apple.screensaver askForPassword -int 1
 defaults write com.apple.screensaver askForPasswordDelay -int 0
@@ -94,6 +94,14 @@ defaults write com.apple.screensaver askForPasswordDelay -int 0
 # Gatekeeper's first-open assessment (notarization check) entirely; only
 # baseline code-signature validation at exec remains.
 defaults write com.apple.LaunchServices LSQuarantine -bool false
+# Application Firewall on (signed apps allowed) and client sleep schedule:
+# battery 5/10 min (no Power Nap), charger 15/30 min (no Wake-on-LAN).
+if sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on --setallowsigned on >/dev/null \
+    && sudo pmset -b displaysleep 5 sleep 10 powernap 0 -c displaysleep 15 sleep 30 womp 0; then
+  ok "Firewall enabled (signed apps allowed) and client sleep schedule set"
+else
+  warn "Could not apply Firewall or pmset settings (sudo required) — re-run ./macos.sh"
+fi
 
 # ============================================================================
 # Software Updates: fully automatic
