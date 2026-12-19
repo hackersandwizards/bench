@@ -42,7 +42,7 @@ If the local `.bench-linux` file defines a non-empty `remote_clients` array, run
 following remote command for each configured SSH alias:
 
 ```sh
-ssh -o BatchMode=yes -o ControlMaster=no -o ControlPath=none <alias> 'export PATH="$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" && bench-update'
+ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=no -o ControlPath=none -- <alias> 'zsh -ic "bench-update"'
 ```
 
 Skip an unreachable or powered-off client silently. Report any other SSH or maintenance failure.
