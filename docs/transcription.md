@@ -2,12 +2,20 @@
 
 `transcribe [-o outdir] file...` writes a `.txt` transcript and `.srt` subtitles for each recording. Both files go next to the input by default.
 
-Download **Parakeet Ultra** in T3 Code's speech settings. The command reads T3 Code's model at `~/.t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf`. It converts each input to 16 kHz mono with ffmpeg and runs [transcribe.cpp 0.5.0](https://pypi.org/project/transcribe-cpp/0.5.0/) through uv. Parakeet Ultra detects the spoken language and splits long recordings at pauses.
+Download **Cohere Transcribe 2** in T3 Code's speech settings. The command reads the model at `~/.t3/userdata/speech/models/cohere-transcribe-2.0-Q8_0.gguf`. It converts each input to 16 kHz mono with ffmpeg and runs [transcribe.cpp 0.6.0](https://pypi.org/project/transcribe-cpp/0.6.0/) through uv. The model detects the spoken language automatically, and the engine splits audio longer than 35 seconds internally.
 
-Subtitles use the model's word timestamps. Each cue ends at sentence-ending punctuation or splits at a word boundary when the sentence runs past about 10 seconds.
+Subtitles use the model's word timestamps at 10 ms resolution. Each cue ends at sentence-ending punctuation or splits at a word boundary when the sentence runs past about 10 seconds.
 
-## Why Parakeet Ultra
+## Why two models
 
-The bench maintainer chose Parakeet Ultra on 2026-11-27. T3 Code's bundled catalog lists word error rates of 4.58% in German and 4.26% in English, with 1.3 seconds of processing per 30 seconds of audio. It lists Whisper Large v3 Turbo at 4.54% and 4.38%, with 9.7 seconds per 30 seconds of audio.
+On 2026-12-21, bench switched T3 Code dictation to **Cohere Transcribe 2 Nano** (503 MB) for lower latency. The `transcribe` command uses the full **Cohere Transcribe 2** 2B model (2243 MB), where offline accuracy matters more than dictation latency.
 
-Bench's 2026-10-31 German test measured 7.11% for chunked Parakeet TDT v3 and 6.25% for Whisper. Parakeet Ultra has yet to be measured on the bench test sets.
+T3 Code's bundled catalog lists these word error rates and processing times:
+
+| Model | German WER | English WER | Time per 30 s of audio |
+| --- | ---: | ---: | ---: |
+| Cohere Transcribe 2 Nano | 4.4% | 4.05% | 0.96 s |
+| Cohere Transcribe 2 (2B) | 3.31% | 3.27% | 3.19 s |
+| Parakeet Ultra (previous default) | 4.58% | 4.26% | 1.3 s |
+
+Bench's 2026-10-31 German test measured 7.11% for chunked Parakeet TDT v3 and 6.25% for Whisper. Cohere Transcribe 2 has not yet been measured on the bench test sets.

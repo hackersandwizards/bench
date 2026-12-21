@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --no-project --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["transcribe-cpp==0.5.0"]
+# dependencies = ["transcribe-cpp==0.6.0"]
 # ///
 
 import os
@@ -91,10 +91,10 @@ def transcribe(model_path, wav_path, output_base):
 
 def main():
     out, inputs = parse_args(sys.argv[1:])
-    model = str(Path.home() / ".t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf")
+    model = str(Path.home() / ".t3/userdata/speech/models/cohere-transcribe-2.0-Q8_0.gguf")
     if not os.path.isfile(model):
         print(
-            f"transcribe: model missing at {model}. Download Parakeet Ultra in T3 Code's speech settings.",
+            f"transcribe: model missing at {model}. Download Cohere Transcribe 2 in T3 Code's speech settings.",
             file=sys.stderr,
         )
         return 1

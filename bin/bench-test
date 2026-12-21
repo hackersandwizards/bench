@@ -1104,7 +1104,7 @@ fi
 step "transcribe"
 # A fake HOME isolates the model check. Neither stub needs audio or the network.
 tdir=$(mktemp -d)
-model="$tdir/home/.t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf"
+model="$tdir/home/.t3/userdata/speech/models/cohere-transcribe-2.0-Q8_0.gguf"
 mkdir -p "$tdir/bin" "${model%/*}" "$tdir/out" "$tdir/tmp"
 cat > "$tdir/bin/uv" <<'SH'
 #!/bin/sh
@@ -1136,7 +1136,7 @@ from types import SimpleNamespace
 
 class Model:
     def __init__(self, path):
-        assert Path(path) == Path.home() / ".t3/userdata/speech/models/parakeet-ultra-Q8_0.gguf"
+        assert Path(path) == Path.home() / ".t3/userdata/speech/models/cohere-transcribe-2.0-Q8_0.gguf"
         assert Path(path).is_file()
         os.write(1, b"native model output\n")
 
@@ -1165,12 +1165,12 @@ fixture_transcribe() {
 : > "$tdir/talk.wav"
 out=$(fixture_transcribe "$tdir/talk.wav" 2>&1)
 assert_eq "exits 1 without the T3 model" 1 "$?"
-assert_eq "tells the reader to download Parakeet Ultra in T3 Code" \
-  "transcribe: model missing at $model. Download Parakeet Ultra in T3 Code's speech settings." "$out"
+assert_eq "tells the reader to download Cohere Transcribe 2 in T3 Code" \
+  "transcribe: model missing at $model. Download Cohere Transcribe 2 in T3 Code's speech settings." "$out"
 : > "$model"
 assert_ok "runs the standalone script once the model file exists" fixture_transcribe -o "$tdir/out" "$tdir/talk.wav"
-assert_ok "inline script metadata pins transcribe-cpp 0.5.0" \
-  grep -Fxq '# dependencies = ["transcribe-cpp==0.5.0"]' "$REPO_ROOT/bin/transcribe"
+assert_ok "inline script metadata pins transcribe-cpp 0.6.0" \
+  grep -Fxq '# dependencies = ["transcribe-cpp==0.6.0"]' "$REPO_ROOT/bin/transcribe"
 assert_eq "converts WAV inputs to 16 kHz mono PCM" \
   "$(printf '%s\n' -nostdin -loglevel error -y -i "$tdir/talk.wav" -vn -ac 1 -ar 16000 -c:a pcm_s16le)" \
   "$(sed '$d' "$tdir/ffmpeg-args")"

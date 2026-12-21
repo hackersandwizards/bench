@@ -319,7 +319,7 @@
       }
     ]
   },
-  "speechModelId": "handy-computer/parakeet-ultra-gguf",
+  "speechModelId": "handy-computer/cohere-transcribe-2.0-nano-gguf",
   "speechPostProcessingModelSelection": {
     "instanceId": "pi",
     "model": "openai-codex/gpt-6-luna",

@@ -23,7 +23,7 @@ In a terminal, `bench-update` and `bench-clean` show each step's result and dura
 
 - `bench-clean` also clears caches and `.DS_Store` files. It sweeps finished Claude temp entries and per-run leftovers in `$TMPDIR`, including Playwright transform caches older than two days when neither the entry nor its contents are recent or open.
 - `bench-prefs-diff snap`, change the setting in System Settings, then `bench-prefs-diff diff`: shows what changed, as `defaults` keys for `macos.sh`.
-- `transcribe <file>` writes a transcript and subtitles using T3 Code's Parakeet Ultra model. [Transcription guide](transcription.md).
+- `transcribe <file>` writes a transcript and subtitles using Cohere Transcribe 2. [Transcription guide](transcription.md).
 - `safari-favorites`: export or merge the Safari favorites bar.
 - `splash serve` and `ssh -N`: start Qwen4-35B-A3B and connect to the workstation on demand. [Local inference on macOS](setup.md#local-inference-on-macos).
 
