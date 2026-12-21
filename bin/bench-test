@@ -19,6 +19,7 @@ fi
 # config above the working directory, which mise refuses as untrusted. Its
 # shims then fail, python3 among them once a checkout pins a mise Python.
 export MISE_CEILING_PATHS="$HOME"
+unset CLAUDE_CODE_TMPDIR XDG_CACHE_HOME
 
 touch_stamp_days_ago() {
   if [[ $OSTYPE == darwin* ]]; then
@@ -1444,7 +1445,6 @@ assert_eq "Linux uses the default cache directory without XDG_CACHE_HOME" '/fixt
   "$(env -u XDG_CACHE_HOME -u CLAUDE_CODE_TMPDIR HOME=/fixture \
     ZSH_SETTINGS_DIR="$tdir" zsh -fc 'OSTYPE=linux; source "$ZSH_SETTINGS_DIR/exports.zsh"; printenv CLAUDE_CODE_TMPDIR')"
 rm -rf "$tdir"
-unset CLAUDE_CODE_TMPDIR XDG_CACHE_HOME
 }
 
 if [[ $OSTYPE == darwin* ]]; then
