@@ -374,6 +374,10 @@ class InstallTest(unittest.TestCase):
                 "macbook/qwen4-35b-a3b",
                 "openai-codex/gpt-6-luna",
             ])
+            self.assertIn({"provider": "claudeAgent", "model": "claude-opus-5-6"}, settings["favorites"])
+            self.assertIn({"provider": "claudeAgent", "model": "claude-sonnet-5-6"}, settings["favorites"])
+            self.assertIn("claude-opus-5-5", settings["providerModelPreferences"]["claudeAgent"]["hiddenModels"])
+            self.assertIn("claude-fable-5-2", settings["providerModelPreferences"]["claudeAgent"]["hiddenModels"])
             self.assertIn({"provider": "pi", "model": "workstation/qwen4-35b-a3b"}, settings["favorites"])
             self.assertIn({"provider": "pi", "model": "macbook/qwen4-35b-a3b"}, settings["favorites"])
             self.assertIn({"provider": "antigravity", "model": "gemini-helium"}, settings["favorites"])
