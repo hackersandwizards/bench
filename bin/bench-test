@@ -29,6 +29,145 @@ touch_stamp_days_ago() {
 }
 
 passed=0 failed=0
+overlay=linux
+[[ $OSTYPE != darwin* ]] || overlay=macos
+fixture_lib() {
+  mkdir -p "$1/bin" "$1/macos" "$1/linux"
+  cp "$REPO_ROOT/bin/_lib.sh" "$1/bin/"
+  cp "$REPO_ROOT/macos/env.sh" "$REPO_ROOT/macos/lib.sh" "$1/macos/"
+  cp "$REPO_ROOT/linux/env.sh" "$1/linux/"
+}
+# Run one operation, without touching unrelated caches or maintenance logs.
+clean_python=$(command -v python3)
+clean_operation() {
+  "$clean_python" - "$REPO_ROOT/bin/bench-clean" "$@" <<'PYTHON'
+import runpy
+import sys
+from pathlib import Path
+
+script, operation, dry, *roots = sys.argv[1:]
+sys.path.insert(0, str(Path(script).parent))
+runpy.run_path(script)[operation](dry == "--dry-run", *map(Path, roots))
+PYTHON
+}
+has_py311() {
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
+}
+
+bench_test_jobs=${BENCH_TEST_JOBS:-}
+if [[ -z $bench_test_jobs ]]; then
+  if have nproc; then
+    bench_test_jobs=$(nproc)
+  elif have sysctl; then
+    bench_test_jobs=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+  else
+    bench_test_jobs=1
+  fi
+  (( bench_test_jobs > 8 )) && bench_test_jobs=8
+fi
+if ! [[ $bench_test_jobs =~ ^[1-9][0-9]*$ ]]; then
+  echo "BENCH_TEST_JOBS must be a positive integer, got: $bench_test_jobs" >&2
+  exit 2
+fi
+
+bench_test_workdir=
+bench_test_pids=()
+bench_test_cleanup() {
+  local p
+  if (( ${#bench_test_pids[@]} )); then
+    for p in "${bench_test_pids[@]}"; do
+      [[ -n $p ]] && kill "$p" 2>/dev/null || true
+    done
+    wait 2>/dev/null || true
+    bench_test_pids=()
+  fi
+  if [[ -n $bench_test_workdir ]]; then
+    rm -rf "$bench_test_workdir"
+    bench_test_workdir=
+  fi
+}
+
+_run_suite_worker() {
+  local fn=$1 cnt=$2 passed=0 failed=0
+  "$fn"
+  printf '%s %s\n' "$passed" "$failed" > "$cnt"
+}
+
+# Run named suite functions in parallel subshells (Bash 3.2+ portable, no wait -n)
+# and print their captured output and assertion totals in argument order.
+run_suites() {
+  local -a names=("$@") out_files=() cnt_files=() rc_files=()
+  local idx=0 running=0 i fn p rc s_pass s_fail out cnt rcf
+  bench_test_workdir=$(mktemp -d) || exit 1
+  bench_test_pids=()
+  trap bench_test_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  wait_slot() {
+    while true; do
+      for i in "${!bench_test_pids[@]}"; do
+        p=${bench_test_pids[$i]}
+        [[ -n $p ]] || continue
+        if ! kill -0 "$p" 2>/dev/null; then
+          rc=0
+          wait "$p" || rc=$?
+          echo "$rc" > "${rc_files[$i]}"
+          bench_test_pids[i]=""
+          running=$((running - 1))
+          return 0
+        fi
+      done
+      sleep 0.05
+    done
+  }
+
+  for fn in "${names[@]}"; do
+    out="$bench_test_workdir/$idx.out"
+    cnt="$bench_test_workdir/$idx.cnt"
+    rcf="$bench_test_workdir/$idx.rc"
+    out_files+=("$out")
+    cnt_files+=("$cnt")
+    rc_files+=("$rcf")
+    if (( bench_test_jobs == 1 )); then
+      rc=0
+      (_run_suite_worker "$fn" "$cnt") > "$out" 2>&1 || rc=$?
+      echo "$rc" > "$rcf"
+      bench_test_pids+=("")
+    else
+      while (( running >= bench_test_jobs )); do wait_slot; done
+      (_run_suite_worker "$fn" "$cnt") > "$out" 2>&1 &
+      bench_test_pids+=("$!")
+      running=$((running + 1))
+    fi
+    idx=$((idx + 1))
+  done
+
+  while (( running > 0 )); do wait_slot; done
+
+  for ((i = 0; i < idx; i++)); do
+    command cat "${out_files[$i]}"
+    rc=$(command cat "${rc_files[$i]}" 2>/dev/null || echo 1)
+    s_pass=0 s_fail=0
+    if [[ -s ${cnt_files[$i]} ]] && read -r s_pass s_fail < "${cnt_files[$i]}" \
+        && [[ $s_pass =~ ^[0-9]+$ && $s_fail =~ ^[0-9]+$ ]]; then
+      passed=$((passed + s_pass))
+      failed=$((failed + s_fail))
+    else
+      fail "${names[$i]} — did not report assertion counts (exit $rc)"
+      failed=$((failed + 1))
+      continue
+    fi
+    if (( rc != 0 )); then
+      fail "${names[$i]} — suite exited non-zero ($rc)"
+      failed=$((failed + 1))
+    fi
+  done
+
+  bench_test_cleanup
+  trap - EXIT INT TERM
+}
+
 assert_eq() {  # assert_eq label expected actual
   if [[ "$2" == "$3" ]]; then ok "$1"; passed=$((passed + 1))
   else fail "$1 — expected [$2], got [$3]"; failed=$((failed + 1)); fi
@@ -60,6 +199,25 @@ assert_eq "bench-test leaves the calling repository non-bare" false \
   "$(git -C "$tdir/repo" config --local --get core.bare)"
 rm -rf "$tdir"
 
+# shellcheck disable=SC2329  # invoked via run_suites in subshell control check
+_ctrl_fail_assert() { assert_eq "deliberate failure" expected actual; }
+# shellcheck disable=SC2329  # invoked via run_suites in subshell control check
+_ctrl_crash() { exit 7; }
+_ctrl_run() {
+  local passed=0 failed=0 bench_test_jobs=2
+  run_suites _ctrl_fail_assert _ctrl_crash
+  printf 'RESULT %s %s\n' "$passed" "$failed"
+}
+_ctrl_out=$(_ctrl_run)
+_ctrl_rc=$?
+assert_ok "parallel runner reports a failing worker assertion and crash" \
+  bash -c '[[ $1 -eq 0 && $2 == *"deliberate failure"* && $2 == *"did not report assertion counts (exit 7)"* && $2 == *"RESULT 0 2"* ]]' \
+  _ "$_ctrl_rc" "$_ctrl_out"
+unset -f _ctrl_fail_assert _ctrl_crash _ctrl_run
+unset _ctrl_out _ctrl_rc
+
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_migrate_bound() {
 step "bench-migrate: bound deletion and Git-aware exclusions"
 mkdir -p "$REPO_ROOT/.bench-logs"
 tdir=$(mktemp -d "$REPO_ROOT/.bench-logs/migrate-test.XXXXXX") || exit 1
@@ -165,7 +323,10 @@ migrate_after_stale() {
 assert_ok "report a stale checkout and copy the rest" migrate_after_stale
 unset -f migrate_status migrate_reject migrate_git migrate_clean migrate_after_stale migrate_newer migrate_object migrate_link
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_migrate_claude() {
 step "bench-migrate claude: carries only chosen Claude Code settings"
 tdir=$(mktemp -d); sh_="$tdir/src" th="$tdir/dst"
 mkdir -p "$sh_/.claude" "$th/.claude" "$th/dev/a" "$tdir/bin"
@@ -191,12 +352,23 @@ out=$(claude_carry)
 assert_eq "a second run changes nothing" "2 same" \
   "$(grep -c ': 0 setting(s) changed' <<< "$out") $(cmp -s "$tdir/first" "$th/.claude/.claude.json" && echo same)"
 rm -rf "$tdir"; unset -f claude_carry
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_migrate_linux_and_gate() {
 step "Linux-to-Linux migration and remote browser"
 assert_ok "Linux migration over fixture SSH" python3 -B "$REPO_ROOT/bin/test_migrate_linux.py"
 assert_ok "bench schedule gate and CLI" python3 -B "$REPO_ROOT/linux/test_schedule_gate.py"
-assert_ok "remote browser assets, guardrails and lifecycle" python3 -B "$REPO_ROOT/linux/test_remote_browser.py"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_remote_browser() {
+step "remote browser"
+assert_ok "remote browser assets, guardrails and lifecycle" python3 -B "$REPO_ROOT/linux/test_remote_browser.py"
+}
+
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_migrate_cookies() {
 step "bench-migrate cookies & bench-browser-profile: priority merge, merge-upsert, lock protection"
 tdir=$(mktemp -d); sh_="$tdir/src" th="$tdir/dst"
 # The SSH shim runs on the test host, so the destination uses its Chrome layout.
@@ -427,7 +599,10 @@ run_ss=$(sed -n '2p' <<< "$run_paths")
 assert_fail "bench-browser-profile run cleans up temp profile" test -e "$run_pdir"
 assert_fail "bench-browser-profile run cleans up storageState" test -e "$run_ss"
 rm -rf "$tdir"; unset -f cookies_carry file_sha mac_cookie_source
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_helpers_and_parsers() {
 step "have()"
 assert_ok   "finds an existing binary" have sh
 assert_fail "rejects a missing binary" have zzz-not-a-real-binary
@@ -631,7 +806,10 @@ assert_eq "reports checklist entries absent from the dir (spaces survive)" \
 printf 'Installed Font.ttf\n' > "$fdir/checklist.txt"
 assert_eq "empty when everything is present" "" "$(missing_fonts "$fdir/checklist.txt" "$fdir")"
 rm -rf "$fdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_pre_commit_secret() {
 step "pre-commit secret gate"
 # The gate must fail closed: a hook that only warns about a missing scanner
 # lets the commit through unscanned. PATH without Homebrew and an empty HOME
@@ -641,12 +819,6 @@ assert_eq "refuses to commit when betterleaks is missing" "1" \
   "$(cd "$REPO_ROOT" && env HOME="$nohome" PATH=/usr/bin:/bin .githooks/pre-commit 2>&1 | grep -c 'betterleaks not installed')"
 assert_fail "and exits non-zero" bash -c "cd '$REPO_ROOT' && env HOME='$nohome' PATH=/usr/bin:/bin .githooks/pre-commit"
 rmdir "$nohome"
-fixture_lib() {
-  mkdir -p "$1/bin" "$1/macos" "$1/linux"
-  cp "$REPO_ROOT/bin/_lib.sh" "$1/bin/"
-  cp "$REPO_ROOT/macos/env.sh" "$REPO_ROOT/macos/lib.sh" "$1/macos/"
-  cp "$REPO_ROOT/linux/env.sh" "$1/linux/"
-}
 
 # The token is built at run time so this file holds none.
 tdir=$(mktemp -d)
@@ -663,7 +835,10 @@ assert_fail "an inline gitleaks:allow marker does not pass the scan" \
 assert_ok "the refusal is a detected GitHub token, not a scanner error" \
   bash -o pipefail -c "cd '$tdir' && { .githooks/pre-commit 2>&1 || :; } | grep 'github-pat' >/dev/null"
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_install_and_config() {
 step "install.sh selects the platform"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/macos" "$tdir/linux"
@@ -680,10 +855,21 @@ assert_eq "Darwin selects the Mac wizard" macos "$(fixture_install Darwin)"
 assert_eq "Linux selects the agent installer" linux "$(fixture_install Linux)"
 assert_fail "unknown systems refuse installation" fixture_install Unknown
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_calcopy() {
 # Needs Python 3.11+ (tomllib); a Mac without Homebrew Python skips it.
-if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+if has_py311; then
+  step "CalDAV corrections"
   assert_ok "CalDAV discovery, corrections and safeguards" python3 -B "$REPO_ROOT/bin/test_calcopy.py"
+fi
+}
+
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_python_misc() {
+step "Python unit suites and Antigravity PATH"
+if has_py311; then
   assert_ok "Pi extensions override provisioning and retirement" python3 -B "$REPO_ROOT/bin/test_pi_extensions.py"
   assert_ok "Linux installer policy and repeat runs" python3 -B "$REPO_ROOT/linux/test_install.py"
   assert_ok "Backup snapshots, retention and reporting" python3 -B "$REPO_ROOT/linux/test_backup.py"
@@ -691,7 +877,10 @@ if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; th
 fi
 
 assert_ok "Antigravity installer removes only its redundant PATH block" bash "$REPO_ROOT/linux/test_agy_path.sh"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_install_config_rest() {
 step "Google Chrome fallback on Arch"
 tdir=$(mktemp -d)
 cat > "$tdir/pacman" <<'STUB'
@@ -830,6 +1019,10 @@ for provider, port, context, images, label, medium_effort in [
         }],
     }
 PY
+}
+
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_mac_client_lifecycle() {
 step "Mac client install, doctor, export and update"
 
 tdir=$(mktemp -d)
@@ -944,7 +1137,10 @@ assert_ok "Linux doctor checks default checkouts" grep -F 'Default repos' <<<"$o
 assert_fail "Linux doctor skips the client bundle" grep -F 'Brewfile' <<<"$out"
 unset -f mac_fixture
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_client_hooks_and_stow() {
 step "Client pre-push without global Ruff"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/bin"
@@ -1025,8 +1221,6 @@ tdir=$(mktemp -d)
 git init -q "$tdir/repo" && mkdir -p "$tdir/repo/home/.config/x" "$tdir/home/.config"
 echo keep > "$tdir/repo/home/.config/x/f" && git -C "$tdir/repo" add home
 ln -s ../../repo/home/.config/x "$tdir/home/.config/x"
-overlay=linux
-[[ $OSTYPE != darwin* ]] || overlay=macos
 mkdir -p "$tdir/repo/$overlay/home"
 echo platform > "$tdir/repo/$overlay/home/.gitconfig.platform"
 git -C "$tdir/repo" add -- "$overlay/home/.gitconfig.platform"
@@ -1037,7 +1231,10 @@ bash -c "$(sed -n 's/.*unfold it: //p' <<<"$out")" >/dev/null 2>&1
 assert_ok "running it leaves a real folder holding a link per file" \
   test -d "$tdir/home/.config/x" -a ! -L "$tdir/home/.config/x" -a -L "$tdir/home/.config/x/f"
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_update_stow() {
 step "bench-update refreshes Stow before mise"
 tdir=$(mktemp -d)
 fixture_lib "$tdir/repo"
@@ -1079,8 +1276,11 @@ assert_ok "update links no untracked package file and skips mise" \
   _ "$out" "$tdir/home/mise-calls" "$tdir/home/.token"
 unset -f update_fixture
 rm -rf "$tdir"
+}
 
 if [[ $OSTYPE == darwin* ]]; then
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_touchid() {
 step "install.sh Touch ID step"
 # The block runs against a scratch file: sudo is a shim, ask always says yes.
 tdir=$(mktemp -d)
@@ -1098,9 +1298,11 @@ assert_eq "an existing sudo_local keeps its lines, the last one without a newlin
 rm "$tdir/sudo_local"
 assert_eq "without sudo_local the template is copied and enabled" "ok" "$(touchid 0 | cut -d' ' -f1)"
 unset -f touchid; rm -rf "$tdir"
-
+}
 fi
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_transcribe() {
 step "transcribe"
 # A fake HOME isolates the model check. Neither stub needs audio or the network.
 tdir=$(mktemp -d)
@@ -1205,7 +1407,10 @@ assert_eq "propagates ffmpeg failure" 7 "$(fixture_transcribe "$tdir/talk.wav" >
 assert_eq "no temp directory left when ffmpeg fails" "" "$(command ls "$tdir/tmp")"
 unset -f fixture_transcribe
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_env_and_find_clone() {
 step "find_clone sees clones inside ignored directories"
 tdir=$(mktemp -d)
 git init -q "$tdir/dev/parent" && printf 'child/\n' > "$tdir/dev/parent/.gitignore"
@@ -1240,22 +1445,11 @@ assert_eq "Linux uses the default cache directory without XDG_CACHE_HOME" '/fixt
     ZSH_SETTINGS_DIR="$tdir" zsh -fc 'OSTYPE=linux; source "$ZSH_SETTINGS_DIR/exports.zsh"; printenv CLAUDE_CODE_TMPDIR')"
 rm -rf "$tdir"
 unset CLAUDE_CODE_TMPDIR XDG_CACHE_HOME
-
-# Run one operation, without touching unrelated caches or maintenance logs.
-clean_python=$(command -v python3)
-clean_operation() {
-  "$clean_python" - "$REPO_ROOT/bin/bench-clean" "$@" <<'PYTHON'
-import runpy
-import sys
-from pathlib import Path
-
-script, operation, dry, *roots = sys.argv[1:]
-sys.path.insert(0, str(Path(script).parent))
-runpy.run_path(script)[operation](dry == "--dry-run", *map(Path, roots))
-PYTHON
 }
 
 if [[ $OSTYPE == darwin* ]]; then
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_macos_claude_temp_sweep() {
 step "Claude temp sweep removes only finished sessions"
 tdir=$(mktemp -d)
 home="$tdir/home" root="$home/Library/Caches/claude-code-tmp/claude-$(id -u)" stub="$tdir/stub"
@@ -1356,7 +1550,10 @@ assert_eq "only old, finished cache-break state goes" \
 exec 9<&- 8<&-
 kill "$active" "$reused" 2>/dev/null; wait "$active" "$reused" 2>/dev/null
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_macos_bench_clean_sweeps() {
 step "bench-clean sweeps only old per-run temp entries"
 tdir=$(mktemp -d)
 home="$tdir/home" stub="$tdir/stub" tmp="$tdir/tmp"
@@ -1766,9 +1963,11 @@ assert_ok "bench-clean stream mode prints tool output" grep -qxF 'hidden-tool-ou
 assert_fail "bench-clean stream mode writes no log" test -e "$clean_log"
 unset -f clean_fixture
 rm -rf "$tdir"
-
+}
 fi
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_doctor_caches() {
 step "bench-doctor checks cache variables without printing config contents"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/.t3" "$tdir/.codex"
@@ -1822,7 +2021,10 @@ out=$(doctor_caches)
 assert_ok "doctor warns on unparsable TOML" grep -q '⚠.*/config.toml .*cannot be read or parsed' <<<"$out"
 assert_fail "parse errors never display the original input" grep -qE 'DOCTOR_TEST_SECRET|SENTINEL_VALUE' <<<"$out"
 unset -f doctor_caches
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_doctor_logins_and_schedules() {
 step "bench-doctor login status"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/bin" "$tdir/home"
@@ -1952,8 +2154,11 @@ assert_ok "doctor warns when the backup status fails" grep -qF '⚠' <<<"$(BACKU
 out=$(BACKUP_RC=1 BACKUP_STATUS=incomplete backup_doctor_fixture)
 assert_ok "doctor warns but does not fail on an incomplete backup" grep -qF $'\033[33m⚠\033[0m bench-backup: incomplete' <<<"$out"
 rm -rf "$tdir"
+}
 
 if [[ $OSTYPE == linux* ]]; then
+  # shellcheck disable=SC2329  # invoked via run_suites
+  suite_linux_maintenance() {
   step "Linux maintenance leaves Mac state alone"
   tdir=$(mktemp -d)
   fixture_lib "$tdir/repo"
@@ -1991,8 +2196,11 @@ SH
   assert_fail "Linux update skips Homebrew and emits no command-not-found error" grep -qE 'Homebrew|command not found' <<<"$out"
   unset -f linux_maintenance
   rm -rf "$tdir"
+  }
 fi
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_maintenance_entrypoints() {
 step "Maintenance entry points use Python"
 for script in bin/bench-clean bin/bench-paths bin/calcopy linux/bin/bench-system-update; do
   assert_eq "$script runs directly under Python" '#!/usr/bin/env python3' "$(head -n 1 "$REPO_ROOT/$script")"
@@ -2001,7 +2209,10 @@ retired=$(git -C "$REPO_ROOT" grep -n -E '(^|[^[:alnum:]_])[p]erl([^[:alnum:]_]|
 assert_eq "maintenance scripts do not invoke retired text interpreters" '1:' "$?:$retired"
 assert_ok "bench-clean -h succeeds without running any cleanup" "$REPO_ROOT/bin/bench-clean" -h
 assert_ok "bench-clean --help succeeds without running any cleanup" "$REPO_ROOT/bin/bench-clean" --help
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_puppeteer_clean() {
 step "bench-clean prunes only idle, unpinned Puppeteer cache entries"
 tdir=$(mktemp -d)
 tdir=$(cd -- "$tdir" && pwd -P)
@@ -2087,7 +2298,10 @@ if have mise; then
 fi
 assert_fail "never removes the bun install cache, which every session's MCP launcher holds open" \
   bash -c 'grep -v "^[[:space:]]*#" "$1" | grep -qE "install/cache|bun[[:space:]]+pm[[:space:]]+cache[[:space:]]+rm"' _ "$REPO_ROOT/bin/bench-clean"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_pre_commit_staged() {
 step "pre-commit lints the staged blob"
 tdir=$(mktemp -d)
 git init -q "$tdir" && mkdir -p "$tdir/.githooks"
@@ -2105,7 +2319,10 @@ printf '#!/bin/zsh\nif true; then\n' > "$tdir/b.sh" && git -C "$tdir" add b.sh
 assert_fail "fails a zsh script named .sh on a syntax error" \
   bash -c "cd '$tdir' && .githooks/pre-commit >/dev/null 2>&1"
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_ci_dotfiles() {
 step "CI and portable dotfiles"
 assert_ok "CI tests Linux and macOS with the same local gates" python3 -c '
 from pathlib import Path
@@ -2116,6 +2333,10 @@ for expected in ("ubuntu-latest", "macos-latest", "just lint", "just test", "she
 ' "$REPO_ROOT/.github/workflows/ci.yml"
 assert_fail "Pi has no shared device ID" grep -q '"deviceId"' "$REPO_ROOT/home/.pi/agent/settings.json"
 assert_fail "shared SSH config does not include OrbStack" grep -qi 'orbstack' "$REPO_ROOT/home/.ssh/config"
+}
+
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_init_zsh() {
 step "init.zsh caches"
 tdir=$(mktemp -d)
 mkdir -p "$tdir/bin" "$tdir/home/.cache/zsh"
@@ -2176,7 +2397,10 @@ assert_ok "Mac activates mise when shims are absent" env TEST_OS=darwin BENCH_MI
   HOME="$tdir/home" ZDOTDIR="$tdir/home" PATH="$tdir/bin:/usr/bin:/bin" zsh -i -c exit
 assert_eq "Mac without shims adds one activation" 3 "$(grep -c '^activate zsh$' "$tdir/home/mise.log")"
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_bench_paths() {
 step "bench-paths"
 assert_ok "the path-store guide lists the Markdown schedules store" \
   grep -qxF "| \`~/.claude/schedules/*.md\` | Markdown, absolute | none | text |" "$REPO_ROOT/docs/path-stores.md"
@@ -2340,14 +2564,20 @@ PY
   assert_ok "zoxide: list finds the current XDG database" grep -qF "$current: 1 file(s), 1 ref(s)" <<< "$out"
 fi
 rm -rf "$tdir"; unset -f bpx
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_readme_checklist() {
 step "README App Store checklist"
 assert_eq "only Moom Classic comes from the App Store" "Moom Classic" \
   "$(awk -F '"' '/^mas "/ {print $2}' "$REPO_ROOT/macos/Brewfile")"
 assert_eq "the README names the Brewfile App Store app" \
   "$(awk -F '"' '/^mas "/ {print $2}' "$REPO_ROOT/macos/Brewfile")" \
   "$(sed -n 's/^.*App Store to install \(.*\) with .*\.$/\1/p' "$REPO_ROOT/README.md")"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_chrome_mcp() {
 step "chrome-devtools launcher hands the server only a build in the cache"
 # The launcher is on bench's PATH, including for services and plugin checkouts elsewhere.
 mcp_config_ok() {
@@ -2434,8 +2664,11 @@ rm -rf "$tdir/cache"; mkdir -p "$tdir/cache/chrome"; chmod 555 "$tdir/cache/chro
 assert_eq "a failed move: nonzero exit and no path" "1:" "$(out=$(launch); printf '%s:%s' "$?" "$out")"
 assert_eq "and no private install folder left" "" "$(find "$tdir/cache" -maxdepth 1 -name '.install-*')"
 chmod 755 "$tdir/cache/chrome"; rm -rf "$tdir"
+}
 
 if [[ $OSTYPE == linux* ]]; then
+  # shellcheck disable=SC2329  # invoked via run_suites
+  suite_linux_claude_temp() {
   step "Linux Claude temp cleanup: finished sessions only"
   tdir=$(mktemp -d); home="$tdir/home"; root="$home/.cache/claude-code-tmp/claude-$UID"
   old=aaaaaaaa-0000-0000-0000-000000000000
@@ -2477,7 +2710,10 @@ if [[ $OSTYPE == linux* ]]; then
   unset -f linux_claude_fixture
   kill "$claude_pid"; wait "$claude_pid" 2>/dev/null
   rm -rf "$tdir"
+  }
 
+  # shellcheck disable=SC2329  # invoked via run_suites
+  suite_linux_temp() {
   step "Linux temp cleanup: stale known entries only"
   tdir=$(mktemp -d); tmp="$tdir"; stub="$tdir/stub"
   mkdir "$stub"
@@ -2491,10 +2727,11 @@ if [[ $OSTYPE == linux* ]]; then
   assert_eq "Linux temp sweep removes stale tool caches but keeps open, recent and unrelated entries" \
     "pi-codemode-new pi-mcp-open stub unrelated" "$(command ls "$tmp" | xargs)"
   rm -rf "$tdir"
+  }
 fi
 
-unset -f clean_operation
-
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_linux_codex_clean() {
 step "Linux bench-clean prunes Codex sessions and T3 provider logs"
 tdir=$(mktemp -d)
 home="$tdir/home" stub="$tdir/stub"
@@ -2536,7 +2773,10 @@ assert_eq "Linux runs Codex deletion under timeout" "--signal=KILL 60s codex del
 assert_fail "Linux removes the old Codex session" test -e "$session"
 assert_fail "Linux removes the old T3 provider log" test -e "$log"
 rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_system_update() {
 step "bench-system-update: news gate, update and restart decision"
 tdir=$(mktemp -d); sr="$tdir/root"; stub="$tdir/stub"; sysu="$REPO_ROOT/linux/bin/bench-system-update"
 now=$(date +%s)
@@ -2726,7 +2966,10 @@ assert_eq "a current kernel with a stale Limine hash blocks a restart" \
 sys_reset; chmod 000 "$sr/var/log/pacman.log"
 assert_eq "an unreadable pacman.log stops the update" "1 unknown:no completed full upgrade in pacman.log" "$(sysu_run)"
 chmod -R u+rwX "$tdir"; rm -rf "$tdir"
+}
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_justfile() {
 step "justfile recipes"
 just_file="$REPO_ROOT/justfile"
 if have just; then
@@ -2739,6 +2982,55 @@ assert_ok "the justfile wraps at least one script" test -n "$just_scripts"
 while IFS= read -r s; do
   assert_ok "justfile script exists: $s" test -x "$REPO_ROOT/$s"
 done <<< "$just_scripts"
+}
+
+# Longest suites first (LPT) so worker slots finish together on CI and laptops.
+suites=(
+  suite_puppeteer_clean
+  suite_remote_browser
+  suite_system_update
+)
+if [[ $OSTYPE == linux* ]]; then suites+=(suite_linux_claude_temp); fi
+suites+=(
+  suite_migrate_bound
+  suite_chrome_mcp
+  suite_migrate_linux_and_gate
+  suite_calcopy
+  suite_migrate_cookies
+)
+if [[ $OSTYPE == linux* ]]; then suites+=(suite_linux_temp); fi
+suites+=(
+  suite_python_misc
+  suite_bench_paths
+)
+if [[ $OSTYPE == darwin* ]]; then
+  suites+=(suite_macos_bench_clean_sweeps suite_macos_claude_temp_sweep suite_touchid)
+fi
+suites+=(
+  suite_helpers_and_parsers
+  suite_transcribe
+  suite_doctor_caches
+  suite_pre_commit_secret
+  suite_mac_client_lifecycle
+  suite_env_and_find_clone
+  suite_init_zsh
+  suite_migrate_claude
+  suite_pre_commit_staged
+)
+if [[ $OSTYPE == linux* ]]; then suites+=(suite_linux_maintenance); fi
+suites+=(
+  suite_doctor_logins_and_schedules
+  suite_update_stow
+  suite_client_hooks_and_stow
+  suite_install_and_config
+  suite_install_config_rest
+  suite_maintenance_entrypoints
+  suite_ci_dotfiles
+  suite_readme_checklist
+  suite_linux_codex_clean
+  suite_justfile
+)
+run_suites "${suites[@]}"
 
 step "$passed passed, $failed failed"
 (( failed == 0 ))
