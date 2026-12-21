@@ -65,6 +65,7 @@ fi
 if have pi; then
   [[ -f "$REPO_ROOT/bin/_pi_extensions.py" ]] && have python3 && \
     python3 -B "$REPO_ROOT/bin/_pi_extensions.py" --seed
+  run "pi models" pi update --models
   run "pi extensions" pi update --extensions
 fi
 if [[ -f "$HOME/.pi/agent/npm/package.json" ]] && have npm; then

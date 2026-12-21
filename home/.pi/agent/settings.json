@@ -12,11 +12,11 @@
     "workstation/qwen4-35b-a3b",
     "macbook/qwen4-35b-a3b",
     "google-ai-ultra/gemini-4-neon",
-    "anthropic/claude-opus-5-5",
     "openai-codex/gpt-6.2-sol",
-    "anthropic/claude-fable-5-2",
     "openai-codex/gpt-6.3-astra",
-    "google-ai-ultra/gemini-helium"
+    "google-ai-ultra/gemini-helium",
+    "anthropic/claude-opus-5-6",
+    "anthropic/claude-sonnet-5-6"
   ],
   "packages": [
     "npm:pi-web-access",
@@ -33,6 +33,12 @@
   "radiusIntroShown": true,
   "compaction": {
     "modelOverrides": {
+      "anthropic/claude-opus-5-6": {
+        "reserveTokens": 600000
+      },
+      "anthropic/claude-sonnet-5-6": {
+        "reserveTokens": 600000
+      },
       "anthropic/claude-opus-5-5": {
         "reserveTokens": 600000
       },
