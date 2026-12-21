@@ -364,20 +364,22 @@ class InstallTest(unittest.TestCase):
             settings = json.loads((home / ".t3/userdata/settings.json").read_text())
             pi = settings["providerModelPreferences"]["pi"]
             self.assertEqual([model for model in pi["modelOrder"] if model not in pi["hiddenModels"]], [
+                "anthropic/claude-opus-5-6",
+                "anthropic/claude-sonnet-5-6",
                 "openai-codex/gpt-6.3-astra",
                 "openai-codex/gpt-6.2-sol",
                 "google-ai-ultra/gemini-4-neon",
                 "google-ai-ultra/gemini-helium",
-                "anthropic/claude-opus-5-6",
-                "anthropic/claude-sonnet-5-6",
                 "workstation/qwen4-35b-a3b",
                 "macbook/qwen4-35b-a3b",
                 "openai-codex/gpt-6-luna",
             ])
-            self.assertEqual(settings["defaultModelSelection"], {"instanceId": "claudeAgent", "model": "claude-opus-5-6"})
+            self.assertEqual(settings["defaultModelSelection"], {"instanceId": "claudeAgent", "model": "claude-sonnet-5-6"})
             self.assertEqual(settings["fallbackModelSelection"], {"instanceId": "antigravity", "model": "gemini-4-neon"})
             self.assertIn({"provider": "claudeAgent", "model": "claude-opus-5-6"}, settings["favorites"])
             self.assertIn({"provider": "claudeAgent", "model": "claude-sonnet-5-6"}, settings["favorites"])
+            self.assertIn({"provider": "pi", "model": "anthropic/claude-opus-5-6"}, settings["favorites"])
+            self.assertIn({"provider": "pi", "model": "anthropic/claude-sonnet-5-6"}, settings["favorites"])
             self.assertIn("claude-opus-5-5", settings["providerModelPreferences"]["claudeAgent"]["hiddenModels"])
             self.assertIn("claude-fable-5-2", settings["providerModelPreferences"]["claudeAgent"]["hiddenModels"])
             self.assertIn("claude-opus-5-5", settings["providerModelPreferences"]["antigravity"]["hiddenModels"])
