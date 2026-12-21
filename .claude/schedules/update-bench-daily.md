@@ -23,7 +23,8 @@ Run the whole sweep in this session yourself, without a subagent, under this ins
 >   not `brew install` of a new formula, not `brew uninstall`, not `mas upgrade`, not
 >   `softwareupdate --install`, and not `sudo` in any form.
 > - On Linux: `linux/bin/bench-system-update`, which runs `sudo -n pacman -Syu --noconfirm`;
->   the read-only boot check `sudo -n sh -ec 'cat -- /boot/limine.conf; sha256sum -- /boot/vmlinuz-*'`;
+>   the read-only `linux/bin/bench-system-update check-boot` for diagnosing boot warnings, using only
+>   its scoped non-interactive reads of the Limine configuration and boot images;
 >   `bench-update`; `bench-clean`, which runs `sudo -n pacman -Sc --noconfirm`, only after
 >   `bench-system-update` exited 0; `bench-test`, `bench-export` and `bench-doctor`; the skill's
 >   `git status`, `git fetch` and `git merge`; T3's `t3_thread_list`; `sudo -n shutdown -r +1

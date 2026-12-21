@@ -78,7 +78,7 @@ error allows one attempt per hour. Decisions go to the rotating `~/.t3/userdata/
 Manual Run now bypasses the gate. On Linux, `bench-doctor` reports enabled tasks, missing gate
 scripts, completed runs older than eight days, database size and configured backup status.
 
-`update-bench-daily` runs the [update-bench skill](../.claude/skills/update-bench/SKILL.md). It checks Arch news before upgrading packages and restarts the host only when required and no other T3 thread is running. `bench-update` itself leaves system upgrades to the package manager. `bench-system-update check-boot` (`just check-boot`) verifies Limine's default kernel and boot images without updating packages or changing restart state.
+`update-bench-daily` runs the [update-bench skill](../.claude/skills/update-bench/SKILL.md). It checks Arch news before upgrading packages and restarts the host only when required and no other T3 thread is running. `bench-update` itself leaves system upgrades to the package manager. `just check-boot` follows the default entry in Limine's configuration instead of looking for a flat `/boot/vmlinuz-*` path. It checks the kernel against the installed package image and verifies the entry's initramfs, including any Limine hashes. It exits nonzero if it cannot verify the entry. It does not install packages, change restart state, or reboot.
 
 ## Qonto
 

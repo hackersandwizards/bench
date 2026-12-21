@@ -129,7 +129,8 @@ def boot_sudoers(user):
     return (
         f"{user} ALL=(root) NOPASSWD: /usr/bin/cat ^-- {BOOT_CONFIG}$, "
         f"/usr/bin/stat ^-c %f\\:%Y -- ({BOOT_CONFIG}|{BOOT_OVERRIDE}|{BOOT_IMAGE})$, "
-        f"/usr/bin/cksum ^-- {BOOT_IMAGE.replace('(vmlinuz|initramfs)', 'vmlinuz')}$\n"
+        f"/usr/bin/cksum ^-- {BOOT_IMAGE.replace('(vmlinuz|initramfs)', 'vmlinuz')}$, "
+        f"/usr/bin/b2sum ^-- {BOOT_IMAGE}$\n"
     )
 
 

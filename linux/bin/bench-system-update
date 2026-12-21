@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the Arch news gate and update, or verify boot and record a restart."""
 
+import hashlib
 import os
 import re
 import stat
@@ -21,7 +22,7 @@ LOG = ROOT / "var/log/pacman.log"
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "bench-restart"
 ERROR = re.compile(r"(?<![a-z0-9_.-])(?:errors?|failed|fehler|fehlgeschlagen|erreur|échec)(?![a-z0-9_.-])", re.IGNORECASE)
 CRITICAL = re.compile(r"\[ALPM\] (?:upgraded|installed) (glibc|systemd|linux-firmware[^ ]*|amd-ucode|intel-ucode) ")
-BOOT_PATH = re.compile(r"boot\(\):(/[^#\s]+)(?:#[0-9a-f]+)?")
+BOOT_PATH = re.compile(r"boot\(\):(/[^#\s]+)(?:#([0-9a-f]+))?")
 LOG_DATE = re.compile(r"\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{4}\]")
 NEWS_DATE = re.compile(r"[A-Za-z]{3}, [0-9]{1,2} [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} [+-][0-9]{4}")
 
@@ -119,16 +120,22 @@ def news_gate():
         end("unknown", "Arch news feed does not reach back to the last upgrade")
 
 
-def kernels():
+def kernels(*, all_families=False):
     running = run("uname", "-r", check=True).stdout.decode().strip()
-    bases = sorted(MODULES.glob("*/pkgbase"))
     running_base = MODULES / running / "pkgbase"
-    names = {path.read_text().rstrip("\n") for path in ([running_base] if running_base.exists() else bases)}
-    if len(names) != 1 or not (base := names.pop()) or "\n" in base:
-        raise ValueError("module trees unreadable")
-    trees = [path.with_name("vmlinuz") for path in bases if path.read_text().rstrip("\n") == base]
-    latest = max((path for path in trees if path.is_file()), key=lambda path: path.stat().st_mtime_ns)
-    return running, latest
+    family = running_base.read_text().rstrip("\n") if not all_families and running_base.exists() else None
+    trees = {}
+    for path in sorted(MODULES.glob("*/pkgbase")):
+        base = path.read_text().rstrip("\n")
+        if not base or "\n" in base:
+            raise ValueError("invalid kernel package base")
+        if family is None or base == family:
+            kernel = path.with_name("vmlinuz")
+            if kernel.is_file():
+                trees.setdefault(base, []).append(kernel)
+    if not trees:
+        raise ValueError("no installed kernel images")
+    return running, [max(images, key=lambda path: path.stat().st_mtime_ns) for images in trees.values()]
 
 
 def boot_stat(path):
@@ -181,7 +188,7 @@ def boot_kernel():
         match = BOOT_PATH.fullmatch(value)
         if not match or match[1].startswith("//") or ".." in match[1].split("/"):
             raise ValueError("invalid boot path")
-        return esp / match[1][1:]
+        return esp / match[1][1:], match[2]
 
     kernels = re.findall(r"^[ \t]*(?:kernel_)?path:[ \t]*(.*\S)[ \t]*$", body, re.MULTILINE)
     module_path = re.compile(r"^[ \t]*module_path:(.*)$", re.MULTILINE)
@@ -198,61 +205,79 @@ def checksum(path):
         return run("cksum", stdin=file, check=True).stdout.strip()
 
 
-def verify_boot(latest):
+class BootError(Exception):
+    pass
+
+
+def limine_hash_matches(path, expected):
+    if not expected or len(expected) != 128:
+        return False
     try:
-        kernel, images = boot_kernel()
-    except (OSError, ValueError, sp.SubprocessError):
-        unknown("Limine default entry not recognised")
+        if os.access(path, os.R_OK):
+            with path.open("rb") as file:
+                return hashlib.file_digest(file, "blake2b").hexdigest() == expected
+        digest = run("sudo", "-n", "/usr/bin/b2sum", "--", path, check=True).stdout.split(maxsplit=1)
+        return bool(digest) and digest[0] == expected.encode("ascii")
+    except (OSError, sp.SubprocessError):
+        return False
+
+
+def verify_boot(candidates):
+    try:
+        (kernel, kernel_hash), images = boot_kernel()
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        raise BootError("Limine default entry not recognised") from error
     kernel_metadata = None
     try:
         if os.access(kernel, os.R_OK):
             if not stat.S_ISREG(kernel.lstat().st_mode):
-                unknown(f"not a regular kernel file: {kernel}")
+                raise BootError(f"not a regular kernel file: {kernel}")
             actual = checksum(kernel)
         else:
             try:
                 kernel_metadata = boot_stat(kernel)
-            except (OSError, ValueError):
-                unknown(f"kernel file unreadable: {kernel}")
+            except (OSError, ValueError) as error:
+                raise BootError(f"kernel file unreadable: {kernel}") from error
             if not stat.S_ISREG(kernel_metadata[0]):
-                unknown(f"not a regular kernel file: {kernel}")
+                raise BootError(f"not a regular kernel file: {kernel}")
             actual = run("sudo", "-n", "/usr/bin/cksum", "--", kernel, check=True).stdout.split(maxsplit=2)
             actual = b" ".join(actual[:2])
-        if not actual or actual != checksum(latest):
-            raise ValueError("checksum mismatch")
-    except (OSError, ValueError, sp.SubprocessError):
-        unknown(f"Limine default entry does not boot {latest.parent.name}")
-    for image in images:
-        if os.access(image, os.R_OK) and os.access(kernel, os.R_OK):
-            info = image.lstat()
-            if not stat.S_ISREG(info.st_mode):
-                unknown(f"not a regular boot image: {image}")
-            newer = info.st_mtime_ns > kernel.lstat().st_mtime_ns
-        else:
-            try:
+        latest, = [path for path in candidates if actual and actual == checksum(path)]
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        target = candidates[0].parent.name if len(candidates) == 1 else "a current installed kernel"
+        raise BootError(f"Limine default entry does not boot {target}") from error
+    if kernel_hash and not limine_hash_matches(kernel, kernel_hash):
+        raise BootError(f"Limine hash mismatch: {kernel}")
+    for image, expected_hash in images:
+        try:
+            if os.access(image, os.R_OK) and os.access(kernel, os.R_OK):
+                info = image.lstat()
+                mode, modified, kernel_modified = info.st_mode, info.st_mtime_ns, kernel.lstat().st_mtime_ns
+            else:
                 mode, modified = boot_stat(image)
-            except FileNotFoundError:
-                unknown(f"boot image missing: {image}")
-            except (OSError, ValueError):
-                unknown(f"boot image unreadable: {image}")
-            if not stat.S_ISREG(mode):
-                unknown(f"not a regular boot image: {image}")
-            try:
                 kernel_metadata = kernel_metadata or boot_stat(kernel)
-            except (OSError, ValueError):
-                unknown("kernel metadata unreadable")
-            if not modified.isdigit() or not kernel_metadata[1].isdigit():
-                unknown("invalid boot image timestamps")
-            newer = int(modified) > int(kernel_metadata[1])
-        if not newer:
-            unknown(f"stale boot image {image}")
+                modified, kernel_modified = int(modified), int(kernel_metadata[1])
+        except FileNotFoundError as error:
+            raise BootError(f"boot image missing: {image}") from error
+        except (OSError, ValueError) as error:
+            raise BootError(f"boot image unreadable: {image}") from error
+        if not stat.S_ISREG(mode):
+            raise BootError(f"not a regular boot image: {image}")
+        # FAT can give files copied together the same timestamp; require Limine's hash on a tie.
+        if modified < kernel_modified or (modified == kernel_modified and not expected_hash):
+            raise BootError(f"stale boot image {image}")
+        if expected_hash and not limine_hash_matches(image, expected_hash):
+            raise BootError(f"Limine hash mismatch: {image}")
+    return latest
 
 
-def decide(check):
+def decide():
     try:
-        running, latest = kernels()
+        running, candidates = kernels()
     except (OSError, ValueError, sp.SubprocessError):
         unknown("module trees unreadable")
+    verified = len(candidates) > 1
+    latest = verify_boot(candidates) if verified else candidates[0]
     try:
         boot, = re.findall(r"^btime[ \t]+([0-9]+)[ \t]*$", (ROOT / "proc/stat").read_text(), re.MULTILINE)
     except (OSError, ValueError):
@@ -270,11 +295,10 @@ def decide(check):
         reason = f"kernel {newest}"
     elif critical:
         reason = f"{critical} changed since boot"
-    elif not check:
+    else:
         end("no-restart", f"running kernel {running} is current", 0)
-    verify_boot(latest)
-    if check:
-        end("no-restart", f"Limine default entry verified for {newest}", 0)
+    if not verified:
+        verify_boot(candidates)
     try:
         with STATE.open() as file:
             line = file.readline()
@@ -311,18 +335,30 @@ def update():
 def main(args):
     if args == ["record-restart"]:
         try:
-            _, latest = kernels()
+            _, candidates = kernels()
+            latest = verify_boot(candidates) if len(candidates) > 1 else candidates[0]
+        except BootError as error:
+            print(error, file=sys.stderr)
+            return 1
         except (OSError, ValueError, sp.SubprocessError):
             print("module trees unreadable", file=sys.stderr)
             return 1
         STATE.parent.mkdir(parents=True, exist_ok=True)
         STATE.write_text(f"{date.today().isoformat()} {latest.parent.name}\n")
     elif args == ["check-boot"]:
-        decide(True)
+        try:
+            _, candidates = kernels(all_families=True)
+            latest = verify_boot(candidates)
+        except (BootError, OSError, ValueError, sp.SubprocessError) as error:
+            end("unknown", str(error))
+        end("no-restart", f"Limine default entry verified for {latest.parent.name}", 0)
     elif not args:
         news_gate()
         update()
-        decide(False)
+        try:
+            decide()
+        except BootError as error:
+            unknown(str(error))
     else:
         print("usage: bench-system-update [check-boot|record-restart]", file=sys.stderr)
         return 2
