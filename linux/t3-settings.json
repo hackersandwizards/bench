@@ -51,6 +51,14 @@
     {
       "provider": "pi",
       "model": "macbook/qwen4-35b-a3b"
+    },
+    {
+      "provider": "antigravity",
+      "model": "gemini-helium"
+    },
+    {
+      "provider": "pi",
+      "model": "google-ai-ultra/gemini-helium"
     }
   ],
   "disabledAgentMcpServers": [
@@ -201,13 +209,13 @@
         "antigravity/claude-opus-5-5",
         "google-ai-ultra/gemini-3.5-flash-lite",
         "google-ai-ultra/gemini-4-carbon",
-        "google-ai-ultra/gemini-4-hydrogen",
-        "google-ai-ultra/gemini-helium"
+        "google-ai-ultra/gemini-4-hydrogen"
       ],
       "modelOrder": [
         "openai-codex/gpt-6.3-astra",
         "openai-codex/gpt-6.2-sol",
         "google-ai-ultra/gemini-4-neon",
+        "google-ai-ultra/gemini-helium",
         "anthropic/claude-fable-5-2",
         "anthropic/claude-opus-5-5",
         "workstation/qwen4-35b-a3b",
@@ -253,8 +261,7 @@
         "gemini-3.8-flash",
         "claude-sonnet-5-5",
         "gpt-oss-120b-medium",
-        "gemini-pro-orchestrator-neon",
-        "gemini-helium"
+        "gemini-pro-orchestrator-neon"
       ],
       "modelOrder": []
     }
@@ -296,8 +303,14 @@
   "threadTitleInstructions": "2-4 words, at most 25 characters, sentence case, in English.\nStart with the specific topic. Name an external client only where it tells threads apart.\nNever add the project or company name, an area prefix, quotes or trailing punctuation.",
   "pullRequestMergeMethod": "rebase",
   "defaultModelSelection": {
-    "instanceId": "claudeAgent",
-    "model": "claude-opus-5-5"
+    "instanceId": "antigravity",
+    "model": "gemini-4-neon",
+    "options": [
+      {
+        "id": "thought_level",
+        "value": "high"
+      }
+    ]
   },
   "fallbackModelSelection": {
     "instanceId": "pi",
@@ -305,7 +318,7 @@
     "options": [
       {
         "id": "thinking",
-        "value": "medium"
+        "value": "high"
       }
     ]
   },
@@ -320,6 +333,7 @@
     ]
   },
   "speechModelId": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+  "speechModelUnloadTimeout": "never",
   "speechPostProcessingModelSelection": {
     "instanceId": "pi",
     "model": "openai-codex/gpt-6-luna",

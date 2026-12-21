@@ -367,6 +367,7 @@ class InstallTest(unittest.TestCase):
                 "openai-codex/gpt-6.3-astra",
                 "openai-codex/gpt-6.2-sol",
                 "google-ai-ultra/gemini-4-neon",
+                "google-ai-ultra/gemini-helium",
                 "anthropic/claude-fable-5-2",
                 "anthropic/claude-opus-5-5",
                 "workstation/qwen4-35b-a3b",
@@ -375,8 +376,10 @@ class InstallTest(unittest.TestCase):
             ])
             self.assertIn({"provider": "pi", "model": "workstation/qwen4-35b-a3b"}, settings["favorites"])
             self.assertIn({"provider": "pi", "model": "macbook/qwen4-35b-a3b"}, settings["favorites"])
-            self.assertIn("gemini-helium", settings["providerModelPreferences"]["antigravity"]["hiddenModels"])
-            self.assertIn("google-ai-ultra/gemini-helium", pi["hiddenModels"])
+            self.assertIn({"provider": "antigravity", "model": "gemini-helium"}, settings["favorites"])
+            self.assertIn({"provider": "pi", "model": "google-ai-ultra/gemini-helium"}, settings["favorites"])
+            self.assertNotIn("gemini-helium", settings["providerModelPreferences"]["antigravity"]["hiddenModels"])
+            self.assertNotIn("google-ai-ultra/gemini-helium", pi["hiddenModels"])
             self.assertIn({"kind": "at", "day": "tomorrow", "time": "09:00"}, settings["snoozePresets"])
 
     def test_t3_preserves_explicit_local_pi_model_order(self):
