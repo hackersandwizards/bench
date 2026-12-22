@@ -374,8 +374,12 @@ class InstallTest(unittest.TestCase):
                 "macbook/qwen4-35b-a3b",
                 "openai-codex/gpt-6-luna",
             ])
-            self.assertEqual(settings["defaultModelSelection"], {"instanceId": "claudeAgent", "model": "claude-sonnet-5-6"})
-            self.assertEqual(settings["fallbackModelSelection"], {"instanceId": "antigravity", "model": "gemini-4-neon"})
+            self.assertEqual(settings["defaultModelSelection"], {"instanceId": "antigravity", "model": "gemini-4-neon"})
+            self.assertEqual(settings["fallbackModelSelection"], {
+                "instanceId": "pi",
+                "model": "google-ai-ultra/gemini-4-neon",
+                "options": [{"id": "thinking", "value": "high"}],
+            })
             self.assertIn({"provider": "claudeAgent", "model": "claude-opus-5-6"}, settings["favorites"])
             self.assertIn({"provider": "claudeAgent", "model": "claude-sonnet-5-6"}, settings["favorites"])
             self.assertIn({"provider": "pi", "model": "anthropic/claude-opus-5-6"}, settings["favorites"])
