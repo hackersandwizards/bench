@@ -114,6 +114,12 @@ systemd-run --user --scope --slice=app-benchbatch.slice -- bun run check
 
 The slice drops CPU weight under contention and caps all wrapped jobs together at 24 logical CPUs' worth of time. It does not change runner settings, cap worker counts or affect unwrapped jobs. Use it for the top-level batch command so its children inherit the limit. To add it on an existing setup without restarting T3, run `stow --dir=linux --target="$HOME" --no-folding --restow home && systemctl --user daemon-reload` from the bench checkout. Once a wrapped job is running, `systemctl --user show app-benchbatch.slice -p CPUWeight -p CPUQuotaPerSecUSec` should show weight 20 and a 24-second CPU budget per second.
 
+## GitLab runner
+
+Jobs run on GitLab's own runners. For a job whose minutes exceed the group's quota, run `bench-gitlab-runner start <group>` on one machine and tag the job `workstation`. This one runner serves every repository of the group, so no repository gets its own. It needs `glab` signed in as an owner of the group. It takes only tagged jobs on protected branches, without privileged mode or the Docker socket, and starts with Docker. A tagged job waits while the machine is off.
+
+`status` returns 0 when it runs. `stop` removes the container and keeps the registration in `~/.config/bench-gitlab-runner`, which holds the runner's token.
+
 ## Local inference on AMD RX 9070 XT
 
 On x86_64 Arch or CachyOS, set `"local_llm": "strata"` in `.bench-linux` to install Strata with the regular setup. It is off by default. To install just Strata, run `linux/bin/bench-install-strata` from the checkout as your regular user. The standalone command needs passwordless sudo for the `render` group and system unit. It leaves T3, the firewall and systemd-oomd alone. Open a new login session before using GPU tools from your shell if the installer added you to `render`.

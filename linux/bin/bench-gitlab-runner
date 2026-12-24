@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# One GitLab runner on this machine for every repository of a group. It takes only jobs tagged
+# `workstation` on protected branches: every other job stays on GitLab's own runners.
+set -euo pipefail
+
+name=bench-gitlab-runner
+image=gitlab/gitlab-runner:v19.7.0@sha256:38e4920459df37a1ead36c8d02116c876e584134ce99bfe7dea2e50e7d81afdf
+config="${XDG_CONFIG_HOME:-$HOME/.config}/$name"
+
+usage() {
+  echo "usage: bench-gitlab-runner start <group> | status | stop" >&2
+  exit 2
+}
+
+register() {
+  local group_id
+  group_id="$(glab api "groups/$1" | jq -er .id)"
+  mkdir -p "$config"
+  chmod 700 "$config"
+  # The token goes through the environment, so no command line or log shows it.
+  CI_SERVER_TOKEN="$(glab api -X POST user/runners -f runner_type=group_type -f group_id="$group_id" \
+    -f description="$(uname -n)" -f tag_list=workstation -f run_untagged=false \
+    -f access_level=ref_protected | jq -er .token)"
+  export CI_SERVER_TOKEN
+  # Unprivileged and without the Docker socket, so a job cannot reach the machine. Chrome needs more
+  # than Docker's 64 MB of shared memory, and 16 CPUs leave half the workstation to its user.
+  docker run --rm -e CI_SERVER_TOKEN -v "$config:/etc/gitlab-runner" "$image" register \
+    --non-interactive --url https://gitlab.com/ --executor docker --docker-image alpine:3 \
+    --docker-cpus 16 --docker-shm-size 2147483648 --docker-volumes "$name-cache:/cache"
+  unset CI_SERVER_TOKEN
+}
+
+case "${1:-}" in
+  start)
+    [[ $# -eq 2 ]] || usage
+    # The container writes config.toml as root with mode 600: test for it, never read it.
+    [[ -e "$config/config.toml" ]] || register "$2"
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    docker run -d --name "$name" --restart unless-stopped -v "$config:/etc/gitlab-runner" \
+      -v /var/run/docker.sock:/var/run/docker.sock "$image" >/dev/null
+    docker exec "$name" gitlab-runner verify
+    ;;
+  status) docker ps --filter "name=^$name\$" --format '{{.Names}} {{.Status}}' | grep . ;;
+  stop) docker rm -f "$name" >/dev/null ;;
+  *) usage ;;
+esac

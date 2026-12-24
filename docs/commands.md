@@ -31,5 +31,6 @@ In a terminal, `bench-update` and `bench-clean` show each step's result and dura
 
 - `bench-clean` also clears package, mise and Docker builder caches and sweeps owned Playwright, Pi and Node temp entries older than seven days only when neither the entry nor its contents are recent or open. It also sweeps finished Claude temp entries under `~/.cache/claude-code-tmp` (or `CLAUDE_CODE_TMPDIR` or `XDG_CACHE_HOME`) only after seven days without changes. Both temp sweeps need non-interactive sudo for an all-user open-file scan. The Claude sweep also stops if a running Claude process has no matching session record. Use `bench-clean --dry-run` to preview the savings.
 - `bench-system-update check-boot` verifies Limine's default kernel and boot images without updating packages or changing restart state. The daily schedule runs the full update: [linux.md](linux.md#maintenance-schedules).
+- `bench-gitlab-runner`: one GitLab runner for all repositories of a group. [Linux setup](linux.md#gitlab-runner).
 - `bench-install-chrome` and `bench-remote-browser`: [Linux setup](linux.md#chrome-and-the-remote-browser).
 - `bench-install-strata`: install the Qwen4-35B-A3B runtime and system unit without starting it. [Local inference on Linux](linux.md#local-inference-on-amd-rx-9070-xt).

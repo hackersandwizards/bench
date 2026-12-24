@@ -45,6 +45,7 @@ linux/test_install.py, linux/test_remote_browser.py  # Python tests for the step
 linux/service.env.example  # T3 runtime, Qonto and filtered Chrome DevTools cookie settings
 linux/t3-settings.json, linux/t3-keybindings.json  # Shared T3 preferences applied by services.py
 linux/agy-path.sed    # Drops the vendor installer's redundant PATH entries
+linux/bin/bench-gitlab-runner # One GitLab runner for a group's jobs tagged `workstation` (start, status, stop)
 linux/bin/bench-install-chrome # Installs and verifies the native Chrome package
 linux/bin/bench-install-strata # Installs just Strata
 linux/bin/bench-remote-browser # Isolated Chrome over a loopback-only noVNC viewer (start, status, stop)
