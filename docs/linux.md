@@ -72,9 +72,8 @@ path and gate in place while the task is idle, preserving its prompt prefix and 
 
 Use `linux/bin/bench-schedule-gate <name>` from the bench checkout. Configure daily local triggers
 at 04:30 for updates and 07:00 for cleanup. The gate selects Sunday for cleanup and catches up a
-missed Sunday on later ticks. It checks read-only T3 history for completed and active runs. A
-per-task lock and five-minute dispatch reservation cover the gap before T3 records a run. A gate
-error allows one attempt per hour. Decisions go to the rotating `~/.t3/userdata/logs/bench-gate.ndjson`. Set `GATE_NO_LOG=1` to disable logging.
+missed Sunday on later ticks. It checks read-only T3 history for completed and active runs. The gate writes nothing and prints its reason. A gate error allows the run; the daily trigger
+bounds that to one attempt a day.
 Manual Run now bypasses the gate. On Linux, `bench-doctor` reports enabled tasks, missing gate
 scripts, completed runs older than eight days, database size and configured backup status.
 

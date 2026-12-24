@@ -57,13 +57,12 @@ maintenance_output() {
     stream) return 0 ;;
     *) warn "Unknown BENCH_OUTPUT=$BENCH_OUTPUT; streaming output"; return 0 ;;
   esac
-  local dir="$REPO_ROOT/.bench-logs"
-  # One log per command, overwritten by its next run.
-  if mkdir -p "$dir" && : > "$dir/$1.log"; then
-    maintenance_log="$dir/$1.log"
-    trap 'printf "\nLog: %s\n" "$maintenance_log"' EXIT
+  # A buffer for this run, so failed steps and reports can be replayed.
+  if maintenance_log=$(mktemp); then
+    trap 'rm -f "$maintenance_log"' EXIT
   else
-    warn "Cannot create a maintenance log; streaming output"
+    maintenance_log=
+    warn "Cannot create an output buffer; streaming output"
   fi
 }
 
@@ -85,7 +84,7 @@ maintenance_step() {
   if [[ "$kind" == report ]]; then
     tail -c "+$((first_byte + 1))" "$maintenance_log"
   elif (( status )); then
-    tail -c "+$((first_byte + 1))" "$maintenance_log" | tail -n 12 | indent
+    tail -c "+$((first_byte + 1))" "$maintenance_log" | tail -n 80 | indent
   fi
 }
 

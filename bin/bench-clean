@@ -10,9 +10,10 @@ import shutil
 import stat
 import subprocess as sp
 import sys
+import tempfile
 import time
 from collections import Counter, defaultdict
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from functools import partial
 from pathlib import Path
 
@@ -67,24 +68,18 @@ class Output:
     @contextmanager
     def maintenance(self, dry):
         mode = os.environ.get("BENCH_OUTPUT") or "auto"
+        quiet = not dry and (mode == "quiet" or (mode == "auto" and sys.stdout.isatty()))
         if dry:
             self.ledger = None
-        elif mode == "quiet" or (mode == "auto" and sys.stdout.isatty()):
-            path = Path(__file__).resolve().parents[1] / ".bench-logs/bench-clean.log"
-            try:
-                path.parent.mkdir(exist_ok=True)
-                self.log = path.open("w+")
-            except OSError:
-                self.warn("Cannot create a maintenance log; streaming output")
-        elif mode not in ("auto", "stream"):
+        elif mode not in ("auto", "stream", "quiet"):
             self.warn(f"Unknown BENCH_OUTPUT={mode}; streaming output")
-        try:
-            yield
-        finally:
-            if self.log:
-                self.log.close()
+        # A buffer for this run, so failed steps and reports can be replayed.
+        with tempfile.TemporaryFile("w+") if quiet else nullcontext() as buffer:
+            self.log = buffer
+            try:
+                yield
+            finally:
                 self.log = None
-                print(f"\nLog: {path}")
 
     def report(self, label, action, tool=False):
         if not self.log:
@@ -112,7 +107,7 @@ class Output:
             self.log.seek(offset)
             text = self.log.read()
             if tool:
-                text = "".join(f"    {line}" for line in text.splitlines(keepends=True)[-12:])
+                text = "".join(f"    {line}" for line in text.splitlines(keepends=True)[-80:])
             print(text, end="")
 
     def tool(self, label, *args):

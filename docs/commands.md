@@ -17,7 +17,7 @@ Every command in `bin/` and `linux/bin/`, and what it does on each system. Flags
 - `bench-test`: the repository's tests (`just test`).
 - `ZSH_PROFILE=1 zsh -i -c exit`: profile shell startup.
 
-In a terminal, `bench-update` and `bench-clean` show each step's result and duration, the tail of failed tool output, and the cleanup reports. They print the path to the full step log at the end, one file per command in `.bench-logs/` that its next run overwrites. With redirected stdout, tool output streams as it runs. Set `BENCH_OUTPUT=stream` or `BENCH_OUTPUT=quiet` to choose the mode explicitly. Use stream mode if an installer writes its prompt to stdout or stderr.
+In a terminal, `bench-update` and `bench-clean` show each step's result and duration, the tail of failed tool output, and the cleanup reports. No log is kept: a failed step shows its last 80 lines, and `BENCH_OUTPUT=stream` shows everything. With redirected stdout, tool output streams as it runs. Set `BENCH_OUTPUT=stream` or `BENCH_OUTPUT=quiet` to choose the mode explicitly. Use stream mode if an installer writes its prompt to stdout or stderr.
 
 ## macOS
 

@@ -286,15 +286,14 @@ def supervise(args, tools, root, profile, assets, state_path, notify):
         authority, rfb = runtime / "Xauthority", runtime / "rfb"
         authority.touch(mode=0o600)
         env = dict(os.environ, DISPLAY=display, XAUTHORITY=str(authority))
-        log = stack.enter_context((runtime / "browser.log").open("wb"))
 
         def spawn(name, *argv):
             children[name] = sp.Popen(
                 [*launcher, tools[name], *argv],
                 env=env,
                 stdin=sp.DEVNULL,
-                stdout=log,
-                stderr=log,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
                 start_new_session=True,
             )
 
@@ -304,8 +303,8 @@ def supervise(args, tools, root, profile, assets, state_path, notify):
                 and sp.run(
                     [tools["xprop"], "-root"],
                     env=env,
-                    stdout=log,
-                    stderr=log,
+                    stdout=sp.DEVNULL,
+                    stderr=sp.DEVNULL,
                     timeout=2,
                     check=False,
                 ).returncode
@@ -328,8 +327,8 @@ def supervise(args, tools, root, profile, assets, state_path, notify):
                 input=f"add {display} MIT-MAGIC-COOKIE-1 {secrets.token_hex(16)}\n",
                 env=env,
                 text=True,
-                stdout=log,
-                stderr=log,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
                 timeout=5,
                 check=True,
             )

@@ -1,23 +1,16 @@
 #!/usr/bin/env python3
 """Decide whether T3 should dispatch a bench maintenance task."""
 # ruff: noqa: UP017 -- macOS system Python 3.9 uses timezone.utc.
-import fcntl
-import json
-import math
 import os
 import re
 import sqlite3
 import sys
-import time
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 NAMES = ("update-bench-daily", "cleanup-bench-weekly")
 ACTIVE = ("preparing", "queued", "starting", "running", "waiting")
-DISPATCH_COOLDOWN = 300
-ERROR_COOLDOWN = 3600
-LOG_LIMIT = 256 * 1024
 SCHEDULES = Path(__file__).resolve().parents[2] / ".claude" / "schedules"
 
 
@@ -79,89 +72,30 @@ def run_history(db_path, name, now):
             """, (*ACTIVE, tasks[0][0], now.astimezone(timezone.utc).isoformat())).fetchone()
 
 
-def cooling_down(stamp, now, seconds):
+def gate(name, db_path, now):
     try:
-        previous = float(stamp.read_text())
-    except FileNotFoundError:
-        return False
-    if not math.isfinite(previous):
-        raise ValueError("invalid cooldown stamp")
-    return 0 <= now - previous < seconds
-
-
-def write_stamp(stamp, now):
-    tmp = stamp.with_suffix(stamp.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as file:
-        os.fchmod(file.fileno(), 0o600)
-        file.write(str(now) + "\n")
-    tmp.replace(stamp)
-
-
-def gate(name, state, db_path, now):
-    state.mkdir(parents=True, exist_ok=True)
-    with (state / f"{name}.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return 1, "locked"
-
-        dispatch = state / f"{name}.dispatch-ts"
-        error_stamp = state / f"{name}.error-ts"
-        ts = now.timestamp()
-        try:
-            if cooling_down(dispatch, ts, DISPATCH_COOLDOWN):
-                return 1, "dispatch_cooldown"
-            slot = latest_slot(name, now)
-            if slot is None:
-                return 1, "not_due"
-            active, last_completed = run_history(db_path, name, now)
-            if active:
-                return 1, "active"
-            if last_completed is not None and last_completed >= slot.timestamp() / 86400 + 2440587.5:
-                return 1, "not_due"
-            error_stamp.unlink(missing_ok=True)
-        except (OSError, sqlite3.Error, ValueError, IndexError):
-            if cooling_down(error_stamp, ts, ERROR_COOLDOWN):
-                return 1, "error_cooldown"
-            write_stamp(error_stamp, ts)
-            write_stamp(dispatch, ts)
-            return 0, "error_allow"
-        write_stamp(dispatch, ts)
-        return 0, "due"
-
-
-def log_decision(log_path, name, now, reason):
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if log_path.exists() and log_path.stat().st_size >= LOG_LIMIT:
-            log_path.replace(log_path.with_suffix(log_path.suffix + ".1"))
-        with log_path.open("a") as log:
-            log.write(json.dumps({"at": now.astimezone(timezone.utc).isoformat(), "name": name,
-                                  "reason": reason}, separators=(",", ":")) + "\n")
+        slot = latest_slot(name, now)
+        if slot is None:
+            return 1, "not_due"
+        active, last_completed = run_history(db_path, name, now)
+    except (OSError, sqlite3.Error, ValueError, IndexError):
+        # T3 triggers each task once a day, which bounds the runs a broken history allows.
+        return 0, "error_allow"
+    if active:
+        return 1, "active"
+    if last_completed is not None and last_completed >= slot.timestamp() / 86400 + 2440587.5:
+        return 1, "not_due"
+    return 0, "due"
 
 
 def main(args):
     if len(args) != 1 or args[0] not in NAMES:
         print("usage: bench-schedule-gate <update-bench-daily|cleanup-bench-weekly>", file=sys.stderr)
         return 2
-    name = args[0]
-    state = Path(os.environ.get("BENCH_SCHEDULE_STATE_DIR", Path.home() / ".local/state/bench-schedule"))
     t3_home = Path(os.environ.get("T3CODE_HOME", Path.home() / ".t3"))
     db = Path(os.environ.get("T3_STATE_DB", t3_home / "userdata/statev2.sqlite"))
-    log = Path(os.environ.get("BENCH_SCHEDULE_LOG_FILE", t3_home / "userdata/logs/bench-gate.ndjson"))
-    now = datetime.fromtimestamp(time.time())
-    try:
-        code, reason = gate(name, state, db, now)
-    except (OSError, ValueError):
-        # Without a writable reservation the gate cannot safely dispatch.
-        code, reason = 1, "state_error"
-    if os.environ.get("GATE_NO_LOG") != "1":
-        try:
-            log_decision(log, name, now, reason)
-        except OSError as error:
-            print(f"bench-schedule-gate: logging failed: {error}", file=sys.stderr)
+    code, reason = gate(args[0], db, datetime.now())
+    print(reason)
     return code
 
 

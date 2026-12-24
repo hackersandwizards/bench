@@ -633,15 +633,13 @@ out=$(BENCH_OUTPUT=quiet bash -c '
   run "Failure" fixture_step failure <<<"input"
   maintenance_report "Sweep" warn "kept an unreadable entry"
 ' test "$REPO_ROOT" "$tdir" "$(declare -f fixture_step)" 2>&1)
-log=$(sed -n 's/^Log: //p' <<<"$out")
 assert_ok "quiet success has a duration" grep -qE 'Success \([0-9]+s\)' <<<"$out"
 assert_ok "quiet failure has a duration and continues" grep -qE 'Failure failed \(continuing\) \([0-9]+s\)' <<<"$out"
 assert_ok "quiet failure exposes the failed step's stderr" grep -q 'stderr: failure' <<<"$out"
 assert_fail "quiet output hides successful tool chatter even before a failure" grep -q 'stderr: success' <<<"$out"
 assert_ok "quiet sweeps show their warnings" grep -q 'kept an unreadable entry' <<<"$out"
-assert_ok "quiet run logs stdout and keeps stdin available" grep -q 'stdout: input' "$log"
-assert_ok "quiet run logs stderr from successful steps" grep -q 'stderr: success' "$log"
-assert_ok "the full log identifies each step" grep -q '▸ Success' "$log"
+assert_ok "quiet failure output shows stdin reached the step" grep -q 'stdout: input' <<<"$out"
+assert_fail "a quiet run leaves no log folder" test -e "$tdir/.bench-logs"
 assert_ok "bench children have npm funding notices disabled" printenv NPM_CONFIG_FUND
 assert_eq "npm fund is false" false "${NPM_CONFIG_FUND:-}"
 for mode in auto stream; do
@@ -651,7 +649,6 @@ for mode in auto stream; do
     run "Stream" printf "streamed output\n"
   ' test "$REPO_ROOT" "$tdir" 2>&1)
   assert_ok "$mode streams when stdout is redirected" grep -qx 'streamed output' <<<"$out"
-  assert_fail "$mode leaves streaming runs without a log" grep -q '^Log: ' <<<"$out"
 done
 out=$(BENCH_OUTPUT=quiet run "Other caller" printf 'still streaming\n')
 assert_ok "run streams for callers that never opted in" grep -qx 'still streaming' <<<"$out"
@@ -1952,15 +1949,11 @@ mkdir -p "$tdir/empty-home" "$tdir/empty-tmp"
 printf '#!/bin/sh\necho hidden-tool-output\n' > "$stub/fd"
 quiet=$(HOME="$tdir/empty-home" TMPDIR="$tdir/empty-tmp" PATH="$stub:$PATH" BENCH_OUTPUT=quiet \
   "$tdir/repo/bin/bench-clean" 2>&1)
-clean_log="$tdir/repo/.bench-logs/bench-clean.log"
-assert_ok "bench-clean quiet mode names its log" grep -qF "Log: $(cd "$(dirname "$clean_log")" && pwd -P)/bench-clean.log" <<<"$quiet"
-assert_ok "bench-clean quiet mode logs a successful tool's output" grep -qxF 'hidden-tool-output' "$clean_log"
 assert_fail "bench-clean quiet mode hides successful tool chatter" grep -qF 'hidden-tool-output' <<<"$quiet"
-rm "$clean_log"
+assert_fail "bench-clean quiet mode leaves no log" test -e "$tdir/repo/.bench-logs"
 stream=$(HOME="$tdir/empty-home" TMPDIR="$tdir/empty-tmp" PATH="$stub:$PATH" BENCH_OUTPUT=stream \
   "$tdir/repo/bin/bench-clean" 2>&1)
 assert_ok "bench-clean stream mode prints tool output" grep -qxF 'hidden-tool-output' <<<"$stream"
-assert_fail "bench-clean stream mode writes no log" test -e "$clean_log"
 unset -f clean_fixture
 rm -rf "$tdir"
 }
