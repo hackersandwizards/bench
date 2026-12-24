@@ -66,7 +66,7 @@ The Linux T3 service does not read `exports.zsh`. With services enabled in `.ben
 `install.sh` replays everything scriptable. These need a human: interactive logins and UI state macOS exposes no API for. Work through them once after the wizard:
 
 - [ ] **Agent logins**: run `bench-doctor` and follow its sign-in instructions.
-- [ ] **Commercial fonts**: the wizard lists fonts from `docs/fonts.txt` that `fonts/` doesn't ship (no redistribution rights, the repo is public). Restore them from a `~/Library/Fonts` backup. Never commit them.
+- [ ] **Commercial fonts**: the wizard lists fonts from `docs/fonts.txt` that `fonts/` doesn't ship (no redistribution rights, the repo is public). Restore them from a `~/Library/Fonts` backup. Never commit them. A font named after a company stays off the list: restore it from the same backup.
 - [ ] **Account switching**: run `cswap` when you need to switch Claude accounts.
 - [ ] **Apps without a cask**: Reachy Mini Control from Pollen Robotics; the Safari web apps Calendar, Chat and Toggl Track via Safari -> File -> Add to Dock.
 - [ ] **Widgets**: rebuild desktop + Notification Center widgets by hand (right-click desktop -> Edit Widgets). macOS has no supported export.

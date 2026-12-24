@@ -1,20 +1,4 @@
 BONGONAUT.TTF
-Breuninger bold italic.ttf
-Breuninger bold.ttf
-Breuninger extrabold italic.ttf
-Breuninger extrabold.ttf
-Breuninger light italic.ttf
-Breuninger light.ttf
-Breuninger normal.ttf
-Breuninger normali talic.ttf
-Breuninger ultralight italic.ttf
-Breuninger ultralight.ttf
-BreuningerPlus8-Bold.ttf
-BreuningerPlus8-Light.ttf
-BreuningerPlus8-Medium.ttf
-BreuningerPlus8-Regular.ttf
-BreuningerPlus8-Thin.ttf
-BundesSans-Regular.ttf
 Dyslexie-Bold.ttf
 Dyslexie-BoldItalic.ttf
 Dyslexie-Italic.ttf
@@ -386,38 +370,17 @@ NotoSans-SemiCondensedThinItalic.ttf
 NotoSans-Thin.ttf
 NotoSans-ThinItalic.ttf
 NotoSans[wdth,wght].ttf
-OTTO Script.otf
-PayPalSansBig-Light-Klim.ttf
-PayPalSansBig-Regular-Klim.ttf
-PayPalSansSmall-Medium-Klim.ttf
-PayPalSansSmall-Regular-Klim.ttf
 Perfect DOS VGA 437.ttf
-RW_BLUME2000.ttf
 Roboto-Italic[wdth,wght].ttf
 Roboto[wdth,wght].ttf
 Rubik-Italic[wght].ttf
 Rubik[wght].ttf
-SOBLUME2000-DarkShade.otf
-SOBLUME2000-Outline.otf
-SOBLUME2000-Shade.otf
 SpaceMono-Bold.ttf
 SpaceMono-BoldItalic.ttf
 SpaceMono-Italic.ttf
 SpaceMono-Regular.ttf
-Vorwerk-Bold.ttf
-Vorwerk-BoldItalic.ttf
-Vorwerk-Italic.ttf
-Vorwerk-Light.ttf
-Vorwerk-LightItalic.ttf
-Vorwerk-Medium.ttf
-Vorwerk-MediumItalic.ttf
-Vorwerk-Regular.ttf
 collegiateHeavyOutline Medium.ttf
 coolvetica rg.ttf
-otto-sans-bold.ttf
-otto-sans-thin.ttf
-otto-sans.ttf
-soblume2000-filled.otf
 sofiapro-light.otf
 sofiapro-regular.otf
 sofiapro-semibold.otf
