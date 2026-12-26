@@ -1,6 +1,8 @@
 import base64
+import difflib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -40,6 +42,66 @@ END:VALARM
 END:VEVENT
 END:VCALENDAR
 """
+
+# Weekly at 12:00 Berlin across the autumn clock change on 2027-10-31, with the 2 November day moved.
+SERIES = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:fixture
+DTSTAMP:20270101T000000Z
+SUMMARY:Tea\\, time
+LOCATION:Hall
+DTSTART;TZID=Europe/Berlin:20271019T120000
+DTEND;TZID=Europe/Berlin:20271019T123000
+RRULE:FREQ=WEEKLY;COUNT=6
+EXDATE;TZID=Europe/Berlin:20271109T120000,20271116T120000
+DESCRIPTION:keep
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER:-PT15M
+DESCRIPTION:reminder
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:fixture
+RECURRENCE-ID;TZID=Europe/Berlin:20271102T120000
+DTSTAMP:20270102T000000Z
+SUMMARY:Tea\\, time
+LOCATION:Garden
+DTSTART;TZID=Europe/Berlin:20271102T150000
+DTEND;TZID=Europe/Berlin:20271102T153000
+END:VEVENT
+END:VCALENDAR
+"""
+# Original start -> current start and end, as the server expands SERIES.
+SLOTS = {
+    "20271019T100000Z": ("20271019T100000Z", "20271019T103000Z"),
+    "20271026T100000Z": ("20271026T100000Z", "20271026T103000Z"),
+    "20271102T110000Z": ("20271102T140000Z", "20271102T143000Z"),
+    "20271123T110000Z": ("20271123T110000Z", "20271123T113000Z"),
+}
+PLAIN = {
+    "cal": "chores",
+    "title": "Tea, time",
+    "instance": "2027-10-26T10:00:00Z",
+    "start": "2027-10-26T10:00:00Z",
+    "end": "2027-10-26T10:30:00Z",
+}
+MOVED = PLAIN | {
+    "instance": "2027-11-02T11:00:00Z",
+    "start": "2027-11-02T14:00:00Z",
+    "end": "2027-11-02T14:30:00Z",
+}
+
+
+def expanded(slots, start, end):
+    events = "".join(
+        f"BEGIN:VEVENT\nUID:fixture\nRECURRENCE-ID:{slot}\nSUMMARY:Tea\\, time\n"
+        f"DTSTART:{first}\nDTEND:{last}\nEND:VEVENT\n"
+        for slot, (first, last) in slots.items()
+        if first < end and last > start
+    )
+    return f"BEGIN:VCALENDAR\n{events}END:VCALENDAR\n" if events else None
 
 
 def response(href, props):
@@ -87,9 +149,15 @@ class DAV(BaseHTTPRequestHandler):
                 <c:supported-calendar-component-set><c:comp name="{kind}"/></c:supported-calendar-component-set>""",
                 )
         elif method == "REPORT" and self.path == "/home/tasks/":
+            expand = ET.fromstring(body).find(".//{*}expand")
+            events = state.events
+            if expand is not None and state.slots is not None:
+                data = expanded(state.slots, **expand.attrib)
+                events = {path: data for path in events if data}
+            etag = '<getetag>"v1"</getetag>' if state.etag else ""
             result = "".join(
-                response(path, f'<getetag>"v1"</getetag><c:calendar-data>{escape(data)}</c:calendar-data>')
-                for path, data in state.events.items()
+                response(path, f"{etag}<c:calendar-data>{escape(data)}</c:calendar-data>")
+                for path, data in events.items()
             )
         else:
             self.send_error(400)
@@ -123,6 +191,8 @@ class Calcopy(unittest.TestCase):
         self.dav.events = {}
         self.dav.redirects = {}
         self.dav.conflict = False
+        self.dav.slots = SLOTS
+        self.dav.etag = True
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -201,6 +271,9 @@ class Calcopy(unittest.TestCase):
             {"op": "move", "newStart": MOVE["newEnd"], "newEnd": MOVE["newStart"]},
             {"end": "2027-06-15T12:30:00+02:00"},
             {"loc": 42},
+            {"instance": EVENT["start"]},
+            {"op": "show", "instance": None},
+            {"op": "delete", "instance": "2027-06-15"},
         ):
             with self.subTest(bad=bad):
                 self.assertIn("ERROR", self.invoke([first, first | bad], 1))
@@ -295,6 +368,142 @@ class Calcopy(unittest.TestCase):
             self.dav.events = {path: data}
             self.assertIn("STOP", self.invoke([dict(EVENT, op="delete")], 1))
             self.assertEqual(self.dav.requests[-1][0], "REPORT")
+
+    def write_series(self, op, data=SERIES):
+        """Run one operation on a series and return its output and the lines it removed and added."""
+        self.dav.events = {"/home/tasks/a.ics": data}
+        self.dav.requests = []
+        out = self.invoke([op])
+        [(method, path, headers, body)] = [r for r in self.dav.requests if r[0] in ("PUT", "DELETE")]
+        self.assertEqual((method, path, headers["If-Match"]), ("PUT", "/home/tasks/a.ics", '"v1"'))
+        new = re.sub(r"DTSTAMP:(?!2027010)\d{8}T\d{6}Z", "DTSTAMP:now", body.decode().replace("\r\n ", ""))
+        diff = list(difflib.ndiff(data.splitlines(), new.splitlines()))
+        return out, [x[2:] for x in diff if x[0] == "-"], [x[2:] for x in diff if x[0] == "+"]
+
+    def refuse_series(self, op, message, data=SERIES):
+        self.dav.events = {"/home/tasks/a.ics": data}
+        self.dav.requests = []
+        self.assertIn(message, self.invoke([op], 1))
+        self.assertFalse([r for r in self.dav.requests if r[0] in ("PUT", "DELETE")])
+
+    def test_series_still_stops_without_instance(self):
+        for op in (PLAIN | {"start": "2027-10-19T10:00:00Z", "end": "2027-10-19T10:30:00Z"}, MOVED):
+            op = {key: value for key, value in op.items() if key != "instance"}
+            for action in ({"op": "delete"}, {"op": "move", **MOVE}):
+                self.refuse_series(op | action, "STOP cannot change a series or a multi-event resource")
+
+    def test_move_overridden_day(self):
+        op = dict(MOVED, op="move", newStart="2027-11-03T08:00:00Z", newEnd="2027-11-03T09:00:00Z")
+        out, removed, added = self.write_series(op)
+        self.assertIn("move after iCloud/chores | Tea, time | 2027-11-03T08:00:00Z", out)
+        self.assertIn("loc Garden", out)
+        self.assertEqual(
+            removed,
+            [
+                "DTSTAMP:20270102T000000Z",
+                "DTSTART;TZID=Europe/Berlin:20271102T150000",
+                "DTEND;TZID=Europe/Berlin:20271102T153000",
+            ],
+        )
+        self.assertEqual(
+            added,
+            [
+                "DTSTAMP:now",
+                "DTSTART;TZID=Europe/Berlin:20271103T090000",
+                "DTEND;TZID=Europe/Berlin:20271103T100000",
+            ],
+        )
+
+    def test_move_plain_day_across_clock_change(self):
+        # 10:00Z is 12:00 in summer time; the new day is in winter time, where 11:00Z is 12:00.
+        op = dict(PLAIN, op="move", newStart="2027-11-01T11:00:00Z", newEnd="2027-11-01T11:30:00Z")
+        out, removed, _ = self.write_series(op)
+        self.assertIn("loc Hall", out)
+        self.assertEqual(removed, [])
+        new = next(iter(self.dav.events.values())).replace("\r\n ", "").replace("\r\n", "\n")
+        head, tail = SERIES.split("BEGIN:VEVENT\nUID:fixture\nRECURRENCE-ID")
+        self.assertTrue(new.startswith(head))
+        self.assertTrue(new.endswith("BEGIN:VEVENT\nUID:fixture\nRECURRENCE-ID" + tail))
+        event = new[len(head) : new.index("END:VEVENT\n", len(head)) + len("END:VEVENT\n")]
+        self.assertEqual(
+            re.sub(r"DTSTAMP:\d+T\d+Z", "DTSTAMP:now", event),
+            """BEGIN:VEVENT
+RECURRENCE-ID;TZID=Europe/Berlin:20271026T120000
+UID:fixture
+DTSTAMP:now
+SUMMARY:Tea\\, time
+LOCATION:Hall
+DTSTART;TZID=Europe/Berlin:20271101T120000
+DTEND;TZID=Europe/Berlin:20271101T123000
+DESCRIPTION:keep
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER:-PT15M
+DESCRIPTION:reminder
+END:VALARM
+END:VEVENT
+""",
+        )
+
+    def test_delete_day(self):
+        out, removed, added = self.write_series(dict(PLAIN, op="delete"))
+        self.assertIn("deleted ", out)
+        self.assertEqual((removed, added), ([], ["EXDATE;TZID=Europe/Berlin:20271026T120000"]))
+        # The original slot is excluded, not the time the day was moved to, wherever the override stands.
+        head, series, override, tail = re.split(r"(?=BEGIN:VEVENT|END:VCALENDAR)", SERIES)
+        zone = "BEGIN:VTIMEZONE\nTZID:Europe/Berlin\nEND:VTIMEZONE\n"
+        excluded = series.replace("DTSTART", "EXDATE;TZID=Europe/Berlin:20271102T120000\nDTSTART")
+        for before, after in (
+            (series + zone + override, excluded + zone),
+            (override + zone + series, zone + excluded),
+        ):
+            self.write_series(dict(MOVED, op="delete"), head + before + tail)
+            [new] = self.dav.events.values()
+            self.assertEqual(new.replace("\r\n ", "").replace("\r\n", "\n"), head + after + tail)
+
+    def test_utc_series_keeps_utc(self):
+        data = re.sub(r"TART;TZID=Europe/Berlin:20271019T120000", "TART:20271019T100000Z", SERIES)
+        _, _, added = self.write_series(dict(PLAIN, op="delete"), data)
+        self.assertEqual(added, ["EXDATE:20271026T100000Z"])
+
+    def test_show_day(self):
+        self.dav.events = {"/home/tasks/a.ics": SERIES}
+        out = self.invoke([dict(PLAIN, op="show"), dict(MOVED, op="show")])
+        self.assertIn("2027-10-26T10:00:00Z -> 2027-10-26T10:30:00Z | loc Hall", out)
+        self.assertIn("2027-11-02T14:00:00Z -> 2027-11-02T14:30:00Z | loc Garden", out)
+        query = ET.fromstring(self.dav.requests[-1][3])
+        self.assertEqual(
+            query.find(".//{*}calendar-data/{*}expand").attrib,
+            {"start": "20271102T140000Z", "end": "20271102T143000Z"},
+        )
+
+    def test_refuse_unproven_instance(self):
+        for change in (
+            {"title": "Coffee"},
+            {"start": "2027-10-26T10:15:00Z"},
+            {"end": "2027-10-26T10:15:00Z"},
+            {"instance": "2027-10-26T11:00:00Z"},
+            {"instance": "2027-10-27T10:00:00Z", "start": "2027-10-27T10:00:00Z", "end": "2027-10-27T10:30:00Z"},
+            {"instance": "2027-11-09T11:00:00Z", "start": "2027-11-09T11:00:00Z", "end": "2027-11-09T11:30:00Z"},
+        ):
+            for action in ({"op": "show"}, {"op": "delete"}, {"op": "move", **MOVE}):
+                with self.subTest(change=change, action=action["op"]):
+                    self.refuse_series(PLAIN | change | action, "found 0")
+
+    def test_refuse_unsafe_series_write(self):
+        delete = dict(PLAIN, op="delete")
+        excluded = SERIES.replace("20271109T120000,", "20271109T120000,20271026T120000,")
+        self.refuse_series(delete, "STOP instance is already excluded", excluded)
+        ranged = SERIES.replace("RECURRENCE-ID;", "RECURRENCE-ID;RANGE=THISANDFUTURE;")
+        self.refuse_series(dict(MOVED, op="delete"), "STOP cannot isolate the instance", ranged)
+        # 01:30Z is the second 02:30 of that night in Berlin.
+        late = {"newStart": "2027-10-31T01:30:00Z", "newEnd": "2027-10-31T03:00:00Z"}
+        self.refuse_series(dict(PLAIN, op="move", **late), "is ambiguous in Europe/Berlin")
+        self.dav.etag = False
+        self.refuse_series(delete, "STOP server sent no etag")
+        self.dav.etag = True
+        self.dav.slots = None
+        self.refuse_series(delete, "STOP server did not expand the series")
 
     def test_incomplete_report_is_not_an_empty_calendar(self):
         self.dav.events["/home/tasks/a.ics"] = "not a calendar"

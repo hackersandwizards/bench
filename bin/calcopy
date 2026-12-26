@@ -25,7 +25,9 @@ USAGE = """usage: calcopy ask | status | <ops.json>
   status  list available iCloud calendars
   JSON    array of show, move, delete or create operations
           keys: op, cal, title, start, end; move adds newStart and newEnd;
-          create accepts loc. Times use UTC YYYY-MM-DDTHH:MM:SSZ."""
+          create accepts loc. Times use UTC YYYY-MM-DDTHH:MM:SSZ.
+          show, move and delete accept instance: one day of a series, named by
+          its original start; start and end say where that day stands now."""
 
 
 class Stop(Exception):
@@ -132,10 +134,11 @@ class CalDAV:
             if name and name.strip().casefold() != "family":
                 yield name, resource.rstrip("/") + "/"
 
-    def matches(self, calendar, op):
+    def report(self, calendar, op, expand=False):
         start, end = compact(op["start"]), compact(op["end"])
+        data = f'<c:calendar-data><c:expand start="{start}" end="{end}"/></c:calendar-data>'
         query = f"""<c:calendar-query {XMLNS}>
-          <d:prop><d:getetag/><c:calendar-data/></d:prop>
+          <d:prop><d:getetag/>{data if expand else "<c:calendar-data/>"}</d:prop>
           <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
             <c:time-range start="{start}" end="{end}"/>
           </c:comp-filter></c:comp-filter></c:filter>
@@ -148,24 +151,88 @@ class CalDAV:
             events = list(event_fields(lines))
             if not events:
                 raise Stop("ERROR missing VEVENT in CalDAV report")
+            etag = props.findtext("d:getetag", namespaces=NS)
+            yield url, {"If-Match": etag} if etag else {}, lines, events
+
+    def matches(self, calendar, op):
+        for url, headers, lines, events in self.report(calendar, op):
             for fields in events:
-                if unescape(fields.get("SUMMARY", ("", ""))[1]) != op["title"]:
-                    continue
-                if event_time(fields.get("DTSTART")) != start or event_time(fields.get("DTEND")) != end:
+                if not same_event(fields, op):
                     continue
                 if op["op"] in ("move", "delete"):
                     if len(events) != 1 or fields.keys() & {"RRULE", "RDATE", "RECURRENCE-ID"}:
                         raise Stop("STOP cannot change a series or a multi-event resource")
-                    if not url.startswith(calendar) or not re.fullmatch(r"[^/?#]+", url[len(calendar) :]):
-                        raise Stop("STOP event outside selected calendar")
-                etag = props.findtext("d:getetag", namespaces=NS)
-                yield url, {"If-Match": etag} if etag else {}, lines, fields
+                    check_inside(url, calendar)
+                yield url, headers, lines, fields
+
+    def change_instance(self, calendar, op):
+        slot, action = compact(op["instance"]), op["op"]
+        # Read the full resource first, so If-Match also covers the expansion below.
+        resources = {url: rest for url, *rest in self.report(calendar, op)}
+        hits = []
+        for url, _, _, events in self.report(calendar, op, expand=True):
+            if any(fields.keys() & {"RRULE", "RDATE"} for fields in events):
+                raise Stop("STOP server did not expand the series, cannot verify the instance")
+            hits += [url for f in events if same_event(f, op) and event_time(f.get("RECURRENCE-ID")) == slot]
+        if len(hits) != 1 or hits[0] not in resources:
+            raise Stop(f"STOP expected one match for {op['title']} on instance {op['instance']}, found {len(hits)}")
+        url = hits[0]
+        headers, lines, events = resources[url]
+        series = [f for f in events if "RECURRENCE-ID" not in f and f.keys() & {"RRULE", "RDATE"}]
+        days = [f for f in events if event_time(f.get("RECURRENCE-ID")) == slot]
+        if len(series) != 1 or len(days) > 1 or any("RANGE=" in f["RECURRENCE-ID"][2].upper() for f in days):
+            raise Stop("STOP cannot isolate the instance in its series")
+        [series] = series
+        first, last = series["BEGIN"][0], series["END"][0] + 1
+        for line in lines[first:last]:
+            key, _, value = line.partition(":")
+            if re.match(r"EXDATE(;|$)", key, re.IGNORECASE) and slot in [
+                event_time((0, item, key)) for item in value.split(",")
+            ]:
+                raise Stop("STOP instance is already excluded from the series")
+        day = days[0] if days else series
+        location = unescape(day.get("LOCATION", ("", ""))[1])
+        before = describe(op, location)
+        if action == "show":
+            return ["show " + before]
+        check_inside(url, calendar)
+        if not headers:
+            raise Stop("STOP server sent no etag, cannot change the series safely")
+        start = series["DTSTART"]
+        zone = start[2][len("DTSTART") :]
+        begin, end = day["BEGIN"][0], day["END"][0] + 1
+        if action == "delete":
+            edits = [(start[0], start[0], [timed("EXDATE" + zone, op["instance"])])]
+            if days:
+                edits.append((begin, end, []))
+            for at, to, new in sorted(edits, reverse=True):
+                lines[at:to] = new
+            self.put(url, lines, headers)
+            return ["deleted " + before]
+        event = lines[begin:end]
+        for name, key in (("DTSTART", "newStart"), ("DTEND", "newEnd")):
+            event[day[name][0] - begin] = timed(day[name][2], op[key])
+        if "DTSTAMP" in day:
+            event[day["DTSTAMP"][0] - begin] = stamp()
+        else:
+            event.insert(1, stamp())
+        if days:
+            lines[begin:end] = event
+        else:
+            event = [x for x in event if not re.match(r"(RRULE|RDATE|EXDATE|EXRULE)[;:]", x, re.IGNORECASE)]
+            event.insert(1, timed("RECURRENCE-ID" + zone, op["instance"]))
+            lines[last:last] = event
+        self.put(url, lines, headers)
+        after = describe(dict(op, start=op["newStart"], end=op["newEnd"]), location)
+        return ["move before " + before, "move after " + after]
 
     def apply(self, calendars, op):
         title, name, action = op["title"], op["cal"], op["op"]
         urls = [url for label, url in calendars if label == name]
         if len(urls) != 1:
             raise Stop(f"STOP expected one iCloud CalDAV calendar named {name}, found {len(urls)}")
+        if "instance" in op:
+            return self.change_instance(urls[0], op)
         hits = list(self.matches(urls[0], op))
         if action == "create":
             if hits:
@@ -219,9 +286,10 @@ def event_fields(lines):
         if name == "BEGIN":
             stack.append(value.upper())
             if stack == ["VCALENDAR", "VEVENT"]:
-                fields = {}
+                fields = {"BEGIN": (index, value, key)}
         elif name == "END":
             if stack == ["VCALENDAR", "VEVENT"]:
+                fields["END"] = index, value, key
                 yield fields
             if stack.pop() != value.upper():
                 raise Stop("ERROR malformed calendar component")
@@ -231,18 +299,46 @@ def event_fields(lines):
         raise Stop("ERROR incomplete calendar component")
 
 
+def same_event(fields, op):
+    return (
+        unescape(fields.get("SUMMARY", ("", ""))[1]) == op["title"]
+        and event_time(fields.get("DTSTART")) == compact(op["start"])
+        and event_time(fields.get("DTEND")) == compact(op["end"])
+    )
+
+
+def check_inside(url, calendar):
+    if not url.startswith(calendar) or not re.fullmatch(r"[^/?#]+", url[len(calendar) :]):
+        raise Stop("STOP event outside selected calendar")
+
+
 def event_time(field):
     if not field:
         return None
     _, value, key = field
     if value.endswith("Z"):
         return value
-    tz = re.search(r';TZID="?([^";]+)"?', key, re.IGNORECASE)
+    tz = zone_name(key)
     # Floating and all-day values have no unique UTC instant.
     if not tz or len(value) == 8:
         return None
     local = datetime.strptime(value, "%Y%m%dT%H%M%S").replace(tzinfo=ZoneInfo(tz[1]))
     return local.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+def zone_name(key):
+    return re.search(r';TZID="?([^";]+)"?', key, re.IGNORECASE)
+
+
+def timed(key, utc):
+    """Write a UTC time in the form its property key already uses."""
+    value, tz = compact(utc), zone_name(key)
+    if tz:
+        value = datetime.fromisoformat(utc).astimezone(ZoneInfo(tz[1])).strftime("%Y%m%dT%H%M%S")
+        # The second pass through the autumn clock change has no TZID form.
+        if event_time((0, value, key)) != compact(utc):
+            raise Stop(f"STOP {utc} is ambiguous in {tz[1]}")
+    return f"{key}:{value}"
 
 
 def stamp():
@@ -298,6 +394,10 @@ def operations(file):
         times = ["start", "end"]
         if op["op"] == "move" or "newStart" in op or "newEnd" in op:
             times.extend(["newStart", "newEnd"])
+        if "instance" in op:
+            if op["op"] == "create":
+                raise Stop("ERROR create does not accept instance")
+            times.append("instance")
         for key in times:
             value = op.get(key)
             if not isinstance(value, str) or not re.fullmatch(
@@ -305,7 +405,7 @@ def operations(file):
             ):
                 raise Stop(f"ERROR {key} must use YYYY-MM-DDTHH:MM:SSZ")
             datetime.fromisoformat(value)
-        if op["start"] >= op["end"] or (len(times) == 4 and op["newStart"] >= op["newEnd"]):
+        if op["start"] >= op["end"] or ("newStart" in times and op["newStart"] >= op["newEnd"]):
             raise Stop("ERROR end must be after start")
     return ops
 
