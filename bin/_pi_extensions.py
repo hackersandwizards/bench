@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 """Provision and retire targeted npm overrides for Pi extensions.
 
-Workaround: pi-web-access@0.49.0 declares linkedom ^0.16.0, which pulls css-what
-versions affected by three moderate advisories (four npm audit findings) with no
-non-breaking `npm audit fix` path. Overriding linkedom to 0.18.15 for
-pi-web-access resolves to css-select@7.0.0 and css-what@8.1.0 (0 advisories).
-
-Removal point: delete this override once upstream pi-web-access depends on
-linkedom >= 0.18.15 or drops linkedom. reconcile() retires the override
-automatically as soon as the installed pi-web-access manifest meets that rule.
+LinkeDOM 0.18.15 avoids the older css-what advisories but still pulls domutils
+3.x through htmlparser2 10.x (GHSA-42h4-gpjh-8xhf and related advisories).
+Pin htmlparser2 12.0.0 under LinkeDOM so npm resolves its domutils 4.x branch.
+Retire the override once upstream requires a newer LinkeDOM or drops it;
+bench-update still audits the resolved tree.
 """
 
 from __future__ import annotations
@@ -25,25 +22,16 @@ from pathlib import Path
 TARGET_PACKAGE = "pi-web-access"
 OVERRIDE_DEP = "linkedom"
 OVERRIDE_VERSION = "0.18.15"
-MIN_CLEAN_VERSION = (0, 18, 15)
+PARSER_VERSION = "12.0.0"
+LINKEDOM_OVERRIDE = {".": OVERRIDE_VERSION, "htmlparser2": PARSER_VERSION}
 
 _CLEAN_RANGE_RE = re.compile(
     r"^\s*(?:\^|~|>=|=)?\s*(\d+)\.(\d+)\.(\d+)(?:[-+][^\s|<>]*)?\s*$"
 )
-_EXACT_VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
-
-
-def _parse_version(text: object) -> tuple[int, int, int] | None:
-    if not isinstance(text, str):
-        return None
-    match = _EXACT_VERSION_RE.match(text)
-    if not match:
-        return None
-    return tuple(int(part) for part in match.groups())
 
 
 def is_clean_range(spec: object) -> bool:
-    """Return True when a dependency spec guarantees linkedom >= MIN_CLEAN_VERSION."""
+    """Return True when LinkeDOM is absent or the range excludes affected releases."""
     if spec is None:
         return True
     if not isinstance(spec, str):
@@ -52,7 +40,7 @@ def is_clean_range(spec: object) -> bool:
     if not match:
         return False
     version = tuple(int(part) for part in match.groups())
-    return version >= MIN_CLEAN_VERSION
+    return version > (0, 18, 15)
 
 
 def _read_json(path: Path) -> dict:
@@ -101,16 +89,22 @@ def _manifest_mentions_target(manifest: dict) -> bool:
     return isinstance(overrides, dict) and TARGET_PACKAGE in overrides
 
 
-def _installed_linkedom_version(npm_dir: Path) -> tuple[int, int, int] | None:
-    for rel in (
-        Path("node_modules") / TARGET_PACKAGE / "node_modules" / OVERRIDE_DEP / "package.json",
-        Path("node_modules") / OVERRIDE_DEP / "package.json",
-    ):
-        pkg = _read_json(npm_dir / rel)
-        version = _parse_version(pkg.get("version"))
-        if version is not None:
-            return version
+def _installed_dependency(owner: Path, name: str, root: Path) -> Path | None:
+    while owner.is_relative_to(root):
+        if owner.name != "node_modules":
+            manifest = owner / "node_modules" / name / "package.json"
+            if manifest.is_file():
+                return manifest
+        owner = owner.parent
     return None
+
+
+def _pins_installed(npm_dir: Path, target: Path) -> bool:
+    linkedom = _installed_dependency(target.parent, OVERRIDE_DEP, npm_dir)
+    if linkedom is None or _read_json(linkedom).get("version") != OVERRIDE_VERSION:
+        return False
+    parser = _installed_dependency(linkedom.parent, "htmlparser2", npm_dir)
+    return parser is not None and _read_json(parser).get("version") == PARSER_VERSION
 
 
 def reconcile(home: Path, *, sync: bool = False) -> tuple[bool, bool]:
@@ -153,10 +147,10 @@ def reconcile(home: Path, *, sync: bool = False) -> tuple[bool, bool]:
         if not isinstance(scoped, dict):
             scoped = {}
             overrides[TARGET_PACKAGE] = scoped
-        scoped[OVERRIDE_DEP] = OVERRIDE_VERSION
+        scoped[OVERRIDE_DEP] = LINKEDOM_OVERRIDE
     elif isinstance(overrides, dict):
         scoped = overrides.get(TARGET_PACKAGE)
-        if isinstance(scoped, dict) and scoped.get(OVERRIDE_DEP) == OVERRIDE_VERSION:
+        if isinstance(scoped, dict) and scoped.get(OVERRIDE_DEP) in (OVERRIDE_VERSION, LINKEDOM_OVERRIDE):
             del scoped[OVERRIDE_DEP]
             if not scoped:
                 del overrides[TARGET_PACKAGE]
@@ -169,10 +163,7 @@ def reconcile(home: Path, *, sync: bool = False) -> tuple[bool, bool]:
 
     synced = False
     if sync and target_installed:
-        installed_dep = _installed_linkedom_version(npm_dir)
-        stale_dep = needs_override and (
-            installed_dep is None or installed_dep < MIN_CLEAN_VERSION
-        )
+        stale_dep = needs_override and not _pins_installed(npm_dir, installed_target_path)
         if changed or stale_dep:
             real_root = str(npm_dir.resolve())
             subprocess.run(

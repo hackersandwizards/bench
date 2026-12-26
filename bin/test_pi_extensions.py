@@ -21,8 +21,9 @@ def write_json(path: Path, data: dict) -> None:
 class TestPiExtensions(unittest.TestCase):
     def test_clean_range_parsing(self):
         self.assertTrue(pi_ext.is_clean_range(None))
-        self.assertTrue(pi_ext.is_clean_range("0.18.15"))
-        self.assertTrue(pi_ext.is_clean_range("^0.18.15"))
+        self.assertFalse(pi_ext.is_clean_range("0.18.15"))
+        self.assertFalse(pi_ext.is_clean_range("^0.18.15"))
+        self.assertTrue(pi_ext.is_clean_range("0.18.16"))
         self.assertTrue(pi_ext.is_clean_range(">=0.19.0"))
         self.assertTrue(pi_ext.is_clean_range("^1.0.0"))
         self.assertFalse(pi_ext.is_clean_range("^0.16.0"))
@@ -50,7 +51,9 @@ class TestPiExtensions(unittest.TestCase):
                 {
                     "name": "pi-extensions",
                     "private": True,
-                    "overrides": {"pi-web-access": {"linkedom": "0.18.15"}},
+                    "overrides": {
+                        "pi-web-access": {"linkedom": {".": "0.18.15", "htmlparser2": "12.0.0"}}
+                    },
                 },
             )
 
@@ -79,7 +82,7 @@ class TestPiExtensions(unittest.TestCase):
                 manifest["overrides"],
                 {
                     "other-pkg": {"foo": "1.2.3"},
-                    "pi-web-access": {"linkedom": "0.18.15"},
+                    "pi-web-access": {"linkedom": {".": "0.18.15", "htmlparser2": "12.0.0"}},
                 },
             )
 
@@ -122,11 +125,22 @@ class TestPiExtensions(unittest.TestCase):
                 npm_dir / "node_modules/linkedom/package.json",
                 {"name": "linkedom", "version": "0.18.15"},
             )
+            write_json(
+                npm_dir / "node_modules/linkedom/node_modules/htmlparser2/package.json",
+                {"name": "htmlparser2", "version": "10.1.0"},
+            )
+            self.assertEqual(pi_ext.reconcile(home, sync=True), (False, True))
+            run.assert_called_once()
+            run.reset_mock()
+            write_json(
+                npm_dir / "node_modules/linkedom/node_modules/htmlparser2/package.json",
+                {"name": "htmlparser2", "version": "12.0.0"},
+            )
             self.assertEqual(pi_ext.reconcile(home, sync=True), (False, False))
             run.assert_not_called()
 
     def test_sync_retires_override_once_upstream_upgrades_or_drops_linkedom(self):
-        for deps in ({"linkedom": "^0.18.15"}, {}):
+        for deps in ({"linkedom": "^0.18.16"}, {}):
             with self.subTest(deps=deps), tempfile.TemporaryDirectory() as folder, patch(
                 "subprocess.run"
             ) as run:
@@ -139,7 +153,7 @@ class TestPiExtensions(unittest.TestCase):
                         "private": True,
                         "dependencies": {"pi-web-access": "^0.50.0"},
                         "overrides": {
-                            "pi-web-access": {"linkedom": "0.18.15"},
+                            "pi-web-access": {"linkedom": {".": "0.18.15", "htmlparser2": "12.0.0"}},
                             "other-pkg": {"foo": "1.0.0"},
                         },
                     },
