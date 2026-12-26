@@ -83,6 +83,8 @@ class CalDAV:
                 conn.request(method, path, body, {"Authorization": self.auth, **headers})
                 res = conn.getresponse()
                 if res.status in (301, 302, 307, 308) and res.getheader("Location"):
+                    if method not in ("PROPFIND", "REPORT"):
+                        raise Stop(f"STOP server redirected the {method}, nothing written")
                     url = urljoin(url, res.getheader("Location"))
                     continue
                 if res.status not in ((207,) if method in ("PROPFIND", "REPORT") else (200, 201, 204)):
@@ -170,14 +172,24 @@ class CalDAV:
         # Read the full resource first, so If-Match also covers the expansion below.
         resources = {url: rest for url, *rest in self.report(calendar, op)}
         hits = []
-        for url, _, _, events in self.report(calendar, op, expand=True):
+        for url, etag, _, events in self.report(calendar, op, expand=True):
             if any(fields.keys() & {"RRULE", "RDATE"} for fields in events):
                 raise Stop("STOP server did not expand the series, cannot verify the instance")
-            hits += [url for f in events if same_event(f, op) and event_time(f.get("RECURRENCE-ID")) == slot]
-        if len(hits) != 1 or hits[0] not in resources:
+            full = resources[url][2] if url in resources else []
+            # A server may omit RECURRENCE-ID on the first day of a series.
+            first_day = any(
+                f.keys() & {"RRULE", "RDATE"} and event_time(f.get("DTSTART")) == slot for f in full
+            ) and not any(event_time(f.get("RECURRENCE-ID")) == slot for f in full)
+            for f in events:
+                named = f.get("RECURRENCE-ID") or (first_day and f.get("DTSTART"))
+                if same_event(f, op) and event_time(named) == slot:
+                    hits.append((url, etag))
+        if len(hits) != 1 or hits[0][0] not in resources:
             raise Stop(f"STOP expected one match for {op['title']} on instance {op['instance']}, found {len(hits)}")
-        url = hits[0]
+        url, etag = hits[0]
         headers, lines, events = resources[url]
+        if etag != headers:
+            raise Stop("STOP the series changed while it was read, or an etag is missing")
         series = [f for f in events if "RECURRENCE-ID" not in f and f.keys() & {"RRULE", "RDATE"}]
         days = [f for f in events if event_time(f.get("RECURRENCE-ID")) == slot]
         if len(series) != 1 or len(days) > 1 or any("RANGE=" in f["RECURRENCE-ID"][2].upper() for f in days):
@@ -191,6 +203,8 @@ class CalDAV:
             ]:
                 raise Stop("STOP instance is already excluded from the series")
         day = days[0] if days else series
+        if day.get("STATUS", ("", ""))[1].strip().upper() == "CANCELLED":
+            raise Stop("STOP instance is cancelled")
         location = unescape(day.get("LOCATION", ("", ""))[1])
         before = describe(op, location)
         if action == "show":
@@ -334,10 +348,11 @@ def timed(key, utc):
     """Write a UTC time in the form its property key already uses."""
     value, tz = compact(utc), zone_name(key)
     if tz:
-        value = datetime.fromisoformat(utc).astimezone(ZoneInfo(tz[1])).strftime("%Y%m%dT%H%M%S")
+        local = datetime.fromisoformat(utc).astimezone(ZoneInfo(tz[1])).strftime("%Y%m%dT%H%M%S")
         # The second pass through the autumn clock change has no TZID form.
-        if event_time((0, value, key)) != compact(utc):
+        if event_time((0, local, key)) != value:
             raise Stop(f"STOP {utc} is ambiguous in {tz[1]}")
+        value = local
     return f"{key}:{value}"
 
 

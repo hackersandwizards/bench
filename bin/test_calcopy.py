@@ -94,9 +94,9 @@ MOVED = PLAIN | {
 }
 
 
-def expanded(slots, start, end):
+def expanded(slots, unnamed, start, end):
     events = "".join(
-        f"BEGIN:VEVENT\nUID:fixture\nRECURRENCE-ID:{slot}\nSUMMARY:Tea\\, time\n"
+        f"BEGIN:VEVENT\nUID:fixture\n{'' if slot in unnamed else f'RECURRENCE-ID:{slot}'}\nSUMMARY:Tea\\, time\n"
         f"DTSTART:{first}\nDTEND:{last}\nEND:VEVENT\n"
         for slot, (first, last) in slots.items()
         if first < end and last > start
@@ -152,9 +152,10 @@ class DAV(BaseHTTPRequestHandler):
             expand = ET.fromstring(body).find(".//{*}expand")
             events = state.events
             if expand is not None and state.slots is not None:
-                data = expanded(state.slots, **expand.attrib)
+                data = expanded(state.slots, state.unnamed, **expand.attrib)
                 events = {path: data for path in events if data}
-            etag = '<getetag>"v1"</getetag>' if state.etag else ""
+            etag = state.etag if expand is None else state.expand_etag
+            etag = f"<getetag>{etag}</getetag>" if etag else ""
             result = "".join(
                 response(path, f"{etag}<c:calendar-data>{escape(data)}</c:calendar-data>")
                 for path, data in events.items()
@@ -192,7 +193,8 @@ class Calcopy(unittest.TestCase):
         self.dav.redirects = {}
         self.dav.conflict = False
         self.dav.slots = SLOTS
-        self.dav.etag = True
+        self.dav.unnamed = ()
+        self.dav.etag = self.dav.expand_etag = '"v1"'
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -499,11 +501,41 @@ END:VEVENT
         # 01:30Z is the second 02:30 of that night in Berlin.
         late = {"newStart": "2027-10-31T01:30:00Z", "newEnd": "2027-10-31T03:00:00Z"}
         self.refuse_series(dict(PLAIN, op="move", **late), "is ambiguous in Europe/Berlin")
-        self.dav.etag = False
+        self.dav.etag = self.dav.expand_etag = None
         self.refuse_series(delete, "STOP server sent no etag")
-        self.dav.etag = True
+        self.dav.etag = '"v1"'
+        for self.dav.expand_etag in ('"v2"', None):
+            self.refuse_series(delete, "STOP the series changed while it was read")
+        self.dav.expand_etag = '"v1"'
         self.dav.slots = None
         self.refuse_series(delete, "STOP server did not expand the series")
+
+    def test_refuse_cancelled_day(self):
+        cancelled = SERIES.replace("LOCATION:Garden", "STATUS:CANCELLED")
+        for action in ({"op": "show"}, {"op": "delete"}, {"op": "move", **MOVE}):
+            self.refuse_series(MOVED | action, "STOP instance is cancelled", cancelled)
+
+    def test_first_day_without_recurrence_id(self):
+        first = PLAIN | {"instance": "2027-10-19T10:00:00Z", "op": "delete"}
+        times = {"start": "2027-10-19T10:00:00Z", "end": "2027-10-19T10:30:00Z"}
+        self.dav.unnamed = SLOTS
+        _, removed, added = self.write_series(first | times)
+        self.assertEqual((removed, added), ([], ["EXDATE;TZID=Europe/Berlin:20271019T120000"]))
+        # Another day's times, and any later day, stay unproven.
+        self.refuse_series(first, "found 0")
+        self.refuse_series(dict(PLAIN, op="delete"), "found 0")
+        override = SERIES.replace("RECURRENCE-ID;TZID=Europe/Berlin:20271102", "RECURRENCE-ID;TZID=Europe/Berlin:20271019")
+        self.refuse_series(first | times, "found 0", override)
+
+    def test_redirected_write_stops(self):
+        for code in (301, 302, 307, 308):
+            self.dav.redirects = {"/home/tasks/a.ics": (code, "/home/other/a.ics")}
+            for data, op in ((ICAL, EVENT), (SERIES, PLAIN)):
+                for action in ({"op": "delete"}, {"op": "move", **MOVE}):
+                    self.dav.events = {"/home/tasks/a.ics": data}
+                    self.assertIn("STOP server redirected the ", self.invoke([op | action], 1))
+                    self.assertEqual(self.dav.requests[-1][1], "/home/tasks/a.ics")
+                    self.assertEqual(self.dav.events, {"/home/tasks/a.ics": data})
 
     def test_incomplete_report_is_not_an_empty_calendar(self):
         self.dav.events["/home/tasks/a.ics"] = "not a calendar"
