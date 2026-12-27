@@ -18,7 +18,7 @@ The wizard finds its own folder. It offers these steps:
 
 The wizard can set Pi web searches to run without the Curator. It creates a private `~/.pi/agent/web-search.json` and leaves existing files alone. The extension can store credentials in that file, so bench does not symlink or export it. If you already have a Pi web search config, run `/curator off` at the Pi prompt to change it.
 
-`./macos.sh` sets about 60 macOS system defaults, the default apps, the macOS Application Firewall (signed apps allowed, Stealth Mode on) and the thin-client sleep schedule (battery 5/10 min without Power Nap or Wake-on-LAN, charger 15/30 min with Wake-on-LAN); the wizard offers it as one of its steps. TextEdit opens txt/md/json/yaml, Ghostty runs .sh/.command/.tool. Its trackpad and keyboard defaults apply after a logout. It marks existing `~/.t3`, `~/.cache/huggingface` and `~/Backups` directories to skip Spotlight indexing.
+`./macos.sh` sets about 60 macOS system defaults, the default apps, the macOS Application Firewall (signed apps allowed, Stealth Mode on) and the thin-client sleep schedule (battery 5/10 min without Power Nap or Wake-on-LAN, charger 15/30 min with Wake-on-LAN); the wizard offers it as one of its steps. TextEdit opens txt/md/json/yaml and .sh/.command/.tool. Its trackpad and keyboard defaults apply after a logout. It marks existing `~/.t3`, `~/.cache/huggingface` and `~/Backups` directories to skip Spotlight indexing.
 
 The Dock, Finder sidebar and Moom steps replace your own layout with the snapshots in `docs/`. Say no to them to keep yours.
 

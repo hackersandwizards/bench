@@ -143,21 +143,20 @@ defaults write com.apple.ActivityMonitor SortColumn -string "CPUUsage"
 defaults write com.apple.ActivityMonitor SortDirection -int 0
 
 # ============================================================================
-# Default apps: TextEdit edits text, Ghostty runs scripts
+# Default apps: TextEdit opens text and scripts
 # .command/.tool need their UTI (com.apple.terminal.shell-script); the
 # extension form does not stick.
 # ============================================================================
 if have duti; then
-  if duti -s com.apple.TextEdit public.plain-text all && duti -s com.apple.TextEdit net.daringfireball.markdown all \
-    && duti -s com.apple.TextEdit public.json all && duti -s com.apple.TextEdit public.yaml all; then
-    ok "TextEdit set as default for txt/md/json/yaml"
+  textedit_failed=()
+  for uti in public.plain-text net.daringfireball.markdown public.json public.yaml \
+    public.shell-script com.apple.terminal.shell-script; do
+    duti -s com.apple.TextEdit "$uti" all || textedit_failed+=("$uti")
+  done
+  if [[ ${#textedit_failed[@]} -eq 0 ]]; then
+    ok "TextEdit set as default for txt/md/json/yaml/sh/command/tool"
   else
-    warn "duti could not make TextEdit the default editor"
-  fi
-  if duti -s com.mitchellh.ghostty public.shell-script all && duti -s com.mitchellh.ghostty com.apple.terminal.shell-script all; then
-    ok "Ghostty set as default for .sh/.command/.tool"
-  else
-    warn "duti could not make Ghostty run scripts — install Ghostty, then re-run"
+    warn "duti could not make TextEdit the default for: ${textedit_failed[*]}"
   fi
 else
   warn "duti not installed — default apps unchanged (brew install duti, re-run)"
