@@ -41,7 +41,7 @@ Measured on 08.11.2026 with three sample checkout paths, two under `~/dev/hacker
 | Gemini and Antigravity: `~/.gemini/projects.json`, `trustedFolders.json`, `antigravity-cli/settings.json` (`trustedWorkspaces`), `antigravity-cli/cache/projects.json`, `config/projects/*.json` | JSON, absolute | Antigravity | text |
 | `~/Library/LaunchAgents/*.plist` (t3code stores a `PATH` with `~/dev/hackersandwizards/internal/bench/bin` and `node_modules/.bin` folders) | XML plist, absolute | none | text, then reload: `launchctl bootout` and `bootstrap` |
 | Symlinks in `~` to depth 3, in `~/.claude/projects/*/` and `~/.claude-swap-backup/sessions/*/` (Stow links into this repo, project `memory` links) | symlink, relative or absolute | none | re-point, keeping the relative or absolute style |
-| `~/.config/**` except `gcloud/` (mole `purge_paths` and `whitelist`, Zed and Ghostty configs) | text, absolute or `$HOME` | none | text, at the symlink's target; the backup lands there too, which this repo's `.gitignore` covers |
+| `~/.config/**` except `gcloud/` (mole `purge_paths` and `whitelist`, the Ghostty config) | text, absolute or `$HOME` | none | text, at the symlink's target; the backup lands there too, which this repo's `.gitignore` covers |
 | `~/.zshrc`, `~/.zshenv`, `~/.zprofile` | zsh, `~` | none | text; open shells keep the old value until restarted |
 | `~/Library/Application Support/rtk/trusted_filters.json` | JSON, absolute | none | text |
 | atuin: `~/.local/share/atuin/history.db` (`history.cwd`, read by directory-scoped search) | SQLite, absolute | none | SQL update, backup via SQLite's backup API. `atuin store rebuild history` refills this table from `records.db`, which keeps the old paths |

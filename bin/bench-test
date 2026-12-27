@@ -921,7 +921,7 @@ assert_eq "client keeps all desktop casks except OrbStack and Azure, only Moom a
   "$( { printf 'cask "font-%s"\n' fira-sans input jetbrains-mono martian-mono meslo-for-powerline monoid \
          montserrat noto-sans roboto rubik sf-mono sf-pro space-mono
        printf 'cask "%s"\n' adguard chatgpt claude elgato-wave-link fathom ghostty google-chrome luanti \
-         microsoft-excel microsoft-powerpoint microsoft-teams microsoft-word slack t3-code whatsapp yubico-authenticator zed zoom
+         microsoft-excel microsoft-powerpoint microsoft-teams microsoft-word slack t3-code whatsapp yubico-authenticator zoom
        printf '%s\n' 'mas "Moom Classic", id: 419330170' 'tap "incoai/tap"'
      } | sort)" \
   "$(grep -E '^(cask|mas|tap) ' "$brewfile" | sort)"
@@ -978,19 +978,15 @@ assert tools("linux") == {
 }
 PY
 step "Shared local inference models"
-assert_ok "keep Pi and Zed on the same two loopback Qwen4 endpoints" python3 - "$REPO_ROOT" <<'PY'
+assert_ok "keep Pi on the two loopback Qwen4 endpoints" python3 - "$REPO_ROOT" <<'PY'
 import json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 pi_root = root / "home/.pi/agent"
-zed_path = root / "home/.config/zed/settings.json"
-zed = json.loads("\n".join(line for line in zed_path.read_text().splitlines() if not line.startswith("//")))
 pi = json.loads((pi_root / "models.json").read_text())["providers"]
 enabled = json.loads((pi_root / "settings.json").read_text())["enabledModels"]
-zed_models = zed["language_models"]["openai_compatible"]
 model_id = "qwen4-35b-a3b"
-assert set(pi) == set(zed_models) == {"workstation", "macbook"}
-assert zed["agent"]["default_model"] == {"provider": "workstation", "model": model_id}
+assert set(pi) == {"workstation", "macbook"}
 for provider, port, context, images, label, medium_effort in [
     ("workstation", 8002, 262144, False, "Workstation · Strata", "medium"),
     ("macbook", 8001, 1048576, True, "MacBook · Splash", None),
@@ -1011,16 +1007,6 @@ for provider, port, context, images, label, medium_effort in [
         }],
     }
     assert f"{provider}/{model_id}" in enabled
-    assert zed_models[provider] == {
-        "api_url": url,
-        "available_models": [{
-            "name": model_id, "display_name": name, "max_tokens": context,
-            "capabilities": {
-                "tools": True, "images": images, "parallel_tool_calls": True, "prompt_cache_key": False,
-                "chat_completions": True, "interleaved_reasoning": True,
-            },
-        }],
-    }
 PY
 }
 
@@ -1058,7 +1044,7 @@ echo "${0##*/} $*" >> "$HOME/calls"
 case "${0##*/} $*" in
   'brew bundle check '*) printf '%s\n' "${HOMEBREW_NO_AUTO_UPDATE:-unset}" > "$HOME/brew-check-auto-update" ;;
   'brew leaves') echo stow; echo incoai/tap/splash; [ ! -f "$HOME/brew-fail" ] || exit 1; echo gh ;;
-  'brew list --cask') echo zed; echo orbstack ;;
+  'brew list --cask') echo ghostty; echo orbstack ;;
   'dockutil --list') printf 'item\t/fixture\n' ;;
   'zsh -i -c exit') [ ! -f "$HOME/zsh-exit-fail" ] || exit 7 ;;
   'node '*|'sudo '*|'brew --cache '*) exit 1 ;;

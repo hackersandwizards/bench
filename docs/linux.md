@@ -124,6 +124,6 @@ On x86_64 Arch or CachyOS, set `"local_llm": "strata"` in `.bench-linux` to inst
 
 Bench verifies the Control and HIP engine archives from Strata v0.2.34 (both 0.1.84). Run `strata launch` to prepare Qwen4-35B-A3B (Compact with DFlash2, 262,144 tokens of context), then stop that foreground or interactive server before starting the system service. In `~/.config/strata/service.env`, set `STRATA_PROFILE` to the saved profile name or absolute path to its run-config JSON. New installs set `STRATA_EXTRA_ARGS=(--parallel 1 --offline)` for one slot and no network access at startup. Existing files are left untouched.
 
-The service listens only on `127.0.0.1:8002`. Select `workstation/qwen4-35b-a3b` (text only) in Pi or T3 Code, or select Workstation in Zed. To reach it from the Mac or use Splash from Linux, open the [on-demand SSH tunnel](setup.md#local-inference-on-macos).
+The service listens only on `127.0.0.1:8002`. Select `workstation/qwen4-35b-a3b` (text only) in Pi or T3 Code. To reach it from the Mac or use Splash from Linux, open the [on-demand SSH tunnel](setup.md#local-inference-on-macos).
 
 The installer neither starts nor enables the service. Use `sudo systemctl start strata` and `sudo systemctl stop strata` for benchmarks. After changing profiles, use `sudo systemctl restart strata`. Once ready to run it at boot, use `sudo systemctl enable --now strata`. Check startup with `journalctl -u strata -b`.

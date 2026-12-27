@@ -1,6 +1,6 @@
 # Theming: Ghostty as single source of truth
 
-The 16 ANSI palette colors plus `background`/`foreground`/`cursor`/`selection` in `ghostty/config.ghostty` are the **only** literal color definitions for the terminal tools. Most inherit them via ANSI indices. delta is the exception, pinning a GitHub light theme to match the white background. Beyond the tools in the table, the Claude Code statusline (`.claude/statusline-command.sh`) pins three RGB colors and Zed picks its own One Light and One Dark themes:
+The 16 ANSI palette colors plus `background`/`foreground`/`cursor`/`selection` in `ghostty/config.ghostty` are the **only** literal color definitions for the terminal tools. Most inherit them via ANSI indices. delta is the exception, pinning a GitHub light theme to match the white background. Beyond the tools in the table, the Claude Code statusline (`.claude/statusline-command.sh`) pins three RGB colors:
 
 | Tool       | How it inherits                                          |
 |------------|----------------------------------------------------------|

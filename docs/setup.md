@@ -18,7 +18,7 @@ The wizard finds its own folder. It offers these steps:
 
 The wizard can set Pi web searches to run without the Curator. It creates a private `~/.pi/agent/web-search.json` and leaves existing files alone. The extension can store credentials in that file, so bench does not symlink or export it. If you already have a Pi web search config, run `/curator off` at the Pi prompt to change it.
 
-`./macos.sh` sets about 60 macOS system defaults, the default apps, the macOS Application Firewall (signed apps allowed, Stealth Mode on) and the thin-client sleep schedule (battery 5/10 min without Power Nap or Wake-on-LAN, charger 15/30 min with Wake-on-LAN); the wizard offers it as one of its steps. Zed opens txt/md/json/yaml/toml, Ghostty runs .sh/.command/.tool. Its trackpad and keyboard defaults apply after a logout. It marks existing `~/.t3`, `~/.cache/huggingface` and `~/Backups` directories to skip Spotlight indexing.
+`./macos.sh` sets about 60 macOS system defaults, the default apps, the macOS Application Firewall (signed apps allowed, Stealth Mode on) and the thin-client sleep schedule (battery 5/10 min without Power Nap or Wake-on-LAN, charger 15/30 min with Wake-on-LAN); the wizard offers it as one of its steps. TextEdit opens txt/md/json/yaml, Ghostty runs .sh/.command/.tool. Its trackpad and keyboard defaults apply after a logout. It marks existing `~/.t3`, `~/.cache/huggingface` and `~/Backups` directories to skip Spotlight indexing.
 
 The Dock, Finder sidebar and Moom steps replace your own layout with the snapshots in `docs/`. Say no to them to keep yours.
 
@@ -53,7 +53,7 @@ ssh -N -S none -o ExitOnForwardFailure=yes \
 
 The Mac's port 8002 reaches [Strata on Linux](linux.md#local-inference-on-amd-rx-9070-xt); the workstation's port 8001 reaches Splash on the Mac. The SSH server must allow TCP forwarding and keep remote forwards on loopback (`GatewayPorts no`). Keep the tunnel open only while needed; Ctrl+C closes both forwards without stopping either model server.
 
-Pi and Zed use the same provider names on both hosts. Check the listeners with `curl -fsS http://127.0.0.1:8001/v1/models` and `curl -fsS http://127.0.0.1:8002/v1/models`. Each running, reachable server should list `qwen4-35b-a3b`.
+Pi uses the same provider names on both hosts. Check the listeners with `curl -fsS http://127.0.0.1:8001/v1/models` and `curl -fsS http://127.0.0.1:8002/v1/models`. Each running, reachable server should list `qwen4-35b-a3b`.
 
 ## Claude Code temp directory
 

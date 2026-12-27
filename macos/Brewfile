@@ -94,6 +94,5 @@ cask "slack"
 cask "t3-code"
 cask "whatsapp"
 cask "yubico-authenticator"
-cask "zed"
 cask "zoom"
 mas "Moom Classic", id: 419330170

@@ -143,16 +143,16 @@ defaults write com.apple.ActivityMonitor SortColumn -string "CPUUsage"
 defaults write com.apple.ActivityMonitor SortDirection -int 0
 
 # ============================================================================
-# Default apps: Zed edits text, Ghostty runs scripts
+# Default apps: TextEdit edits text, Ghostty runs scripts
 # .command/.tool need their UTI (com.apple.terminal.shell-script); the
 # extension form does not stick.
 # ============================================================================
 if have duti; then
-  if duti -s dev.zed.Zed public.plain-text all && duti -s dev.zed.Zed net.daringfireball.markdown all \
-    && duti -s dev.zed.Zed public.json all && duti -s dev.zed.Zed public.yaml all && duti -s dev.zed.Zed .toml all; then
-    ok "Zed set as default for txt/md/json/yaml/toml"
+  if duti -s com.apple.TextEdit public.plain-text all && duti -s com.apple.TextEdit net.daringfireball.markdown all \
+    && duti -s com.apple.TextEdit public.json all && duti -s com.apple.TextEdit public.yaml all; then
+    ok "TextEdit set as default for txt/md/json/yaml"
   else
-    warn "duti could not make Zed the default editor — install Zed, then re-run"
+    warn "duti could not make TextEdit the default editor"
   fi
   if duti -s com.mitchellh.ghostty public.shell-script all && duti -s com.mitchellh.ghostty com.apple.terminal.shell-script all; then
     ok "Ghostty set as default for .sh/.command/.tool"
