@@ -192,8 +192,8 @@ Missing: ${missing_schedules[*]}
 
 Read the named files under .claude/schedules/ in this checkout. For each,
 use the prompt Scheduled run <name>: read .claude/schedules/<name>.md and carry it out.
-Use a daily local trigger at the cron's time, including for weekly cleanup
-so its gate can catch up a missed Sunday. Set gateScript to
+Use a local trigger matching the cron: daily for the update, Sundays only
+for the cleanup. Set gateScript to
 linux/bin/bench-schedule-gate <name>, use the project checkout and choose
 one thread with a fresh session per run. Recheck the exact prompt prefixes
 before creating anything. Create only the listed, still absent tasks.

@@ -79,7 +79,7 @@ def gate(name, db_path, now):
             return 1, "not_due"
         active, last_completed = run_history(db_path, name, now)
     except (OSError, sqlite3.Error, ValueError, IndexError):
-        # T3 triggers each task once a day, which bounds the runs a broken history allows.
+        # T3 triggers each task at most once a day, which bounds the runs a broken history allows.
         return 0, "error_allow"
     if active:
         return 1, "active"

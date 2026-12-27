@@ -70,11 +70,10 @@ thread for missing tasks using the definitions in `.claude/schedules/`. Setup ne
 authenticated pi provider. New tasks stay disabled until the host owner explicitly enables them in their local T3 instance and verifies the gate. Existing tasks keep their IDs. For migration, change the definition
 path and gate in place while the task is idle, preserving its prompt prefix and run history.
 
-Use `linux/bin/bench-schedule-gate <name>` from the bench checkout. Configure daily local triggers
-at 04:30 for updates and 07:00 for cleanup. The gate selects Sunday for cleanup and catches up a
-missed Sunday on later ticks. It checks read-only T3 history for completed and active runs. The gate writes nothing and prints its reason. A gate error allows the run; the daily trigger
-bounds that to one attempt a day.
-Manual Run now bypasses the gate. On Linux, `bench-doctor` reports enabled tasks, missing gate
+Use `linux/bin/bench-schedule-gate <name>` from the bench checkout. Configure local triggers
+matching each cron: daily at 04:30 for updates, Sundays only at 07:00 for cleanup. A missed Sunday
+waits for the next one; Run now in T3 catches it up by hand and bypasses the gate. The gate checks read-only T3 history for completed and active runs, writes nothing and prints its reason. A gate error allows the run; the trigger
+bounds that to one attempt per scheduled day. On Linux, `bench-doctor` reports enabled tasks, missing gate
 scripts, completed runs older than eight days, database size and configured backup status.
 
 `update-bench-daily` runs the [update-bench skill](../.claude/skills/update-bench/SKILL.md). It checks Arch news before upgrading packages and restarts the host only when required and no other T3 thread is running. `bench-update` itself leaves system upgrades to the package manager. `just check-boot` follows the default entry in Limine's configuration instead of looking for a flat `/boot/vmlinuz-*` path. It checks the kernel against the installed package image and verifies the entry's initramfs, including any Limine hashes. It exits nonzero if it cannot verify the entry. It does not install packages, change restart state, or reboot.
