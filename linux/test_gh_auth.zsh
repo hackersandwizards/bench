@@ -8,6 +8,9 @@ trap 'rm -rf -- "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/home" "$fixture/startup/linux"
 : > "$fixture/startup/plugins.zsh"
 : > "$fixture/startup/plugins-post.zsh"
+# A fresh dump skips compinit's audit, which aborts where the zsh folders are world-writable, as on
+# GitHub's Ubuntu runners.
+: > "$fixture/home/.zcompdump"
 cat > "$fixture/bin/gh" <<'SH'
 #!/bin/sh
 printf '%s\n' "${GH_BROWSER:-${FIXTURE_CONFIG_BROWSER:-${BROWSER:-system}}}" "$@"
@@ -27,7 +30,7 @@ check_gh() {
   else
     expected=$(printf '%s\n' "$browser" "$@")
   fi
-  if ! actual=$(env -i HOME="$fixture/home" ZDOTDIR="$fixture/home" PATH="$fixture/bin" FPATH="$fixture_fpath" TERM=dumb \
+  if ! actual=$(env -i HOME="$fixture/home" ZDOTDIR="$fixture/home" PATH="$fixture/bin" TERM=dumb \
     "${fixture_env[@]}" "$zsh" "${fixture_options:--dfi}" -c '
       OSTYPE=${FIXTURE_OS:-linux-gnu}
       gh_browser_before=${GH_BROWSER-unset} browser_before=${BROWSER-unset}
@@ -44,9 +47,6 @@ check_gh() {
     exit 1
   fi
 }
-
-# compinit stops at a world-writable /usr/local/share, as on GitHub's Ubuntu runners.
-fixture_fpath=${(j.:.)fpath:#/usr/local/*}
 
 typeset -a fixture_env=()
 check_gh 'headless refresh defaults' echo --clipboard=false auth refresh -h github.com -s workflow
