@@ -27,7 +27,7 @@ check_gh() {
   else
     expected=$(printf '%s\n' "$browser" "$@")
   fi
-  if ! actual=$(env -i HOME="$fixture/home" ZDOTDIR="$fixture/home" PATH="$fixture/bin" TERM=dumb \
+  if ! actual=$(env -i HOME="$fixture/home" ZDOTDIR="$fixture/home" PATH="$fixture/bin" FPATH="$fixture_fpath" TERM=dumb \
     "${fixture_env[@]}" "$zsh" "${fixture_options:--dfi}" -c '
       OSTYPE=${FIXTURE_OS:-linux-gnu}
       gh_browser_before=${GH_BROWSER-unset} browser_before=${BROWSER-unset}
@@ -44,6 +44,9 @@ check_gh() {
     exit 1
   fi
 }
+
+# compinit stops at a world-writable /usr/local/share, as on GitHub's Ubuntu runners.
+fixture_fpath=${(j.:.)fpath:#/usr/local/*}
 
 typeset -a fixture_env=()
 check_gh 'headless refresh defaults' echo --clipboard=false auth refresh -h github.com -s workflow

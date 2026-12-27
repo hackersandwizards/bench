@@ -42,9 +42,11 @@ class AgentStoresTest(unittest.TestCase):
             kept_toml = f'# retained\n[projects."{live}"]\ntrust_level = "trusted"\n'
             codex.write_text(kept_toml + f'[projects."{gone}"]\ntrust_level = "trusted"\n')
             # Resolve tools before swapping HOME, which changes mise's trust context.
-            jaq = Path(shutil.which("jaq"))
-            if jaq.parent.name == "shims":
-                jaq = Path(subprocess.check_output(["mise", "which", "jaq"], text=True).strip())
+            # `mise which` knows only configured tools, not those `mise exec` puts on PATH.
+            direct = os.pathsep.join(entry for entry in os.environ["PATH"].split(os.pathsep)
+                                     if Path(entry).name != "shims")
+            jaq = Path(shutil.which("jaq", path=direct) or
+                       subprocess.check_output(["mise", "which", "jaq"], text=True).strip())
             env = {
                 **os.environ,
                 "HOME": folder,

@@ -2673,8 +2673,9 @@ if [[ $OSTYPE == linux* ]]; then
   recent=bbbbbbbb-0000-0000-0000-000000000000
   opened=cccccccc-0000-0000-0000-000000000000
   active=dddddddd-0000-0000-0000-000000000000
-  ln -s "$(command -v sleep)" "$tdir/claude ) test"
-  "$tdir/claude ) test" 60 & claude_pid=$!
+  # Not sleep: a multi-call coreutils binary refuses to run under another name.
+  ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$tdir/claude ) test"
+  "$tdir/claude ) test" -c 'import time; time.sleep(60)' & claude_pid=$!
   mkdir -p "$root/-fixture/"{"$old","$recent","$opened","$active"} "$home/.claude/sessions"
   touch "$root/-fixture/$opened/fd" "$root/-fixture/$recent/new"
   touch -t "$(touch_stamp_days_ago 8)" "$root/-fixture/"{"$old","$recent","$opened","$active"} "$root/-fixture/$opened/fd"
