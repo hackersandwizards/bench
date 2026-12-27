@@ -174,9 +174,11 @@ assert_eq() {  # assert_eq label expected actual
   else fail "$1 — expected [$2], got [$3]"; failed=$((failed + 1)); fi
 }
 assert_ok() {  # assert_ok label cmd...  (expects zero exit)
-  local label="$1"; shift
-  if "$@" >/dev/null 2>&1; then ok "$label"; passed=$((passed + 1))
-  else fail "$label — command failed: $*"; failed=$((failed + 1)); fi
+  local label="$1" assert_log; shift
+  assert_log=$(mktemp) || exit 1
+  if "$@" >"$assert_log" 2>&1; then ok "$label"; passed=$((passed + 1))
+  else fail "$label — command failed: $*"; cat "$assert_log"; failed=$((failed + 1)); fi
+  rm -f "$assert_log"
 }
 assert_fail() {  # assert_fail label cmd...  (expects non-zero exit)
   local label="$1"; shift
@@ -201,7 +203,10 @@ assert_eq "bench-test leaves the calling repository non-bare" false \
 rm -rf "$tdir"
 
 # shellcheck disable=SC2329  # invoked via run_suites in subshell control check
-_ctrl_fail_assert() { assert_eq "deliberate failure" expected actual; }
+_ctrl_fail_assert() {
+  assert_eq "deliberate failure" expected actual
+  assert_ok "deliberate command failure" bash -c 'echo "command output: $((6 * 7))"; exit 1'
+}
 # shellcheck disable=SC2329  # invoked via run_suites in subshell control check
 _ctrl_crash() { exit 7; }
 _ctrl_run() {
@@ -212,7 +217,7 @@ _ctrl_run() {
 _ctrl_out=$(_ctrl_run)
 _ctrl_rc=$?
 assert_ok "parallel runner reports a failing worker assertion and crash" \
-  bash -c '[[ $1 -eq 0 && $2 == *"deliberate failure"* && $2 == *"did not report assertion counts (exit 7)"* && $2 == *"RESULT 0 2"* ]]' \
+  bash -c '[[ $1 -eq 0 && $2 == *"deliberate failure"* && $2 == *"command output: 42"* && $2 == *"did not report assertion counts (exit 7)"* && $2 == *"RESULT 0 3"* ]]' \
   _ "$_ctrl_rc" "$_ctrl_out"
 unset -f _ctrl_fail_assert _ctrl_crash _ctrl_run
 unset _ctrl_out _ctrl_rc

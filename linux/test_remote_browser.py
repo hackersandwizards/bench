@@ -40,6 +40,9 @@ if name == 'websockify':
         if ctypes.CDLL(None).prctl(2, ctypes.byref(parent_death_signal), 0, 0, 0):
             sys.exit(6)
         pathlib.Path(os.environ["HOME"], "parent-death-signal").write_text(str(parent_death_signal.value))
+    # Chrome starts first but may run later: become ready only after its log entry, never if it fails.
+    while os.environ.get('CHROME_FAIL') or '"google-chrome-stable"' not in pathlib.Path(os.environ['COMMAND_LOG']).read_text():
+        time.sleep(0.01)
     address, port = args[-1].split(':')
     sock = socket.socket()
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
