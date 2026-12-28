@@ -36,7 +36,10 @@ case "${1:-}" in
     # The container writes config.toml as root with mode 600: test for it, never read it.
     [[ -e "$config/config.toml" ]] || register "$2"
     docker rm -f "$name" >/dev/null 2>&1 || true
-    docker run -d --name "$name" --restart unless-stopped -v "$config:/etc/gitlab-runner" \
+    # The host's network brings its local DNS resolver. On a bridge, Docker copies the DNS servers known
+    # at boot, before Wi-Fi is up, and the runner stays offline where the network blocks those.
+    docker run -d --name "$name" --network host --restart unless-stopped \
+      -v "$config:/etc/gitlab-runner" \
       -v /var/run/docker.sock:/var/run/docker.sock "$image" >/dev/null
     docker exec "$name" gitlab-runner verify
     ;;
