@@ -28,8 +28,10 @@ Run the whole clean in this session yourself, without a subagent, under this ins
 >   `~/.gemini/antigravity-cli/conversations` and `~/.gemini/antigravity-cli/brain`, and folders in
 >   `~/Library/Caches/claude-code-tmp/claude-$(id -u)/*/*`, each older than 14 days; `tmutil deletelocalsnapshots` for every local snapshot
 >   but the newest, only below 50 GiB free.
-> - On Linux: `docker builder prune -af`, `docker image prune -af`, `mise prune --yes` and
->   `uv cache prune`. No session history and no Docker volume.
+> - On Linux: `docker builder prune -af`, `docker image prune -af`, `mise prune --yes`,
+>   `uv cache prune`, `uv python uninstall` for each version the skill finds unused, and folders in
+>   `${XDG_CACHE_HOME:-~/.cache}/claude-code-tmp/claude-$(id -u)/*/*` in which nothing changed for
+>   14 days. No session history (these scratch folders are none) and no Docker volume.
 >
 > **Nothing else.** Not emptying the Trash, not `sudo` in any form, not an edit to
 > `~/.config/mole/whitelist`, and no commit. Never answer a password prompt: a

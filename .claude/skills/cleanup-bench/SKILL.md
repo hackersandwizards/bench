@@ -14,8 +14,8 @@ Never `sudo`, never answer a password prompt, and never delete anything outside 
 Run every `mo` command with `</dev/null` and strip its ANSI codes
 (`sed 's/\x1b\[[0-9;]*[a-zA-Z]//g'`).
 
-On Linux, step 1 only records `df -h /`, and steps 2, 6 and 7 are skipped: mole and Time Machine
-do not exist there, and its disk has room for the agent histories.
+On Linux, step 1 only records `df -h /`, steps 2 and 7 are skipped (no mole, no Time Machine), and
+step 6 covers only the Claude Code scratch folders: the disk has room for the agent histories.
 
 ## 1. Guard
 
@@ -65,8 +65,17 @@ version `lsof` shows open. Remove the rest with `mise uninstall`, else move it t
 run `brew autoremove`, `brew cleanup -s`, `bun pm cache rm` and `uv cache prune`, and move
 `~/.npm/_npx/*` to `~/.Trash`.
 
-On Linux, run only `mise prune --yes` and `uv cache prune`. `pacman -Qtdq` lists orphaned
-packages: report them, removing one needs `sudo`.
+On Linux, run only `mise prune --yes`, `uv cache prune` and `uv python uninstall <version>`, the last
+for each full version (`3.x.y`) under `~/.local/share/uv/python` except the newest and any in use:
+
+- the `home` line of a `pyvenv.cfg` under `~/dev`, `~/opt`, `~/.local/share` or `~/.cache` names it
+- a `.python-version`, `mise.toml` or `.tool-versions` under `~/dev` or `~/opt` pins it
+- a running process uses it (`/proc/*/exe`)
+
+Search with `find`, which reads hidden and ignored files. `home` and pins mostly name only the minor
+version (`cpython-3.x-linux-…`, `3.x`), which keeps every patch version of it.
+
+`pacman -Qtdq` lists orphaned packages: report them, removing one needs `sudo`.
 
 ## 6. Histories
 
@@ -74,7 +83,8 @@ Agent histories are kept 14 days. Delete each path these `find` calls list:
 
 - `find ~/.codex/sessions ~/.codex/archived_sessions -type f -mtime +14`
 - `find ~/.gemini/antigravity-cli/conversations ~/.gemini/antigravity-cli/brain -mindepth 1 -maxdepth 1 -mtime +14`
-- each folder `~/Library/Caches/claude-code-tmp/claude-$(id -u)/*/*` for which `find <folder> -mtime -14 -print -quit` prints nothing
+- each scratch folder `~/Library/Caches/claude-code-tmp/claude-$(id -u)/*/*`, on Linux
+  `${XDG_CACHE_HOME:-~/.cache}/claude-code-tmp/claude-$(id -u)/*/*`, for which `find <folder> -mtime -14 -print -quit` prints nothing
 
 Claude Code's transcripts follow its own `cleanupPeriodDays` setting. T3's threads and database are not this step's.
 
@@ -95,6 +105,7 @@ Record both again.
   that the snapshots kept hold deleted space until macOS expires them after 24 hours; the mole
   lines verbatim; per store in step 6, the count and size deleted;
   the Trash with its size, for Benedikt to empty in Finder
-- on Linux, the orphaned packages from step 5
+- on Linux, the scratch folders and Python versions removed, with sizes, and the orphaned packages
+  from step 5
 - as a question, anything `mo clean` lists under `Large files` beyond Mail data, Time Machine
   local snapshots, Docker storage, OrbStack data and mise Java installs, which Benedikt keeps
