@@ -48,7 +48,7 @@ SERIES = """BEGIN:VCALENDAR
 VERSION:2.0
 BEGIN:VEVENT
 UID:fixture
-DTSTAMP:20270101T000000Z
+DTSTAMP:20000101T000000Z
 SUMMARY:Tea\\, time
 LOCATION:Hall
 DTSTART;TZID=Europe/Berlin:20271019T120000
@@ -65,7 +65,7 @@ END:VEVENT
 BEGIN:VEVENT
 UID:fixture
 RECURRENCE-ID;TZID=Europe/Berlin:20271102T120000
-DTSTAMP:20270102T000000Z
+DTSTAMP:20000102T000000Z
 SUMMARY:Tea\\, time
 LOCATION:Garden
 DTSTART;TZID=Europe/Berlin:20271102T150000
@@ -378,9 +378,16 @@ class Calcopy(unittest.TestCase):
         out = self.invoke([op])
         [(method, path, headers, body)] = [r for r in self.dav.requests if r[0] in ("PUT", "DELETE")]
         self.assertEqual((method, path, headers["If-Match"]), ("PUT", "/home/tasks/a.ics", '"v1"'))
-        new = re.sub(r"DTSTAMP:(?!2027010)\d{8}T\d{6}Z", "DTSTAMP:now", body.decode().replace("\r\n ", ""))
-        diff = list(difflib.ndiff(data.splitlines(), new.splitlines()))
-        return out, [x[2:] for x in diff if x[0] == "-"], [x[2:] for x in diff if x[0] == "+"]
+        original = data.splitlines()
+        new = body.decode().replace("\r\n ", "").splitlines()
+        diff = list(difflib.ndiff(original, new))
+        removed = [line[2:] for line in diff if line.startswith("- ")]
+        added = [line[2:] for line in diff if line.startswith("+ ")]
+        added = [
+            line if line in original else re.sub(r"^DTSTAMP:\d{8}T\d{6}Z$", "DTSTAMP:now", line)
+            for line in added
+        ]
+        return out, removed, added
 
     def refuse_series(self, op, message, data=SERIES):
         self.dav.events = {"/home/tasks/a.ics": data}
@@ -402,7 +409,7 @@ class Calcopy(unittest.TestCase):
         self.assertEqual(
             removed,
             [
-                "DTSTAMP:20270102T000000Z",
+                "DTSTAMP:20000102T000000Z",
                 "DTSTART;TZID=Europe/Berlin:20271102T150000",
                 "DTEND;TZID=Europe/Berlin:20271102T153000",
             ],
