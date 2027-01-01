@@ -438,14 +438,113 @@ class InstallTest(unittest.TestCase):
             services.providers(manager, home)
             run.assert_not_called()
 
-    def test_providers_flag_applies_only_the_t3_settings(self):
+    def test_standalone_claude_defense_keeps_other_t3_settings_and_the_service_state(self):
+        favorite = {"provider": "claudeDefense", "model": "claude-opus-5-6"}
+        other = {"provider": "codex", "model": "fixture"}
+        local = {
+            "favorites": [favorite, other, favorite, other],
+            "providerInstances": {
+                "pi": {"enabled": False},
+                "claudeAgent": {"config": {"launchArgs": "--custom"}},
+            },
+            "providerModelPreferences": {
+                "claudeAgent": {"hiddenModels": ["claude-opus-5-6", "claude-old"], "modelOrder": ["claude-old"]},
+                "pi": {"hiddenModels": ["fixture"]},
+            },
+        }
+        stop = call("systemctl", "--user", "stop", "t3code.service")
+        start = call("systemctl", "--user", "start", "t3code.service")
+        for state, expected in (("active", [stop, start]), ("inactive", []), ("failed", []), ("activating", [stop, start])):
+            with (
+                self.subTest(state=state), tempfile.TemporaryDirectory() as folder,
+                patch.object(sys, "argv", ["services.py", "--claude-defense"]),
+                patch("sys.stdin", io.StringIO("{}")), patch("services.require_outside_t3"),
+                patch("services.run") as run,
+            ):
+                home = Path(folder).resolve()
+                (home / ".claude-defense").mkdir()
+                (home / "bin").mkdir()
+                systemctl = home / "bin/systemctl"
+                systemctl.write_text(f"#!/bin/sh\necho {state}\n")
+                systemctl.chmod(0o755)
+                path = home / ".t3/userdata/settings.json"
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps(local))
+                bindings = path.with_name("keybindings.json")
+                bindings.write_text("[]")
+
+                def save_on_stop(*args, path=path):
+                    if args[2] == "stop":
+                        path.write_text(json.dumps({**json.loads(path.read_text()), "saved": "late"}))
+
+                run.side_effect = save_on_stop
+                with (
+                    patch.dict(os.environ, {"PATH": f"{home / 'bin'}:{os.environ['PATH']}"}),
+                    patch("services.Path.home", return_value=home),
+                ):
+                    services.main()
+                    self.assertEqual(run.call_args_list, expected)
+                    settings = json.loads(path.read_text())
+                    self.assertEqual(settings.pop("saved", None), "late" if expected else None)
+                    self.assertEqual(bindings.read_text(), "[]")
+                    instance = settings["providerInstances"].pop("claudeDefense")
+                    self.assertEqual(instance["displayName"], "Claude Defense")
+                    self.assertEqual(settings["providerModelPreferences"].pop("claudeDefense"), {
+                        "hiddenModels": ["claude-old", "claude-sonnet-5-6"], "modelOrder": ["claude-opus-5-6"],
+                    })
+                    self.assertEqual(settings.pop("favorites"), [favorite, other, other])
+                    self.assertEqual(settings, {key: local[key] for key in settings})
+                    self.assertEqual(settings.keys(), local.keys() - {"favorites"})
+                    run.reset_mock()
+                    services.main()
+                    run.assert_not_called()
+
+    def test_claude_defense_symlinks_stop_trust_and_provider_setup(self):
+        manager = ("systemctl", "--user")
+        for name in ("", ".credentials.json", ".claude.json", "sessions", "projects", "history.jsonl"):
+            with (
+                self.subTest(name=name), tempfile.TemporaryDirectory() as folder,
+                patch("services.run"), patch("services.require_outside_t3"),
+            ):
+                home = Path(folder).resolve()
+                shared = home / "shared"
+                shared.mkdir()
+                link = home / ".claude-defense" / name
+                link.parent.mkdir(exist_ok=True)
+                link.symlink_to(shared)
+                for action, *args in (
+                    (hub.trust, home, {home / "dev/fixture"}),
+                    (hub.trust_claude_defense, home),
+                    (services.providers, manager, home),
+                    (services.claude_defense_provider, manager, home),
+                ):
+                    with self.assertRaisesRegex(SystemExit, "real directory" if not name else "is a symlink"):
+                        action(*args)
+                self.assertEqual(list(shared.iterdir()), [])
+                self.assertFalse((home / ".t3").exists())
+                self.assertFalse((home / ".codex").exists())
+
+    def test_claude_defense_path_matches_the_cli_through_a_linked_home(self):
         with (
-            patch.object(sys, "argv", ["services.py", "--providers"]),
-            patch("sys.stdin", io.StringIO("{}")),
-            patch("services.providers") as providers,
+            tempfile.TemporaryDirectory() as folder,
+            patch("services.run"), patch("services.require_outside_t3"),
         ):
-            services.main()
-        providers.assert_called_once_with(("systemctl", "--user"), Path.home())
+            root = Path(folder).resolve()
+            (root / "real/.claude-defense").mkdir(parents=True)
+            home = root / "linked"
+            home.symlink_to("real")
+            claude = root / "claude"
+            claude.write_text('#!/bin/sh\necho "$CLAUDE_CONFIG_DIR|${CLAUDE_SECURESTORAGE_CONFIG_DIR-unset}"\n')
+            claude.chmod(0o755)
+            cli = sp.run(
+                [services.HERE.parent / "bin/claude-defense"], cwd=root, capture_output=True, text=True, check=True,
+                env={**os.environ, "HOME": str(home), "PATH": f"{root}:{os.environ['PATH']}"},
+            ).stdout.strip()
+            services.providers(("systemctl", "--user"), home)
+            instance = json.loads((home / ".t3/userdata/settings.json").read_text())["providerInstances"]["claudeDefense"]
+            physical = str(root / "real/.claude-defense")
+            self.assertEqual({entry["value"] for entry in instance["environment"]}, {physical})
+            self.assertEqual(cli, f"{physical}|unset")
 
     def test_hub_trust_covers_an_existing_claude_defense_profile(self):
         with tempfile.TemporaryDirectory() as folder:

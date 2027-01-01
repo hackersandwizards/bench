@@ -5,7 +5,8 @@ set -euo pipefail
 # exports.zsh sets this empty for ~/.claude, which selects the default Keychain item.
 # Unset, macOS derives a separate item from CLAUDE_CONFIG_DIR.
 unset CLAUDE_SECURESTORAGE_CONFIG_DIR
-export CLAUDE_CONFIG_DIR="$HOME/.claude-defense"
+CLAUDE_CONFIG_DIR=$("$(dirname "$0")/_claude_defense_dir.sh")
+export CLAUDE_CONFIG_DIR
 
 # Same condition as claude() in functions.zsh.
 if [[ -z ${CLAUDECODE:-} && ( $# -eq 0 || ${1:-} == -* ) && -f .mcp.json ]]; then

@@ -12,6 +12,7 @@ from pathlib import Path
 from system import (
     BACKUP_SCHEDULE,
     T3_IPV6_REJECT,
+    claude_defense,
     install,
     lan_rule,
     output,
@@ -267,6 +268,44 @@ def activate(user, home, rule, account, changes):
         connect(account)
 
 
+def claude_providers(settings, home, *, defense_only=False):
+    env = {
+        **os.environ,
+        "T3_CLAUDE_DEFENSE_DIR": str(claude_defense(home) or ""),
+        "T3_CLAUDE_DEFENSE_ONLY": "1" if defense_only else "",
+    }
+    return json.loads(sp.run(
+        ["jaq", "-f", str(HERE.parent / "bin/t3-claude-provider.jaq")],
+        input=json.dumps(settings), text=True, capture_output=True, check=True, env=env,
+    ).stdout)
+
+
+def claude_defense_provider(manager, home):
+    """Add the Claude Defense provider and leave every other T3 setting alone."""
+    path = home / ".t3/userdata/settings.json"
+
+    def merge():
+        current = json.loads(path.read_text()) if path.exists() else {}
+        return current, claude_providers(current, home, defense_only=True)
+
+    current, settings = merge()
+    if settings == current:
+        return
+    require_outside_t3()
+    state = sp.run(
+        [*manager, "is-active", "t3code.service"], capture_output=True, text=True, check=False,
+    ).stdout.strip()
+    running = state not in ("inactive", "failed")
+    if running:
+        run(*manager, "stop", "t3code.service")
+    try:
+        # T3 may have saved a setting until it stopped.
+        install(path, json.dumps(merge()[1], indent=2) + "\n")
+    finally:
+        if running:
+            run(*manager, "start", "t3code.service")
+
+
 def providers(manager, home):
     """Apply shared T3 preferences and configure providers."""
     path = home / ".t3/userdata/settings.json"
@@ -285,12 +324,7 @@ def providers(manager, home):
                 "driver": name, "displayName": label, **existing, "enabled": True,
             }
     settings["providerInstances"] = instances
-    defense = home / ".claude-defense"
-    env = {**os.environ, "T3_CLAUDE_DEFENSE_DIR": str(defense.resolve()) if defense.is_dir() else ""}
-    settings = json.loads(sp.run(
-        ["jaq", "-f", str(HERE.parent / "bin/t3-claude-provider.jaq")],
-        input=json.dumps(settings), text=True, capture_output=True, check=True, env=env,
-    ).stdout)
+    settings = claude_providers(settings, home)
 
     shared_bindings = (HERE / "t3-keybindings.json").read_text()
     bindings_changed = (
@@ -339,8 +373,8 @@ def main():
     if sys.argv[1:] == ["--codex-env"]:
         codex_env(Path.home() / ".codex/config.toml")
         return
-    if sys.argv[1:] == ["--providers"]:
-        providers(("systemctl", "--user"), Path.home())
+    if sys.argv[1:] == ["--claude-defense"]:
+        claude_defense_provider(("systemctl", "--user"), Path.home())
         return
     settings = read_settings(sys.stdin)
     account = settings.get("t3_account")

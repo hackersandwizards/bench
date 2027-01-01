@@ -9,7 +9,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from system import install, output, run
+from system import claude_defense, install, output, run
 
 
 def clone(hub, url):
@@ -125,6 +125,7 @@ def trust_json(path, paths, tool):
 
 def trust(home, repos):
     paths = sorted(map(str, repos))
+    defense = claude_defense(home)
     trust_codex(home / ".codex/config.toml", paths)
     trust_json(home / ".pi/agent/trust.json", paths, "pi")
     trust_json(home / ".gemini/antigravity-cli/settings.json", paths, "agy")
@@ -135,8 +136,8 @@ def trust(home, repos):
     ]:
         if path.exists():
             trust_json(path, paths, "claude")
-    if (home / ".claude-defense").is_dir():
-        trust_json(home / ".claude-defense/.claude.json", paths, "claude")
+    if defense:
+        trust_json(defense / ".claude.json", paths, "claude")
     configs = (
         "mise.toml",
         ".mise.toml",
@@ -160,6 +161,9 @@ def trust(home, repos):
 
 def trust_claude_defense(home):
     """Grant ~/.claude-defense the checkouts hub trusts and those ~/.claude already accepted."""
+    defense = claude_defense(home)
+    if defense is None:
+        sys.exit("Run bench-claude-defense to create ~/.claude-defense first.")
     repos = {home / ".claude", Path(__file__).resolve().parents[1], *checkouts(home)}
     accepted = home / ".claude/.claude.json"
     if accepted.exists():
@@ -168,7 +172,7 @@ def trust_claude_defense(home):
             if (entry.get("hasTrustDialogAccepted") is True and repo.is_dir()
                     and any(root in repo.parents for root in (home / "dev", home / "opt"))):
                 repos.add(repo)
-    trust_json(home / ".claude-defense/.claude.json", sorted(map(str, repos)), "claude")
+    trust_json(defense / ".claude.json", sorted(map(str, repos)), "claude")
 
 
 def main():

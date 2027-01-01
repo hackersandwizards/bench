@@ -30,6 +30,7 @@ bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/
                       # _pi_extensions.py and test_pi_extensions.py provision and retire targeted Pi npm overrides
                       # calcopy corrects iCloud events over CalDAV (test_calcopy.py)
                       # claude-defense runs Claude Code on ~/.claude-defense, which bench-claude-defense sets up;
+                      # _claude_defense_dir.sh owns its path and refuses links that would share private state;
                       # t3-claude-provider.jaq adds both Claude profiles to T3's settings
                       # test_migrate_linux.py covers Linux-to-Linux migration
                       # Mac commands: bench-prefs-diff, safari-favorites and transcribe

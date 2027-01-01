@@ -351,6 +351,18 @@ def provision_samba(share, owner, root):
         directory.chmod(0o750)
 
 
+def claude_defense(home):
+    """Return the Claude Defense profile's physical path, or None where the profile is absent."""
+    profile = home / ".claude-defense"
+    if not profile.is_symlink() and not profile.exists():
+        return None
+    script = Path(__file__).resolve().parents[1] / "bin/_claude_defense_dir.sh"
+    result = sp.run([script, home], capture_output=True, text=True, check=False)
+    if result.returncode:
+        sys.exit(result.stderr.strip())
+    return Path(result.stdout.removesuffix("\n"))
+
+
 def install(path, content, mode=None, *, validate=None):
     if path.is_symlink():
         sys.exit(

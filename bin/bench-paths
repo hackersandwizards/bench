@@ -183,15 +183,27 @@ class Move:
     def __init__(self, old, new, apply):
         self.old, self.new, self.apply = old, new, apply
         self.home = Path.home()
-        self.projects = [self.home / ".claude/projects", self.home / ".claude-defense/projects"]
+        self.projects = [self.home / ".claude/projects"]
         self.manual = []
+        defense = run(Path(__file__).resolve().with_name("_claude_defense_dir.sh"), self.home)
+        self.skipped = self.home / ".claude-defense" if defense.returncode else None
+        if self.skipped:
+            self.manual.append(f"Claude Defense stores skipped: {os.fsdecode(defense.stderr).strip()}")
+            warn(self.manual[-1])
+        else:
+            self.projects.append(self.home / ".claude-defense/projects")
         self.live = False
         self.patterns = [(old, new)]
         if old.startswith(f"{self.home}/"):
             for prefix in ("~/", "$HOME/", "${HOME}/"):
                 self.patterns.append((prefix + old[len(str(self.home)) + 1:],
                                       prefix + new[len(str(self.home)) + 1:] if new.startswith(f"{self.home}/") else new))
-        self.patterns.append((f"/.claude/projects/{encode(old)}/", f"/.claude/projects/{encode(new)}/"))
+        for root in self.projects:
+            self.add_project(root, encode(old), encode(new))
+
+    def add_project(self, root, old, new):
+        prefix = f"/{root.relative_to(self.home)}/"
+        self.patterns.append((f"{prefix}{old}/", f"{prefix}{new}/"))
 
     def inside(self, value, root=None):
         root = self.old if root is None else root
@@ -266,7 +278,7 @@ class Move:
                 continue
             new_name = encoder(self.moved(cwd)) if self.new else ""
             if not pi and folder.name != name:
-                self.patterns.append((f"/.claude/projects/{folder.name}/", f"/.claude/projects/{new_name}/"))
+                self.add_project(root, folder.name, new_name)
             target = root / new_name
             if not self.new:
                 say("found", folder.name)
@@ -344,7 +356,7 @@ class Move:
             kind, apps, name, glob = line.split("|")
             path = (zoxide_db(self.home) if kind == "zoxide" else
                     Path(name.replace("$HOME", str(self.home)).replace("$AS", str(application_support))))
-            if not path.exists():
+            if not path.exists() or (self.skipped and path.is_relative_to(self.skipped)):
                 continue
             specs = []
             rows = []

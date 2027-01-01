@@ -13,7 +13,10 @@ def claude_instance($defaults; $config_dir; $storage_dir):
     );
 
 .providerInstances = (.providerInstances // {})
-| .providerInstances.claudeAgent |= claude_instance({}; "~/.claude"; "")
+# The caller sets T3_CLAUDE_DEFENSE_ONLY to leave the main Claude provider alone.
+| if ($ENV.T3_CLAUDE_DEFENSE_ONLY // "") == "" then
+    .providerInstances.claudeAgent |= claude_instance({}; "~/.claude"; "")
+  else . end
 # The caller sets T3_CLAUDE_DEFENSE_DIR only where the ~/.claude-defense profile exists.
 | ($ENV.T3_CLAUDE_DEFENSE_DIR // "") as $defense_dir
 | if $defense_dir == "" then . else
@@ -26,9 +29,10 @@ def claude_instance($defaults; $config_dir; $storage_dir):
     | .providerModelPreferences.claudeDefense = {
         hiddenModels: (
           reduce ((.providerModelPreferences.claudeAgent.hiddenModels // [])[], "claude-sonnet-5-6")
-            as $model ([]; if any(.[]; . == $model) then . else . + [$model] end)
+            as $model ([]; if $model == $favorite.model or any(.[]; . == $model) then . else . + [$model] end)
         ),
         modelOrder: [$favorite.model]
       }
-    | .favorites = ((.favorites // []) | if any(.[]; . == $favorite) then . else . + [$favorite] end)
+    | .favorites = (reduce ((.favorites // [])[], $favorite) as $entry ([];
+        if $entry == $favorite and any(.[]; . == $favorite) then . else . + [$entry] end))
   end

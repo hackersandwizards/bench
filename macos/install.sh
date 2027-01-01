@@ -553,7 +553,8 @@ else
 fi
 
 istep "Configure T3 settings and Claude Code provider"
-configure_t3_settings || warn "Could not configure T3 settings"
+# Status 2 already warned about a running server.
+configure_t3_settings || (( $? == 2 )) || warn "Could not configure T3 settings"
 
 step "Optional next steps"
 echo "  • Run 'bench-doctor' to verify the install"

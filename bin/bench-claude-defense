@@ -27,14 +27,11 @@ for arg; do
   esac
 done
 
-source_dir="$HOME/.claude" profile="$HOME/.claude-defense"
+source_dir="$HOME/.claude"
 shared=(settings.json CLAUDE.md rules skills agents)
 
 step "Claude Defense profile"
-if [[ -L $profile || ( -e $profile && ! -d $profile ) ]]; then
-  fail "$profile must be a real directory; move it away and run this again"
-  exit 1
-fi
+profile=$("$REPO_ROOT/bin/_claude_defense_dir.sh")
 # Check every item first, so a conflict leaves the profile as it was.
 for item in "${shared[@]}"; do
   if [[ -e $profile/$item && ! -L $profile/$item ]]; then
@@ -60,17 +57,18 @@ done
 python3 -B "$REPO_ROOT/linux/hub.py" --claude-defense
 ok "checkout trust granted"
 
-if (( ! profile_only )); then
-  step "T3 Code provider"
-  if [[ $OSTYPE == darwin* ]]; then
-    configure_t3_settings || { fail "Could not configure T3 settings"; exit 1; }
-  else
-    python3 -B "$REPO_ROOT/linux/services.py" --providers
-  fi
-fi
-
 if [[ $OSTYPE == darwin* ]]; then
   echo "If this profile is not signed in yet, run: claude-defense auth login"
 elif [[ ! -f $profile/.credentials.json ]]; then
   echo "Next, sign in: claude-defense auth login"
+fi
+
+if (( ! profile_only )); then
+  step "T3 Code provider"
+  if [[ $OSTYPE == darwin* ]]; then
+    configure_t3_settings --claude-defense || { fail "T3 settings not applied"; exit 1; }
+  else
+    python3 -B "$REPO_ROOT/linux/services.py" --claude-defense
+  fi
+  ok "T3 settings hold the Claude Defense provider"
 fi

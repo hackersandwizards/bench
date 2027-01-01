@@ -2456,6 +2456,11 @@ ln -s ../../opt/repo/home/tool.toml "$H/.config/tool/tool.toml"
 printf 'ref %s/opt/repo\n' "$H" > "$H/opt/repo/self.md"
 printf '{"source_path":"%s/.claude/projects/%s/e1c4.jsonl"}\n{"source_path":"%s/.claude/projects/%s-sub/e2.jsonl"}\n{"source_path":"%s/.claude/projects/%s-old/e3.jsonl"}\n' \
   "$H" "$e" "$H" "$e" "$H" "$e" > "$H/.codex/external_agent_session_imports.json"
+for x in "" -deep -old; do
+  printf '{"source_path":"%s/.claude-defense/projects/%s/d.jsonl"}\n' "$H" "$e$x"
+done >> "$H/.codex/external_agent_session_imports.json"
+mkdir -p "$H/.claude-defense/projects/$e-deep"
+printf '{"cwd":"%s/opt/repo/deep"}\n' "$H" > "$H/.claude-defense/projects/$e-deep/s.jsonl"
 bpx() { env HOME="$H" PATH="$tdir/bin:$PATH" RUNNING="${RUNNING:-}" LSOF_OUT="${LSOF_OUT:-}" CLAUDE_PIDS="${CLAUDE_PIDS:-}" "$bp" "$@" 2>&1; }
 
 out=$(bpx "$H/opt/repo")
@@ -2464,6 +2469,7 @@ assert_ok "list: a .bak suffix is another path" grep -qF "scheduled-tasks [*.md]
 assert_eq "list: sqlite counts prefix and exact rows, not the sibling" "1" "$(grep -c 'state_\*.sqlite.*2 ref' <<< "$out")"
 assert_eq "list: both profiles' Claude projects of the repo and its subfolder, not of repo-old" "found     $e
 found     $e-sub
+found     $e-deep
 found     $e-sub" "$(grep 'found     -[^-]' <<< "$out" | sed 's/^  //')"
 assert_ok "list: a config Stow links into ~/.config is followed" grep -qF "$H/.config [!**/gcloud/**]: 1 file(s), 1 ref(s)" <<< "$out"
 assert_ok "list: atuin's directory column" grep -qF "atuin [history.db history.cwd]: 1 file(s), 2 ref(s)" <<< "$out"
@@ -2509,6 +2515,9 @@ assert_ok "the encoded transcript folder in Codex's import ledger follows" \
 assert_eq "and so does a subfolder's, while repo-old's stays" \
   "/.claude/projects/$(printf '%s' "$H/opt/new" | sed 's/[^A-Za-z0-9]/-/g')-sub/e2.jsonl /.claude/projects/$e-old/e3.jsonl" \
   "$(sed -n '2,3s|.*\(/\.claude/projects/[^"]*\)".*|\1|p' "$H/.codex/external_agent_session_imports.json" | xargs)"
+assert_eq "Claude Defense ledger entries follow under their own profile, while repo-old's stays" \
+  "$(for x in "$(printf '%s' "$H/opt/new" | sed 's/[^A-Za-z0-9]/-/g')"{,-deep} "$e-old"; do echo "$H/.claude-defense/projects/$x/d.jsonl"; done)" \
+  "$(sed -n '4,6s|.*:"\(.*\)"}|\1|p' "$H/.codex/external_agent_session_imports.json")"
 assert_eq "the Claude Defense config follows too" "{\"projects\":{\"$H/opt/new\":{}}}" "$(cat "$H/.claude-defense/.claude.json")"
 assert_eq "the stowed config is edited at its target" "dir = \"$H/opt/new\"" "$(cat "$H/opt/new/home/tool.toml")"
 assert_fail "the moved tree's own files are not listed as other repositories" grep -q "repo .*opt/new/self.md" <<< "$out"
@@ -2543,6 +2552,14 @@ assert_ok "the repo-old project stays" test -d "$H/.claude/projects/$e-old"
 assert_eq "its memory link follows the move" "$H/opt/new/.git" "$(readlink "$H/.claude/projects/$n/memory")"
 assert_eq "a Claude Defense project and its memory link follow the move" "{\"cwd\":\"$H/opt/new/sub\"} $H/opt/new/.git" \
   "$(cat "$H/.claude-defense/projects/$n-sub/s.jsonl") $(readlink "$H/.claude-defense/projects/$n-sub/memory")"
+
+rm -rf "$H/.claude-defense"; mkdir "$H/.claude-defense" "$H/opt/target"
+ln -s "$H/.claude/projects" "$H/.claude-defense/projects"
+printf '{"projects":{"%s/opt/gone":{}}}\n' "$H" > "$H/.claude-defense/.claude.json"
+out=$(bpx --apply "$H/opt/gone" "$H/opt/target")
+assert_eq "a linked Claude Defense store leaves the whole profile alone" "{\"projects\":{\"$H/opt/gone\":{}}}" \
+  "$(cat "$H/.claude-defense/.claude.json")"
+assert_ok "and is a manual step" grep -q -- '- Claude Defense stores skipped: .*/projects is a symlink' <<< "$out"
 
 unset _ZO_DATA_DIR
 if [[ $zo_db == */db.txt ]]; then
@@ -3036,6 +3053,17 @@ assert_eq "a subcommand does not" "$H/.claude-defense|unset|auth login" "$(defen
 assert_eq "nor does a call inside Claude Code" "$H/.claude-defense|unset|-p hi" "$(defense with 1 -p hi)"
 assert_ok "cldd skips permission prompts on the profile" \
   grep -qxF "alias cldd='claude-defense --dangerously-skip-permissions'" "$REPO_ROOT/aliases.zsh"
+mkdir -p "$tdir/real/.claude-defense"; ln -s real "$tdir/linked"
+assert_eq "a linked home gives the physical path" "$(cd "$tdir/real" && pwd -P)/.claude-defense|unset|" \
+  "$(H="$tdir/linked" defense without '')"
+private=(.credentials.json .claude.json sessions projects history.jsonl)
+for item in "${private[@]}"; do
+  ln -s "$tdir/without" "$tdir/real/.claude-defense/$item"
+  H="$tdir/real" assert_fail "refuses a linked $item" defense without ''
+  rm "$tdir/real/.claude-defense/$item"
+done
+rmdir "$tdir/real/.claude-defense"; ln -s "$tdir/without" "$tdir/real/.claude-defense"
+H="$tdir/real" assert_fail "and a linked profile folder" defense without ''
 unset -f defense
 
 if has_py311; then
@@ -3087,6 +3115,15 @@ assert_eq "a real folder in a link's place stops the run" 1 "$?"
 assert_ok "which names it" grep -qF "$p/skills is not a symlink" <<< "$out"
 assert_eq "and keeps its content" mine "$(cat "$p/skills/own")"
 assert_fail "before changing another link" test -e "$p/rules"
+rm -rf "$p/skills"
+for item in "${private[@]}"; do
+  [[ ! -e $p/$item ]] || mv "$p/$item" "$tdir/kept"
+  ln -s "$tdir/without" "$p/$item"
+  assert_fail "setup refuses a linked $item" bcd --profile-only
+  rm "$p/$item"
+  [[ ! -e $tdir/kept ]] || mv "$tdir/kept" "$p/$item"
+done
+assert_fail "before changing a link" test -e "$p/rules"
 rm -rf "$p"; ln -s "$tdir/without" "$p"
 assert_fail "a linked profile folder is refused" bcd --profile-only
 assert_eq "and its target stays empty" "" "$(ls -A "$tdir/without")"
@@ -3096,20 +3133,46 @@ step "Mac T3 settings carry the Claude Defense provider"
 # shellcheck disable=SC2016  # literal $ in shim text
 printf '#!/bin/sh\n[ -f "$HOME/t3-runs" ]\n' > "$tdir/bin/pgrep"; chmod +x "$tdir/bin/pgrep"
 ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/bin/jaq"
-mac_t3() { HOME="$H" T3CODE_HOME="$H/.t3" PATH="$tdir/bin:$PATH" configure_t3_settings 2>&1; }
+mac_t3() { HOME="$H" T3CODE_HOME="$H/.t3" PATH="$tdir/bin:$PATH" configure_t3_settings "$@" 2>&1; }
 t3_settings="$H/.t3/userdata/settings.json"
 mac_t3
 assert_eq "no profile, no provider" null "$(jaq -c .providerInstances.claudeDefense "$t3_settings")"
 mkdir "$p"
 touch "$H/t3-runs"
-assert_ok "a running T3 server is named" grep -qF 'Stop the local T3 server' <<< "$(mac_t3)"
+out=$(mac_t3)
+assert_eq "a running T3 server is not success" 2 "$?"
+assert_ok "and is named" grep -qF 'Stop the local T3 server' <<< "$out"
+mac_install_t3() { bash -c "warn() { echo \"warn \$1\"; }; configure_t3_settings() { return $1; }
+  set -e; $(grep '^configure_t3_settings ||' "$REPO_ROOT/macos/install.sh"); echo continued"; }
+assert_eq "the installer continues without a second warning" continued "$(mac_install_t3 2)"
+assert_eq "and still warns about another failure" "warn Could not configure T3 settings continued" "$(mac_install_t3 1 | xargs)"
 assert_eq "and its settings wait" null "$(jaq -c .providerInstances.claudeDefense "$t3_settings")"
 rm "$H/t3-runs"
 mac_t3
 assert_eq "both variables hold the profile's absolute path" \
   "[[\"CLAUDE_CONFIG_DIR\",\"$p\"],[\"CLAUDE_SECURESTORAGE_CONFIG_DIR\",\"$p\"]]" \
   "$(jaq -c '[.providerInstances.claudeDefense.environment[] | [.name, .value]]' "$t3_settings")"
-unset -f bcd links mac_t3
+ln -s home "$tdir/linked-home"
+H="$tdir/linked-home" mac_t3
+assert_eq "a linked home gives the path the CLI uses" "$p" \
+  "$(jaq -r '[.providerInstances.claudeDefense.environment[].value] | unique | join(" ")' "$t3_settings")"
+custom='{"favorites":[{"provider":"codex","model":"fixture"}],"providerInstances":{"pi":{"enabled":false},"claudeAgent":{"config":{"launchArgs":"--custom"}}},"providerModelPreferences":{"pi":{"hiddenModels":["fixture"]}}}'
+echo "$custom" > "$t3_settings"; echo '[]' > "$H/.t3/userdata/keybindings.json"
+mac_t3 --claude-defense
+assert_eq "--claude-defense adds the provider" "Claude Defense" "$(jaq -r .providerInstances.claudeDefense.displayName "$t3_settings")"
+assert_eq "and keeps every other setting" "$(jaq -cS . <<< "$custom")" \
+  "$(jaq -cS 'del(.providerInstances.claudeDefense, .providerModelPreferences.claudeDefense) | .favorites |= map(select(.provider != "claudeDefense"))' "$t3_settings")"
+assert_eq "and the keybindings" '[]' "$(cat "$H/.t3/userdata/keybindings.json")"
+echo "$custom" > "$t3_settings"
+for item in "${private[@]}"; do
+  ln -s "$tdir/without" "$p/$item"
+  assert_fail "the Mac merge refuses a linked $item" mac_t3
+  rm "$p/$item"
+done
+rmdir "$p"; ln -s "$tdir/without" "$p"
+assert_fail "and a linked profile folder" mac_t3
+assert_eq "leaving the settings as they were" "$custom" "$(cat "$t3_settings")"
+unset -f bcd links mac_t3 mac_install_t3
 fi
 rm -rf "$tdir"
 }
