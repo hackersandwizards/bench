@@ -136,3 +136,51 @@ apply_moom() {
     warn "Moom import failed"
   fi
 }
+
+# Shared by install.sh and bench-claude-defense.
+configure_t3_settings() (
+  local dir="${T3CODE_HOME:-$HOME/.t3}/userdata"
+  local settings="$dir/settings.json" bindings="$dir/keybindings.json"
+  local baseline="$REPO_ROOT/linux/t3-settings.json"
+  local shared_bindings="$REPO_ROOT/linux/t3-keybindings.json"
+  local jaq_filter="$REPO_ROOT/bin/t3-claude-provider.jaq"
+  [[ ! -L $settings && ! -L $bindings ]] || return 1
+  umask 077
+  mkdir -p "$dir" || return 1
+  if pgrep -f 't3 (serve|__service-launcher)' >/dev/null 2>&1; then
+    warn "Stop the local T3 server, then run this again to apply T3 settings"
+    return 0
+  fi
+  local defense=
+  if [[ -d $HOME/.claude-defense ]]; then defense=$(cd "$HOME/.claude-defense" && pwd -P) || return 1; fi
+  T3_CLAUDE_DEFENSE_DIR="$defense" python3 - "$settings" "$bindings" "$baseline" "$shared_bindings" "$jaq_filter" <<'PY'
+import json, pathlib, subprocess, sys
+
+settings_path, bindings_path, baseline_path, shared_bindings_path, jaq_filter = map(pathlib.Path, sys.argv[1:6])
+current = json.loads(settings_path.read_text()) if settings_path.exists() else {}
+baseline = json.loads(baseline_path.read_text())
+merged = {**current, **baseline}
+local_pi = (current.get("providerModelPreferences") or {}).get("pi", {})
+if "modelOrder" in local_pi:
+    merged["providerModelPreferences"]["pi"]["modelOrder"] = local_pi["modelOrder"]
+instances = dict(current.get("providerInstances", {}))
+for name, label in {"pi": "Pi", "antigravity": "Antigravity"}.items():
+    existing = instances.get(name, {})
+    if not existing.get("enabled"):
+        instances[name] = {"driver": name, "displayName": label, **existing, "enabled": True}
+merged["providerInstances"] = instances
+merged = json.loads(subprocess.run(
+    ["jaq", "-f", str(jaq_filter)],
+    input=json.dumps(merged), text=True, capture_output=True, check=True,
+).stdout)
+if merged != current:
+    tmp = settings_path.with_suffix(".json.bench-tmp")
+    tmp.write_text(json.dumps(merged, indent=2) + "\n")
+    tmp.replace(settings_path)
+shared_bindings = shared_bindings_path.read_text()
+if not bindings_path.exists() or json.loads(bindings_path.read_text()) != json.loads(shared_bindings):
+    tmp = bindings_path.with_suffix(".json.bench-tmp")
+    tmp.write_text(shared_bindings)
+    tmp.replace(bindings_path)
+PY
+)

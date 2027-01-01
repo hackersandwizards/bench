@@ -61,7 +61,7 @@ To enable services, set both `t3_account` and `lan`. Apply T3 service changes fr
 
 ### Agent configuration hub
 
-After signing in to Git, set `hub`. The installer clones it into `~/.claude`, installs its locked Bun dependencies and Git hooks, then runs its `scripts/sync-agent-config.sh`. That script can commit and push changes. Run with agents idle. The installer grants project trust to bench, the configured hub, and checkouts under `~/dev` and `~/opt` whose Git `origin` belongs to `github.com/hackersandwizards`. Other checkouts need manual trust; the installer does not revoke existing trust. Run `./install.sh` again after copying repositories.
+After signing in to Git, set `hub`. The installer clones it into `~/.claude`, installs its locked Bun dependencies and Git hooks, then runs its `scripts/sync-agent-config.sh`. That script can commit and push changes. Run with agents idle. The installer grants project trust to bench, the configured hub, and checkouts under `~/dev` and `~/opt` whose Git `origin` belongs to `github.com/hackersandwizards`. Other checkouts need manual trust; the installer does not revoke existing trust. An existing [`~/.claude-defense` profile](commands.md#both-systems) gets the same trust. Run `./install.sh` again after copying repositories.
 
 ## Maintenance schedules
 

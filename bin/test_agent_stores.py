@@ -22,7 +22,7 @@ class AgentStoresTest(unittest.TestCase):
             live.mkdir(parents=True)
             gone = home / "removed"
             tmp = home / "tmp" / f"claude-{os.getuid()}"
-            roots = [home / ".claude/projects", home / ".cache/claude-cli-nodejs", tmp]
+            roots = [home / ".claude/projects", home / ".claude-defense/projects", home / ".cache/claude-cli-nodejs", tmp]
             encode = lambda path: re.sub(r"[^a-zA-Z0-9]", "-", str(path))
             for root in roots:
                 (root / encode(live)).mkdir(parents=True)
@@ -32,7 +32,8 @@ class AgentStoresTest(unittest.TestCase):
                 probe.mkdir()
             old = time.time() - 86401
             os.utime(old_probe, (old, old))
-            configs = [home / ".claude.json", home / ".claude/.claude.json"]
+            configs = [home / ".claude.json", home / ".claude/.claude.json",
+                       home / ".claude-defense/.claude.json"]
             original = {"projects": {str(live): {}, str(gone): {}}, "unrelated": True}
             for config in configs:
                 config.write_text(json.dumps(original))
@@ -63,12 +64,12 @@ class AgentStoresTest(unittest.TestCase):
 
             preview = cleanup("--dry-run")
             self.assertEqual(preview.returncode, 0, preview.stderr)
-            self.assertEqual(preview.stdout.count("would remove 1"), 7)
+            self.assertEqual(preview.stdout.count("would remove 1"), 9)
             self.assertEqual(json.loads(configs[0].read_text()), original)
             self.assertTrue(old_probe.is_dir())
             result = cleanup()
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.count("removed 1"), 7)
+            self.assertEqual(result.stdout.count("removed 1"), 9)
             for config in configs:
                 self.assertEqual(json.loads(config.read_text()), {
                     "projects": {str(live): {}}, "unrelated": True,
@@ -80,7 +81,7 @@ class AgentStoresTest(unittest.TestCase):
                                  sorted(root.iterdir()),
                                  [root / encode(live)] if root != tmp else
                                  sorted([root / encode(live), fresh_probe]))
-            self.assertEqual(cleanup("--dry-run").stdout.count("would remove 0"), 7)
+            self.assertEqual(cleanup("--dry-run").stdout.count("would remove 0"), 9)
 
 
 if __name__ == "__main__":

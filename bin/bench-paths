@@ -20,6 +20,7 @@ from _clean_agent_stores import encode
 STORE_TABLE = """
 atomic||$HOME/.claude.json|
 atomic||$HOME/.claude/.claude.json|
+atomic||$HOME/.claude-defense/.claude.json|
 text|claude|$HOME/.claude-swap-backup/configs|*.json
 text||$HOME/.claude/plugins/known_marketplaces.json|
 text||$HOME/.claude/plugins/installed_plugins.json|
@@ -182,7 +183,7 @@ class Move:
     def __init__(self, old, new, apply):
         self.old, self.new, self.apply = old, new, apply
         self.home = Path.home()
-        self.projects = self.home / ".claude/projects"
+        self.projects = [self.home / ".claude/projects", self.home / ".claude-defense/projects"]
         self.manual = []
         self.live = False
         self.patterns = [(old, new)]
@@ -300,7 +301,7 @@ class Move:
 
     def symlinks(self):
         step(f"Symlinks pointing into {self.old}")
-        roots = [self.projects, self.home / ".claude-swap-backup/sessions"]
+        roots = [*self.projects, self.home / ".claude-swap-backup/sessions"]
         links = list(walk(self.home, 3, tuple(self.home / name for name in ("Library", "dev", "opt"))))
         for root in roots:
             links.extend(link for link in walk(root, 2) if link.parent != root)
@@ -505,8 +506,9 @@ def main():
         parser.error(f"--apply runs after the move: {new} must exist and {old} must not")
     move = Move(old, new, args.apply)
     move.processes()
-    step("Claude Code projects (~/.claude/projects/<encoded path>)")
-    move.transcripts(move.projects, encode)
+    step("Claude Code projects (~/.claude/projects/<encoded path>, ~/.claude-defense/projects/<encoded path>)")
+    for projects in move.projects:
+        move.transcripts(projects, encode)
     step("pi sessions (~/.pi/agent/sessions/--<path with / as ->--)")
     move.transcripts(move.home / ".pi/agent/sessions", pi_encode, pi=True)
     move.symlinks()

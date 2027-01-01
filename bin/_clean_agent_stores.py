@@ -192,8 +192,10 @@ def main():
     stores = [
         ("Claude ~/.claude.json project keys", home / ".claude.json", home, False, claude_config),
         ("Claude ~/.claude/.claude.json project keys", home / ".claude/.claude.json", home, False, claude_config),
+        ("Claude ~/.claude-defense/.claude.json project keys", home / ".claude-defense/.claude.json", home, False, claude_config),
         ("Codex project trust", home / ".codex/config.toml", home, False, codex_config),
         ("Claude project folders", home / ".claude/projects", home, True, directory_stores),
+        ("Claude Defense project folders", home / ".claude-defense/projects", home, True, directory_stores),
         ("Claude CLI cache project folders", home / ".cache/claude-cli-nodejs", home, True, directory_stores),
         ("Claude temp project folders", claude_tmp, tmp.parent, True, directory_stores),
         ("Claude temp fswatch probes", claude_tmp, tmp.parent, True, partial(directory_stores, probes=True)),

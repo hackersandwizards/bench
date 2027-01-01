@@ -135,6 +135,8 @@ def trust(home, repos):
     ]:
         if path.exists():
             trust_json(path, paths, "claude")
+    if (home / ".claude-defense").is_dir():
+        trust_json(home / ".claude-defense/.claude.json", paths, "claude")
     configs = (
         "mise.toml",
         ".mise.toml",
@@ -156,7 +158,23 @@ def trust(home, repos):
             run("mise", "trust", repo)
 
 
+def trust_claude_defense(home):
+    """Grant ~/.claude-defense the checkouts hub trusts and those ~/.claude already accepted."""
+    repos = {home / ".claude", Path(__file__).resolve().parents[1], *checkouts(home)}
+    accepted = home / ".claude/.claude.json"
+    if accepted.exists():
+        for name, entry in json.loads(accepted.read_text()).get("projects", {}).items():
+            repo = Path(name)
+            if (entry.get("hasTrustDialogAccepted") is True and repo.is_dir()
+                    and any(root in repo.parents for root in (home / "dev", home / "opt"))):
+                repos.add(repo)
+    trust_json(home / ".claude-defense/.claude.json", sorted(map(str, repos)), "claude")
+
+
 def main():
+    if sys.argv[1:] == ["--claude-defense"]:
+        trust_claude_defense(Path.home().resolve())
+        return
     url = json.load(sys.stdin).get("hub")
     if not url:
         return

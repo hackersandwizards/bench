@@ -24,8 +24,9 @@ Measured on 08.11.2026 with three sample checkout paths, two under `~/dev/hacker
 |---|---|---|---|
 | `~/.claude.json` (`projects` keys, `githubRepoPaths`) | JSON, absolute | none | atomic: a mode-600 copy renamed over the file |
 | `~/.claude/.claude.json` (the file `exports.zsh` selects by default when it exists and stdout is a TTY) | JSON, absolute | none | atomic: a mode-600 copy renamed over the file |
+| `~/.claude-defense/.claude.json` (the [Claude Defense profile](commands.md#both-systems)) | JSON, absolute | none | atomic: a mode-600 copy renamed over the file |
 | `~/.claude-swap-backup/configs/*.json` (cswap's copy of `.claude.json` per account, restored on switch) | JSON, absolute | every Claude Code session | text |
-| `~/.claude/projects/<encoded>/` (transcripts, `memory` symlink) | folder name, encoded | the sessions inside the folder | rename; a name already taken becomes a manual merge |
+| `~/.claude/projects/<encoded>/` and `~/.claude-defense/projects/<encoded>/` (transcripts, `memory` symlink) | folder name, encoded | the sessions inside the folder | rename; a name already taken becomes a manual merge |
 | `~/.pi/agent/sessions/--<path, / as ->--/` (pi transcripts; the header's `cwd` tells a sibling apart) | folder name, encoded | the sessions inside the folder | rename; a name already taken becomes a manual merge |
 | `~/.claude/plugins/known_marketplaces.json`, `installed_plugins.json` | JSON, absolute | none | text |
 | `~/.claude/scheduled-tasks/*/SKILL.md` | Markdown, absolute | none | text |
@@ -40,14 +41,14 @@ Measured on 08.11.2026 with three sample checkout paths, two under `~/dev/hacker
 | Pi: `~/.pi/agent/trust.json` (absolute checkout paths mapped to booleans) | JSON, absolute | pi | text |
 | Gemini and Antigravity: `~/.gemini/projects.json`, `trustedFolders.json`, `antigravity-cli/settings.json` (`trustedWorkspaces`), `antigravity-cli/cache/projects.json`, `config/projects/*.json` | JSON, absolute | Antigravity | text |
 | `~/Library/LaunchAgents/*.plist` (t3code stores a `PATH` with `~/dev/hackersandwizards/internal/bench/bin` and `node_modules/.bin` folders) | XML plist, absolute | none | text, then reload: `launchctl bootout` and `bootstrap` |
-| Symlinks in `~` to depth 3, in `~/.claude/projects/*/` and `~/.claude-swap-backup/sessions/*/` (Stow links into this repo, project `memory` links) | symlink, relative or absolute | none | re-point, keeping the relative or absolute style |
+| Symlinks in `~` to depth 3, in `~/.claude/projects/*/`, `~/.claude-defense/projects/*/` and `~/.claude-swap-backup/sessions/*/` (Stow links into this repo, project `memory` links) | symlink, relative or absolute | none | re-point, keeping the relative or absolute style |
 | `~/.config/**` except `gcloud/` (mole `purge_paths` and `whitelist`, the Ghostty config) | text, absolute or `$HOME` | none | text, at the symlink's target; the backup lands there too, which this repo's `.gitignore` covers |
 | `~/.zshrc`, `~/.zshenv`, `~/.zprofile` | zsh, `~` | none | text; open shells keep the old value until restarted |
 | `~/Library/Application Support/rtk/trusted_filters.json` | JSON, absolute | none | text |
 | atuin: `~/.local/share/atuin/history.db` (`history.cwd`, read by directory-scoped search) | SQLite, absolute | none | SQL update, backup via SQLite's backup API. `atuin store rebuild history` refills this table from `records.db`, which keeps the old paths |
 | zoxide: `db.txt` in `$_ZO_DATA_DIR`, `$XDG_DATA_HOME/zoxide` or `~/.local/share/zoxide`. Legacy `db.zo` lives in `$_ZO_DATA_DIR` or `~/Library/Application Support/zoxide` | absolute paths, plain text since 0.11, legacy binary | none | `zoxide add -s` and `zoxide remove`. Listing and planning query a copy of the legacy database because zoxide 0.11 migrates it on first access. Apply backs up the source database before rewriting. The CLI stamps the access time on add, so an entry scores as before at the rewrite and an older one decays faster afterwards. The plan names entries it will drop because their folders are gone |
 
-Every gate reads the process names from one `ps` listing, since `pgrep` leaves out its own ancestors: a run from an app's own terminal leaves that app's stores. The two `.claude.json` files need no gate: on 18.12.2026 project keys removed from `~/.claude/.claude.json` by a renamed copy while sessions ran stayed removed after a live session rewrote the file 7 minutes later, so Claude Code re-reads the file before it writes. A rename keeps any reader from seeing half a file.
+Every gate reads the process names from one `ps` listing, since `pgrep` leaves out its own ancestors: a run from an app's own terminal leaves that app's stores. The `.claude.json` files need no gate: on 18.12.2026 project keys removed from `~/.claude/.claude.json` by a renamed copy while sessions ran stayed removed after a live session rewrote the file 7 minutes later, so Claude Code re-reads the file before it writes. A rename keeps any reader from seeing half a file.
 
 ## Stores bench-paths lists for a manual step
 
@@ -66,7 +67,7 @@ Every gate reads the process names from one `ps` listing, since `pgrep` leaves o
 
 These stores record where something happened. A stale entry there breaks nothing, or the tool drops or relearns it on its own.
 
-- Claude Code: transcripts `~/.claude/projects/*/*.jsonl`, `history.jsonl`, `file-history/`, `shell-snapshots/`, `paste-cache/`, `backups/`, `.claude.json.backup` and `.claude.json.tmp.*`, cswap's `sessions/*/shell-snapshots/`; live registries `~/.claude/sessions/<pid>.json`, `jobs/*/state.json`, `daemon/roster.json`, which end with their process. One exception: T3 files a transcript under its first recorded `cwd` and skips it when that folder is gone.
+- Claude Code: transcripts `~/.claude/projects/*/*.jsonl`, `history.jsonl`, `file-history/`, `shell-snapshots/`, `paste-cache/`, `backups/`, `.claude.json.backup` and `.claude.json.tmp.*`, cswap's `sessions/*/shell-snapshots/`; live registries `~/.claude/sessions/<pid>.json`, `jobs/*/state.json`, `daemon/roster.json`, which end with their process. The same files under `~/.claude-defense`. One exception: T3 files a transcript under its first recorded `cwd` and skips it when that folder is gone.
 - Codex: `logs_*.sqlite`, `memories_*.sqlite`, `threads.title`, `threads.preview` and `threads.first_user_message` in `state_*.sqlite`.
 - Shell and CLI history: atuin `history.command` and `records.db`, rtk `history.db` and `tee/*.log`, wrangler logs in `~/Library/Preferences/.wrangler/logs`.
 - macOS: Finder's Go-to-folder history in `com.apple.finder.plist`, the open/save panel's recents, `com.apple.sharedfilelist` recents, Office and Safari sandbox bookmarks, `Knowledge/knowledgeC.db`.

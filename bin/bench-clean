@@ -252,6 +252,7 @@ def claude_records(home):
         raise ValueError("pgrep or ps control failed") from error
     live, pids, versions = set(), set(), set()
     records = sorted((home / ".claude/sessions").glob("*.json"))
+    records += sorted((home / ".claude-defense/sessions").glob("*.json"))
     records += sorted((home / ".claude-swap-backup/sessions").glob("*/sessions/*.json"))
     for record in records:
         try:

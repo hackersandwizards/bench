@@ -52,6 +52,7 @@ alias cldr='cld --resume'
 alias cldc='cld --continue'
 alias cldp='cld -p'
 alias clda='claude agents --dangerously-skip-permissions'
+alias cldd='claude-defense --dangerously-skip-permissions'
 
 alias cdx='codex --yolo'
 alias cdxr='cdx resume'

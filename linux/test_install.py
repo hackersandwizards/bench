@@ -340,6 +340,129 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(settings["local"])
         self.assertEqual(settings["providerInstances"]["claudeAgent"]["driver"], "claudeAgent")
 
+    def test_t3_provider_merge_adds_claude_defense_only_with_its_directory(self):
+        merge = services.HERE.parent / "bin/t3-claude-provider.jaq"
+        favorite = {"provider": "claudeDefense", "model": "claude-opus-5-6"}
+
+        def apply(settings, **extra):
+            env = {k: v for k, v in os.environ.items() if k != "T3_CLAUDE_DEFENSE_DIR"}
+            return json.loads(sp.run(
+                ["jaq", "-f", str(merge)], input=json.dumps(settings), env={**env, **extra},
+                capture_output=True, text=True, check=True,
+            ).stdout)
+
+        local = {
+            "favorites": [{"provider": "codex", "model": "fixture"}],
+            "providerInstances": {"claudeDefense": {
+                "config": {"extra": True, "launchArgs": "--old"},
+                "environment": [
+                    {"name": "LOCAL", "value": "keep"},
+                    {"name": "CLAUDE_SECURESTORAGE_CONFIG_DIR", "value": "", "sensitive": True},
+                ],
+            }},
+            "providerModelPreferences": {"claudeAgent": {
+                "hiddenModels": ["claude-old", "claude-sonnet-5-6", "claude-older"], "modelOrder": [],
+            }},
+        }
+        for extra in ({}, {"T3_CLAUDE_DEFENSE_DIR": ""}):
+            with self.subTest(extra=extra):
+                untouched = apply(local, **extra)
+                self.assertEqual(untouched["favorites"], local["favorites"])
+                self.assertEqual(untouched["providerModelPreferences"], local["providerModelPreferences"])
+                self.assertEqual(
+                    untouched["providerInstances"]["claudeDefense"], local["providerInstances"]["claudeDefense"],
+                )
+                self.assertEqual(list(apply({}, **extra)["providerInstances"]), ["claudeAgent"])
+
+        defense = {"T3_CLAUDE_DEFENSE_DIR": "/fixture/.claude-defense"}
+        merged = apply(local, **defense)
+        self.assertEqual(merged["providerInstances"]["claudeDefense"], {
+            "driver": "claudeAgent",
+            "displayName": "Claude Defense",
+            "usageAccess": "allowed",
+            "config": {"binaryPath": "claude", "extra": True, "launchArgs": "--mcp-config .mcp.json"},
+            "environment": [
+                {"name": "LOCAL", "value": "keep"},
+                {"name": "CLAUDE_SECURESTORAGE_CONFIG_DIR", "value": "/fixture/.claude-defense", "sensitive": False},
+                {"name": "CLAUDE_CONFIG_DIR", "value": "/fixture/.claude-defense", "sensitive": False},
+            ],
+        })
+        self.assertEqual(
+            merged["providerInstances"]["claudeAgent"], untouched["providerInstances"]["claudeAgent"],
+        )
+        self.assertEqual(merged["providerModelPreferences"], {
+            **local["providerModelPreferences"],
+            "claudeDefense": {
+                "hiddenModels": ["claude-old", "claude-sonnet-5-6", "claude-older"],
+                "modelOrder": ["claude-opus-5-6"],
+            },
+        })
+        self.assertEqual(merged["favorites"], [*local["favorites"], favorite])
+        self.assertEqual(apply(merged, **defense), merged)
+        self.assertEqual(
+            apply({}, **defense)["providerModelPreferences"]["claudeDefense"]["hiddenModels"], ["claude-sonnet-5-6"],
+        )
+
+    def test_t3_providers_include_claude_defense_only_with_its_profile(self):
+        manager = ("systemctl", "--user")
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("services.run") as run,
+            patch("services.require_outside_t3"),
+            patch.dict(os.environ, {"T3_CLAUDE_DEFENSE_DIR": "/inherited"}),
+        ):
+            home = Path(folder).resolve()
+            path = home / ".t3/userdata/settings.json"
+            services.providers(manager, home)
+            settings = json.loads(path.read_text())
+            self.assertNotIn("claudeDefense", settings["providerInstances"])
+            self.assertNotIn("claudeDefense", settings["providerModelPreferences"])
+
+            defense = home / ".claude-defense"
+            defense.mkdir()
+            services.providers(manager, home)
+            settings = json.loads(path.read_text())
+            self.assertEqual(settings["providerInstances"]["claudeDefense"]["environment"], [
+                {"name": "CLAUDE_CONFIG_DIR", "value": str(defense), "sensitive": False},
+                {"name": "CLAUDE_SECURESTORAGE_CONFIG_DIR", "value": str(defense), "sensitive": False},
+            ])
+            hidden = settings["providerModelPreferences"]["claudeDefense"]["hiddenModels"]
+            self.assertEqual(hidden, [
+                *settings["providerModelPreferences"]["claudeAgent"]["hiddenModels"], "claude-sonnet-5-6",
+            ])
+            self.assertNotIn("claude-opus-5-6", hidden)
+            self.assertEqual(
+                settings["favorites"].count({"provider": "claudeDefense", "model": "claude-opus-5-6"}), 1,
+            )
+            run.reset_mock()
+            services.providers(manager, home)
+            run.assert_not_called()
+
+    def test_providers_flag_applies_only_the_t3_settings(self):
+        with (
+            patch.object(sys, "argv", ["services.py", "--providers"]),
+            patch("sys.stdin", io.StringIO("{}")),
+            patch("services.providers") as providers,
+        ):
+            services.main()
+        providers.assert_called_once_with(("systemctl", "--user"), Path.home())
+
+    def test_hub_trust_covers_an_existing_claude_defense_profile(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve()
+            repo = home / "dev/fixture"
+            repo.mkdir(parents=True)
+            hub.trust(home, {repo})
+            self.assertFalse((home / ".claude-defense").exists())
+            config = home / ".claude-defense/.claude.json"
+            config.parent.mkdir()
+            hub.trust(home, {repo})
+            self.assertTrue(config.exists(), "hub.trust skipped ~/.claude-defense/.claude.json")
+            self.assertEqual(
+                json.loads(config.read_text()), {"projects": {str(repo): {"hasTrustDialogAccepted": True}}},
+            )
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+
     def test_t3_settings_drift_never_stops_the_calling_service(self):
         read_text = Path.read_text
         with tempfile.TemporaryDirectory() as folder, patch("services.run") as run:

@@ -285,9 +285,11 @@ def providers(manager, home):
                 "driver": name, "displayName": label, **existing, "enabled": True,
             }
     settings["providerInstances"] = instances
+    defense = home / ".claude-defense"
+    env = {**os.environ, "T3_CLAUDE_DEFENSE_DIR": str(defense.resolve()) if defense.is_dir() else ""}
     settings = json.loads(sp.run(
         ["jaq", "-f", str(HERE.parent / "bin/t3-claude-provider.jaq")],
-        input=json.dumps(settings), text=True, capture_output=True, check=True,
+        input=json.dumps(settings), text=True, capture_output=True, check=True, env=env,
     ).stdout)
 
     shared_bindings = (HERE / "t3-keybindings.json").read_text()
@@ -336,6 +338,9 @@ def main():
         return
     if sys.argv[1:] == ["--codex-env"]:
         codex_env(Path.home() / ".codex/config.toml")
+        return
+    if sys.argv[1:] == ["--providers"]:
+        providers(("systemctl", "--user"), Path.home())
         return
     settings = read_settings(sys.stdin)
     account = settings.get("t3_account")

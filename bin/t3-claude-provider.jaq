@@ -1,15 +1,34 @@
-.providerInstances = (.providerInstances // {})
-| .providerInstances.claudeAgent |= (
-  {driver: "claudeAgent", usageAccess: "allowed"} + (. // {})
+def claude_instance($defaults; $config_dir; $storage_dir):
+  {driver: "claudeAgent"} + $defaults + {usageAccess: "allowed"} + (. // {})
   | .config = ({binaryPath: "claude"} + (.config // {}) + {launchArgs: "--mcp-config .mcp.json"})
   | .environment = (
       reduce (
-        {name: "CLAUDE_CONFIG_DIR", value: "~/.claude", sensitive: false},
-        {name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: "", sensitive: false}
+        {name: "CLAUDE_CONFIG_DIR", value: $config_dir, sensitive: false},
+        {name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: $storage_dir, sensitive: false}
       ) as $entry ((.environment // []);
         if any(.[]; .name == $entry.name)
         then map(if .name == $entry.name then . + $entry else . end)
         else . + [$entry]
         end)
-    )
-)
+    );
+
+.providerInstances = (.providerInstances // {})
+| .providerInstances.claudeAgent |= claude_instance({}; "~/.claude"; "")
+# The caller sets T3_CLAUDE_DEFENSE_DIR only where the ~/.claude-defense profile exists.
+| ($ENV.T3_CLAUDE_DEFENSE_DIR // "") as $defense_dir
+| if $defense_dir == "" then . else
+    {provider: "claudeDefense", model: "claude-opus-5-6"} as $favorite
+    # The same path for both: macOS names the Keychain item after the storage directory, and the
+    # claude-defense command derives it from CLAUDE_CONFIG_DIR.
+    | .providerInstances.claudeDefense |= claude_instance(
+        {displayName: "Claude Defense"}; $defense_dir; $defense_dir)
+    | .providerModelPreferences = (.providerModelPreferences // {})
+    | .providerModelPreferences.claudeDefense = {
+        hiddenModels: (
+          reduce ((.providerModelPreferences.claudeAgent.hiddenModels // [])[], "claude-sonnet-5-6")
+            as $model ([]; if any(.[]; . == $model) then . else . + [$model] end)
+        ),
+        modelOrder: [$favorite.model]
+      }
+    | .favorites = ((.favorites // []) | if any(.[]; . == $favorite) then . else . + [$favorite] end)
+  end

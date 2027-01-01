@@ -2429,6 +2429,10 @@ printf '{"cwd":"%s/opt/repo"}\n' "$H" > "$H/.claude/projects/$e/s.jsonl"
 printf '{"cwd":"%s/opt/repo/sub"}\n' "$H" > "$H/.claude/projects/$e-sub/s.jsonl"
 printf '{"cwd":"%s/opt/repo-old"}\n' "$H" > "$H/.claude/projects/$e-old/s.jsonl"
 ln -s "$H/opt/repo/.git" "$H/.claude/projects/$e/memory"
+mkdir -p "$H/.claude-defense/projects/$e-sub"
+printf '{"cwd":"%s/opt/repo/sub"}\n' "$H" > "$H/.claude-defense/projects/$e-sub/s.jsonl"
+ln -s "$H/opt/repo/.git" "$H/.claude-defense/projects/$e-sub/memory"
+printf '{"projects":{"%s/opt/repo":{}}}\n' "$H" > "$H/.claude-defense/.claude.json"
 pe=$(printf '%s' "${H#/}/opt/repo" | tr / -)
 for x in "" -sub -old; do mkdir -p "$H/.pi/agent/sessions/--$pe$x--"; done
 printf '{"type":"session","cwd":"%s/opt/repo"}\n' "$H" > "$H/.pi/agent/sessions/--$pe--/s.jsonl"
@@ -2458,7 +2462,8 @@ out=$(bpx "$H/opt/repo")
 assert_ok "list: absolute spelling, sibling and sub-path counted apart" grep -qF ".claude.json: 1 file(s), 2 ref(s)" <<< "$out"
 assert_ok "list: a .bak suffix is another path" grep -qF "scheduled-tasks [*.md]: 1 file(s), 1 ref(s)" <<< "$out"
 assert_eq "list: sqlite counts prefix and exact rows, not the sibling" "1" "$(grep -c 'state_\*.sqlite.*2 ref' <<< "$out")"
-assert_eq "list: the Claude projects of the repo and its subfolder, not of repo-old" "found     $e
+assert_eq "list: both profiles' Claude projects of the repo and its subfolder, not of repo-old" "found     $e
+found     $e-sub
 found     $e-sub" "$(grep 'found     -[^-]' <<< "$out" | sed 's/^  //')"
 assert_ok "list: a config Stow links into ~/.config is followed" grep -qF "$H/.config [!**/gcloud/**]: 1 file(s), 1 ref(s)" <<< "$out"
 assert_ok "list: atuin's directory column" grep -qF "atuin [history.db history.cwd]: 1 file(s), 2 ref(s)" <<< "$out"
@@ -2504,6 +2509,7 @@ assert_ok "the encoded transcript folder in Codex's import ledger follows" \
 assert_eq "and so does a subfolder's, while repo-old's stays" \
   "/.claude/projects/$(printf '%s' "$H/opt/new" | sed 's/[^A-Za-z0-9]/-/g')-sub/e2.jsonl /.claude/projects/$e-old/e3.jsonl" \
   "$(sed -n '2,3s|.*\(/\.claude/projects/[^"]*\)".*|\1|p' "$H/.codex/external_agent_session_imports.json" | xargs)"
+assert_eq "the Claude Defense config follows too" "{\"projects\":{\"$H/opt/new\":{}}}" "$(cat "$H/.claude-defense/.claude.json")"
 assert_eq "the stowed config is edited at its target" "dir = \"$H/opt/new\"" "$(cat "$H/opt/new/home/tool.toml")"
 assert_fail "the moved tree's own files are not listed as other repositories" grep -q "repo .*opt/new/self.md" <<< "$out"
 assert_ok "while another repository's file is" grep -q "repo .*opt/elsewhere/ref.md" <<< "$out"
@@ -2535,6 +2541,8 @@ assert_eq "text store rewritten, sibling key untouched" \
 assert_ok "with a backup next to it" grep -q "$H/opt/repo\"" "$H/.claude.json.bench-paths-bak"
 assert_ok "the repo-old project stays" test -d "$H/.claude/projects/$e-old"
 assert_eq "its memory link follows the move" "$H/opt/new/.git" "$(readlink "$H/.claude/projects/$n/memory")"
+assert_eq "a Claude Defense project and its memory link follow the move" "{\"cwd\":\"$H/opt/new/sub\"} $H/opt/new/.git" \
+  "$(cat "$H/.claude-defense/projects/$n-sub/s.jsonl") $(readlink "$H/.claude-defense/projects/$n-sub/memory")"
 
 unset _ZO_DATA_DIR
 if [[ $zo_db == */db.txt ]]; then
@@ -2702,6 +2710,10 @@ if [[ $OSTYPE == linux* ]]; then
   out=$(linux_claude_fixture --dry-run)
   assert_ok "Linux Claude dry run previews one stale session without deleting it" bash -c \
     '[[ $1 == *"would remove 1 ("* && -d $2 ]]' _ "$out" "$root/-fixture/$old"
+  mkdir -p "$home/.claude-defense/sessions"
+  mv "$home/.claude/sessions/$claude_pid.json" "$home/.claude-defense/sessions/"
+  assert_ok "a live Claude Defense session has a matching record" grep -qF "would remove 1 (" \
+    <<< "$(linux_claude_fixture --dry-run)"
   linux_claude_fixture ""
   exec 9<&-
   assert_eq "Linux Claude sweep removes stale sessions but keeps recent, open and live ones" \
@@ -3002,6 +3014,106 @@ while IFS= read -r s; do
 done <<< "$just_scripts"
 }
 
+# shellcheck disable=SC2329  # invoked via run_suites
+suite_claude_defense() {
+step "claude-defense runs Claude Code on its own profile"
+tdir=$(mktemp -d); H=$(cd "$tdir" && pwd -P)/home
+mkdir -p "$tdir/bin" "$H" "$tdir/with" "$tdir/without"
+echo '{}' > "$tdir/with/.mcp.json"
+cat > "$tdir/bin/claude" <<'SH'
+#!/bin/sh
+echo "$CLAUDE_CONFIG_DIR|${CLAUDE_SECURESTORAGE_CONFIG_DIR-unset}|$*"
+SH
+chmod +x "$tdir/bin/claude"
+defense() {  # defense <folder> <CLAUDECODE> [args...]
+  (cd "$tdir/$1" && HOME="$H" CLAUDECODE="$2" CLAUDE_CONFIG_DIR=/other CLAUDE_SECURESTORAGE_CONFIG_DIR='' \
+    PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/claude-defense" "${@:3}")
+}
+assert_eq "sets its own config folder and unsets the storage folder" "$H/.claude-defense|unset|" "$(defense without '')"
+assert_eq "no arguments add the project's MCP config" "$H/.claude-defense|unset|--mcp-config .mcp.json" "$(defense with '')"
+assert_eq "so do leading options" "$H/.claude-defense|unset|--mcp-config .mcp.json -p hi" "$(defense with '' -p hi)"
+assert_eq "a subcommand does not" "$H/.claude-defense|unset|auth login" "$(defense with '' auth login)"
+assert_eq "nor does a call inside Claude Code" "$H/.claude-defense|unset|-p hi" "$(defense with 1 -p hi)"
+assert_ok "cldd skips permission prompts on the profile" \
+  grep -qxF "alias cldd='claude-defense --dangerously-skip-permissions'" "$REPO_ROOT/aliases.zsh"
+unset -f defense
+
+if has_py311; then
+step "bench-claude-defense sets up the isolated profile"
+bcd() { HOME="$H" PATH="$tdir/bin:$PATH" "$REPO_ROOT/bin/bench-claude-defense" "$@" 2>&1; }
+p="$H/.claude-defense"
+assert_ok "--help changes nothing" bcd --help
+assert_fail "an unknown option is refused" bcd --unknown
+assert_fail "neither creates the profile" test -e "$p"
+mkdir -p "$H/.claude/"{rules,skills,sessions,projects} "$H/dev/accepted" "$H/dev/declined" "$H/elsewhere"
+echo '{}' > "$H/.claude/settings.json"
+echo fixture | tee "$H/.claude/CLAUDE.md" "$H/.claude/.credentials.json" > "$H/.claude/history.jsonl"
+# shellcheck disable=SC2016  # jaq variables
+jaq -n --arg h "$H" '{oauthAccount: {id: "fixture"}, userID: "fixture", projects: {
+  ($h + "/dev/accepted"): {hasTrustDialogAccepted: true, lastCost: 3},
+  ($h + "/dev/declined"): {hasTrustDialogAccepted: false},
+  ($h + "/dev/gone"): {hasTrustDialogAccepted: true},
+  ($h + "/elsewhere"): {hasTrustDialogAccepted: true}}}' > "$H/.claude/.claude.json"
+mkdir -m 755 "$p"
+ln -s "$tdir/gone" "$p/settings.json"
+ln -s "$tdir/without" "$p/rules"
+out=$(bcd --profile-only)
+assert_eq "succeeds" 0 "$?"
+assert_eq "the profile is private" 700 "$(file_mode "$p")"
+links() { (cd "$p" && for f in .[!.]* *; do [[ ! -L $f ]] || echo "$f=$(readlink "$f")"; done) | sort | xargs; }
+expected="CLAUDE.md=$H/.claude/CLAUDE.md rules=$H/.claude/rules settings.json=$H/.claude/settings.json skills=$H/.claude/skills"
+assert_eq "links only the shared items ~/.claude has, repairing old links" \
+  "$(tr ' ' '\n' <<< "$expected" | sort | xargs)" "$(links)"
+assert_eq "writes nothing else but its own config" ".claude.json" \
+  "$(find "$p" -mindepth 1 -maxdepth 1 ! -type l -exec basename {} \;)"
+assert_eq "an old link's target stays untouched" "" "$(ls -A "$tdir/without")"
+# shellcheck disable=SC2016  # jaq variables
+assert_eq "trusts the hub, bench and accepted checkouts, and copies nothing else" \
+  "$(jaq -cnS --arg h "$H" --arg r "$(cd "$REPO_ROOT" && pwd -P)" \
+    '{projects: ([$h + "/.claude", $h + "/dev/accepted", $r] | map({(.): {hasTrustDialogAccepted: true}}) | add)}')" \
+  "$(jaq -cS . "$p/.claude.json")"
+assert_eq "the config is private" 600 "$(file_mode "$p/.claude.json")"
+assert_ok "names the sign-in command" grep -qF 'claude-defense auth login' <<< "$out"
+assert_fail "--profile-only leaves T3 alone" test -e "$H/.t3"
+mkdir "$H/.claude/agents"
+before=$(cat "$p/.claude.json")
+bcd --profile-only >/dev/null
+assert_eq "a second run links an item that arrived since" "$H/.claude/agents" "$(readlink "$p/agents")"
+assert_eq "and keeps the config as it was" "$before" "$(cat "$p/.claude.json")"
+assert_eq "and writes no link inside a linked folder" "" "$(ls -A "$H/.claude/skills")"
+rm "$p/skills" "$p/rules"; mkdir "$p/skills"; echo mine > "$p/skills/own"
+out=$(bcd --profile-only)
+assert_eq "a real folder in a link's place stops the run" 1 "$?"
+assert_ok "which names it" grep -qF "$p/skills is not a symlink" <<< "$out"
+assert_eq "and keeps its content" mine "$(cat "$p/skills/own")"
+assert_fail "before changing another link" test -e "$p/rules"
+rm -rf "$p"; ln -s "$tdir/without" "$p"
+assert_fail "a linked profile folder is refused" bcd --profile-only
+assert_eq "and its target stays empty" "" "$(ls -A "$tdir/without")"
+rm "$p"
+
+step "Mac T3 settings carry the Claude Defense provider"
+# shellcheck disable=SC2016  # literal $ in shim text
+printf '#!/bin/sh\n[ -f "$HOME/t3-runs" ]\n' > "$tdir/bin/pgrep"; chmod +x "$tdir/bin/pgrep"
+ln -s "$(mise which jaq 2>/dev/null || command -v jaq)" "$tdir/bin/jaq"
+mac_t3() { HOME="$H" T3CODE_HOME="$H/.t3" PATH="$tdir/bin:$PATH" configure_t3_settings 2>&1; }
+t3_settings="$H/.t3/userdata/settings.json"
+mac_t3
+assert_eq "no profile, no provider" null "$(jaq -c .providerInstances.claudeDefense "$t3_settings")"
+mkdir "$p"
+touch "$H/t3-runs"
+assert_ok "a running T3 server is named" grep -qF 'Stop the local T3 server' <<< "$(mac_t3)"
+assert_eq "and its settings wait" null "$(jaq -c .providerInstances.claudeDefense "$t3_settings")"
+rm "$H/t3-runs"
+mac_t3
+assert_eq "both variables hold the profile's absolute path" \
+  "[[\"CLAUDE_CONFIG_DIR\",\"$p\"],[\"CLAUDE_SECURESTORAGE_CONFIG_DIR\",\"$p\"]]" \
+  "$(jaq -c '[.providerInstances.claudeDefense.environment[] | [.name, .value]]' "$t3_settings")"
+unset -f bcd links mac_t3
+fi
+rm -rf "$tdir"
+}
+
 # Longest suites first (LPT) so worker slots finish together on CI and laptops.
 suites=(
   suite_puppeteer_clean
@@ -3020,6 +3132,7 @@ if [[ $OSTYPE == linux* ]]; then suites+=(suite_linux_temp); fi
 suites+=(
   suite_python_misc
   suite_bench_paths
+  suite_claude_defense
 )
 if [[ $OSTYPE == darwin* ]]; then
   suites+=(suite_macos_bench_clean_sweeps suite_macos_claude_temp_sweep suite_touchid)

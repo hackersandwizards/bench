@@ -29,6 +29,8 @@ bin/                  # Shared _lib.sh, bench-doctor, bench-update/export/paths/
                       # _clean_agent_stores.py and test_agent_stores.py cover stale agent project stores
                       # _pi_extensions.py and test_pi_extensions.py provision and retire targeted Pi npm overrides
                       # calcopy corrects iCloud events over CalDAV (test_calcopy.py)
+                      # claude-defense runs Claude Code on ~/.claude-defense, which bench-claude-defense sets up;
+                      # t3-claude-provider.jaq adds both Claude profiles to T3's settings
                       # test_migrate_linux.py covers Linux-to-Linux migration
                       # Mac commands: bench-prefs-diff, safari-favorites and transcribe
 macos/                # Client wizard, Brewfile, macos.sh, lib.sh, doctor.sh, env.sh, exports.zsh, init.zsh, fzf.vim
