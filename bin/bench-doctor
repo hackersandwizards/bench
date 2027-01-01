@@ -5,8 +5,6 @@ set -u
 # shellcheck source=_lib.sh
 . "$(dirname "$0")/_lib.sh"
 
-# A non-interactive shell, such as one over ssh, never sources init.zsh, so
-# its own environment says nothing about the shells Claude Code runs in.
 check_oom_victims() {
   local state groups
   have oomctl || return 0
@@ -20,6 +18,8 @@ check_oom_victims() {
   fi
 }
 
+# A non-interactive shell, such as one over ssh, never sources init.zsh, so
+# its own environment says nothing about the shells Claude Code runs in.
 check_claude_tmpdir() {
   local dir=${CLAUDE_CODE_TMPDIR:-} from=""
   if [[ -z $dir ]] && have zsh; then
