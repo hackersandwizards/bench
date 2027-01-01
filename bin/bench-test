@@ -3160,9 +3160,16 @@ assert_eq "and still warns about another failure" "warn Could not configure T3 s
 assert_eq "and its settings wait" null "$(jaq -c .providerInstances.claudeDefense "$t3_settings")"
 rm "$H/t3-runs"
 mac_t3
-assert_eq "both variables hold the profile's absolute path" \
-  "[[\"CLAUDE_CONFIG_DIR\",\"$p\"],[\"CLAUDE_SECURESTORAGE_CONFIG_DIR\",\"$p\"]]" \
-  "$(jaq -c '[.providerInstances.claudeDefense.environment[] | [.name, .value]]' "$t3_settings")"
+defense_env() { jaq -c '[.providerInstances.claudeDefense.environment[] | [.name, .value]]' "$t3_settings"; }
+assert_eq "only the config folder is set, as an absolute path" "[[\"CLAUDE_CONFIG_DIR\",\"$p\"]]" "$(defense_env)"
+assert_eq "Sonnet 5.6 and both Mythos models are hidden" '["claude-sonnet-5-6","claude-mythos-5-2","claude-mythos-5-1"]' \
+  "$(jaq -c '.providerModelPreferences.claudeDefense.hiddenModels[-3:]' "$t3_settings")"
+stale=$(jaq '.providerInstances.claudeDefense.environment = [
+  {name: "CLAUDE_CONFIG_DIR", value: "~/.claude-defense"},
+  {name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: "~/.claude-defense"}]' "$t3_settings")
+echo "$stale" > "$t3_settings"
+mac_t3
+assert_eq "a stale storage folder is removed" "[[\"CLAUDE_CONFIG_DIR\",\"$p\"]]" "$(defense_env)"
 ln -s home "$tdir/linked-home"
 H="$tdir/linked-home" mac_t3
 assert_eq "a linked home gives the path the CLI uses" "$p" \
@@ -3183,7 +3190,7 @@ done
 rmdir "$p"; ln -s "$tdir/without" "$p"
 assert_fail "and a linked profile folder" mac_t3
 assert_eq "leaving the settings as they were" "$custom" "$(cat "$t3_settings")"
-unset -f bcd links mac_t3 mac_install_t3 mac_standalone_rc
+unset -f bcd links defense_env mac_t3 mac_install_t3 mac_standalone_rc
 fi
 rm -rf "$tdir"
 }

@@ -357,11 +357,12 @@ class InstallTest(unittest.TestCase):
                 "config": {"extra": True, "launchArgs": "--old"},
                 "environment": [
                     {"name": "LOCAL", "value": "keep"},
-                    {"name": "CLAUDE_SECURESTORAGE_CONFIG_DIR", "value": "", "sensitive": True},
+                    {"name": "CLAUDE_SECURESTORAGE_CONFIG_DIR", "value": "~/.claude-defense", "sensitive": False},
                 ],
             }},
             "providerModelPreferences": {"claudeAgent": {
-                "hiddenModels": ["claude-old", "claude-sonnet-5-6", "claude-older"], "modelOrder": [],
+                "hiddenModels": ["claude-old", "claude-sonnet-5-6", "claude-mythos-5-1", "claude-older"],
+                "modelOrder": [],
             }},
         }
         for extra in ({}, {"T3_CLAUDE_DEFENSE_DIR": ""}):
@@ -383,7 +384,6 @@ class InstallTest(unittest.TestCase):
             "config": {"binaryPath": "claude", "extra": True, "launchArgs": "--mcp-config .mcp.json"},
             "environment": [
                 {"name": "LOCAL", "value": "keep"},
-                {"name": "CLAUDE_SECURESTORAGE_CONFIG_DIR", "value": "/fixture/.claude-defense", "sensitive": False},
                 {"name": "CLAUDE_CONFIG_DIR", "value": "/fixture/.claude-defense", "sensitive": False},
             ],
         })
@@ -393,14 +393,17 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(merged["providerModelPreferences"], {
             **local["providerModelPreferences"],
             "claudeDefense": {
-                "hiddenModels": ["claude-old", "claude-sonnet-5-6", "claude-older"],
+                "hiddenModels": [
+                    "claude-old", "claude-sonnet-5-6", "claude-mythos-5-1", "claude-older", "claude-mythos-5-2",
+                ],
                 "modelOrder": ["claude-opus-5-6"],
             },
         })
         self.assertEqual(merged["favorites"], [*local["favorites"], favorite])
         self.assertEqual(apply(merged, **defense), merged)
         self.assertEqual(
-            apply({}, **defense)["providerModelPreferences"]["claudeDefense"]["hiddenModels"], ["claude-sonnet-5-6"],
+            apply({}, **defense)["providerModelPreferences"]["claudeDefense"]["hiddenModels"],
+            ["claude-sonnet-5-6", "claude-mythos-5-2", "claude-mythos-5-1"],
         )
 
     def test_t3_providers_include_claude_defense_only_with_its_profile(self):
@@ -424,11 +427,11 @@ class InstallTest(unittest.TestCase):
             settings = json.loads(path.read_text())
             self.assertEqual(settings["providerInstances"]["claudeDefense"]["environment"], [
                 {"name": "CLAUDE_CONFIG_DIR", "value": str(defense), "sensitive": False},
-                {"name": "CLAUDE_SECURESTORAGE_CONFIG_DIR", "value": str(defense), "sensitive": False},
             ])
             hidden = settings["providerModelPreferences"]["claudeDefense"]["hiddenModels"]
             self.assertEqual(hidden, [
-                *settings["providerModelPreferences"]["claudeAgent"]["hiddenModels"], "claude-sonnet-5-6",
+                *settings["providerModelPreferences"]["claudeAgent"]["hiddenModels"],
+                "claude-sonnet-5-6", "claude-mythos-5-2", "claude-mythos-5-1",
             ])
             self.assertNotIn("claude-opus-5-6", hidden)
             self.assertEqual(
@@ -496,7 +499,8 @@ class InstallTest(unittest.TestCase):
                     instance = settings["providerInstances"].pop("claudeDefense")
                     self.assertEqual(instance["displayName"], "Claude Defense")
                     self.assertEqual(settings["providerModelPreferences"].pop("claudeDefense"), {
-                        "hiddenModels": ["claude-old", "claude-sonnet-5-6"], "modelOrder": ["claude-opus-5-6"],
+                        "hiddenModels": ["claude-old", "claude-sonnet-5-6", "claude-mythos-5-2", "claude-mythos-5-1"],
+                        "modelOrder": ["claude-opus-5-6"],
                     })
                     self.assertEqual(settings.pop("favorites"), [favorite, other, other])
                     self.assertEqual(settings, {key: local[key] for key in settings})
