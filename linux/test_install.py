@@ -558,6 +558,22 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(config.read(path), [str(path)], "Stow the batch slice through linux/home")
         self.assertEqual(dict(config["Slice"]), {"cpuweight": "20", "cpuquota": "2400%"})
 
+    def test_only_the_test_slice_is_ended_when_memory_runs_out(self):
+        units = services.HERE / "home/.config/systemd/user"
+        config = ConfigParser(interpolation=None)
+        path = units / "app-benchtest.slice"
+        self.assertEqual(config.read(path), [str(path)], "Stow the test slice through linux/home")
+        self.assertEqual(dict(config["Slice"]), {
+            "managedoomswap": "kill",
+            "managedoommemorypressure": "kill",
+            "managedoommemorypressurelimit": "40%",
+            "managedoommemorypressuredurationsec": "10s",
+        })
+        # The name of CachyOS's generated drop-in: a file of that name here replaces it for every slice.
+        mask = units / "slice.d/10-oomd-per-slice-defaults.conf"
+        settings = [line for line in mask.read_text().splitlines() if line and not line.startswith("#")]
+        self.assertEqual(settings, [])
+
     def test_bad_sshd_config_rolls_back(self):
         with tempfile.TemporaryDirectory() as folder, patch("system.output") as check:
             path = Path(folder) / "key.conf"
@@ -979,6 +995,24 @@ class SystemPolicyTest(unittest.TestCase):
         self.apply_policy()
         after = path.stat()
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
+    def test_system_services_are_not_ended_when_memory_runs_out(self):
+        self.apply_policy()
+        path = self.root / "etc/systemd/system/system.slice.d/10-oomd-per-slice-defaults.conf"
+        self.assertTrue(path.is_file(), "system policy did not replace the vendor's system.slice drop-in")
+        self.assertEqual(path.read_text(), "[Slice]\nManagedOOMSwap=auto\nManagedOOMMemoryPressure=auto\n")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
+    def test_replaced_oom_policy_is_loaded_once(self):
+        for changed, reloads in (({system.OOM}, 1), (set(), 0)):
+            with (
+                self.subTest(changed=changed),
+                patch("system.output", return_value="Status: active\nDefault: deny (incoming)"),
+                patch("system.run") as run,
+                patch("system.sp.call", return_value=0),
+            ):
+                system.activate({"lan": "192.168.0.0/24"}, changed)
+                self.assertEqual(run.mock_calls.count(call("systemctl", "daemon-reload")), reloads)
 
     def test_rtw89_wifi_policy_writes_exact_config_and_is_idempotent(self):
         for driver in ("sys/module/rtw89_pci", "sys/bus/pci/drivers/rtw89_8922ae"):

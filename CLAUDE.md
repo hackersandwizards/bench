@@ -52,7 +52,7 @@ linux/bin/bench-remote-browser # Isolated Chrome over a loopback-only noVNC view
 linux/bin/bench-system-update  # Arch news gate, pacman -Syu and restart decision for update-bench; check-boot
 .bench-linux.example  # Template for .bench-linux (untracked, per machine); keys in docs/linux.md
 .bench-migrate        # Untracked bench-migrate config: target host and tab-separated folder rows
-linux/home/           # Workstation Stow overlay: Git helpers, mise development tools and systemd batch slice
+linux/home/           # Workstation Stow overlay: Git helpers, mise development tools, systemd batch and test slices
 assets/               # Desktop wallpapers copied from the brand repository; origin and version in assets/SOURCE.txt
 fonts/                # Only fonts with verified redistribution rights (repo is public); free families come as Brewfile font casks
 .githooks/pre-commit  # betterleaks + shellcheck + zsh -n on staged files

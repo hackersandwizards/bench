@@ -1,0 +1,9 @@
+[Unit]
+Description=Bench test runs, the only ones systemd-oomd ends
+
+# oomd's swap rule skips a run holding under 5 % of all swap, so the pressure rule catches a young one.
+[Slice]
+ManagedOOMSwap=kill
+ManagedOOMMemoryPressure=kill
+ManagedOOMMemoryPressureLimit=40%
+ManagedOOMMemoryPressureDurationSec=10s

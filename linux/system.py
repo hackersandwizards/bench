@@ -113,6 +113,8 @@ SSH = "etc/ssh/sshd_config.d/20-publickey-only.conf"
 RTW89 = "etc/modprobe.d/rtw89.conf"
 COREDUMP = "etc/systemd/coredump.conf.d/bench.conf"
 DOCKER = "etc/docker/daemon.json"
+# The name of cachyos-settings' drop-in, which this one replaces.
+OOM = "etc/systemd/system/system.slice.d/10-oomd-per-slice-defaults.conf"
 SAMBA = "etc/samba/smb.conf"
 SMB_IPV6 = ("ufw", "reject", "from", "::/0", "to", "any", "port", "445", "proto", "tcp", "comment", "bench-smb-ipv6")
 SMB_IPV6_SHOWN = "ufw reject 445/tcp comment 'bench-smb-ipv6'"
@@ -141,6 +143,7 @@ def files(settings, user, read, *, sysfs=Path("/sys")):
         f"etc/sudoers.d/99-{user}-nopasswd": f"{user} ALL=(ALL:ALL) NOPASSWD: ALL\n" + boot_sudoers(user),
         f"{etc}/journald.conf.d/90-size.conf": "[Journal]\nSystemMaxUse=1G\n",
         COREDUMP: "[Coredump]\nMaxUse=64M\nExternalSizeMax=64M\n",
+        OOM: "[Slice]\nManagedOOMSwap=auto\nManagedOOMMemoryPressure=auto\n",
         f"{etc}/system.conf.d/90-timeout.conf": timeout,
         f"{etc}/user.conf.d/90-timeout.conf": timeout
         + "DefaultLimitNOFILE=65536:1048576\n",
@@ -445,6 +448,8 @@ def activate(settings, changed):
         run("ufw", "reload")
     if SSH in changed and not sp.call(["systemctl", "is-active", "--quiet", "sshd"]):
         run("systemctl", "reload", "sshd")
+    if OOM in changed:
+        run("systemctl", "daemon-reload")
     units = ["sshd", "ufw", "smartd"]
     if settings.get("media_share"):
         units.append("smb.service")

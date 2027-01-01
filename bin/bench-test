@@ -2064,6 +2064,20 @@ printf '#!/bin/sh\necho\n' > "$tdir/bin/zsh"
 assert_ok "and warns where the interactive zsh lacks it too" grep -qF "unset even in an interactive zsh" <<<"$(tmpdir_check)"
 rm "$tdir/bin/zsh"
 
+step "bench-doctor names every process group systemd-oomd may end"
+oom_check() {
+  { echo '#!/bin/sh'; printf 'echo "\tPath: %s"\n' "$@"; } > "$tdir/bin/oomctl"
+  chmod +x "$tdir/bin/oomctl"
+  bash -c ". '$REPO_ROOT/bin/_lib.sh'; export PATH='$tdir/bin:/usr/bin:/bin'
+    $(sed -n '/^check_oom_victims()/,/^}/p' "$REPO_ROOT/bin/bench-doctor"); check_oom_victims"
+}
+user_slice=/user.slice/user-1000.slice/user@1000.service/app.slice
+assert_ok "the test slice alone is fine" grep -qF 'systemd-oomd ends only test runs' <<<"$(oom_check "$user_slice/app-benchtest.slice")"
+out=$(oom_check "$user_slice/app-benchtest.slice" "$user_slice")
+assert_ok "a second monitored slice is a warning" grep -qF 'may end more than test runs' <<<"$out"
+assert_ok "and is named" grep -qE "^ +$user_slice\$" <<<"$out"
+rm "$tdir/bin/oomctl"
+
 step "T3 maintenance schedule checks and setup handoff"
 t3_home="$tdir/t3 home"
 mkdir -p "$t3_home/userdata"

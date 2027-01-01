@@ -7,6 +7,19 @@ set -u
 
 # A non-interactive shell, such as one over ssh, never sources init.zsh, so
 # its own environment says nothing about the shells Claude Code runs in.
+check_oom_victims() {
+  local state groups
+  have oomctl || return 0
+  state=$(oomctl 2>/dev/null) || { warn 'systemd-oomd gives no state — run: systemctl status systemd-oomd'; return 0; }
+  groups=$(sed -n 's|^[[:space:]]*Path: \(/user\.slice/.*\)|\1|p' <<< "$state" | grep -v '/app-benchtest\.slice$' | sort -u) || true
+  if [[ -z $groups ]]; then
+    ok 'systemd-oomd ends only test runs'
+  else
+    warn 'systemd-oomd may end more than test runs; compare slice.d in linux/home with /run/user/*/systemd/generator:'
+    printf '%s\n' "$groups" | indent
+  fi
+}
+
 check_claude_tmpdir() {
   local dir=${CLAUDE_CODE_TMPDIR:-} from=""
   if [[ -z $dir ]] && have zsh; then
@@ -138,6 +151,10 @@ if [[ $OSTYPE == linux* ]]; then
   check_bench_schedules
   check_t3_schedule_health
   check_backup_status
+
+  echo
+  echo "=== Memory shortage ==="
+  check_oom_victims
 fi
 
 echo

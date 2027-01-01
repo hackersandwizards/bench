@@ -64,7 +64,7 @@ What each command touches on macOS and Linux: [docs/commands.md](docs/commands.m
 ## Documentation
 
 - [docs/setup.md](docs/setup.md): macOS client setup, the checklist after the wizard and the desktop snapshots.
-- [docs/linux.md](docs/linux.md): Arch and CachyOS hosts: `.bench-linux`, services, Qonto, the remote browser, T3 latency, the batch slice, local inference and maintenance schedules.
+- [docs/linux.md](docs/linux.md): Arch and CachyOS hosts: `.bench-linux`, services, Qonto, the remote browser, T3 latency, the batch and test slices, local inference and maintenance schedules.
 - [docs/migrate.md](docs/migrate.md): move or clone checkouts, selected settings and sign-ins, and cookies from macOS or Linux to an Arch or CachyOS workstation on the LAN.
 - [docs/commands.md](docs/commands.md): every `bench-*` command and helper, per system.
 - [docs/path-stores.md](docs/path-stores.md): every store that keeps a `~/dev` or `~/opt` path, the list behind `bench-paths`.

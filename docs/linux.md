@@ -39,7 +39,7 @@ Copy `.bench-linux.example` to `.bench-linux` (ignored by Git) and set only what
 
 ### System policy
 
-Test SSH key login on port 22 first. `system: true` keeps sudo passwordless for your user. It disables root SSH login, requires public keys, and limits TCP port 22 to the configured RFC1918 `lan` and Tailscale peers on `tailscale0`. Apply from the console or a tested LAN or Tailscale IPv4 SSH session. Before tightening UFW, the installer refuses SSH clients outside the configured LAN and Tailscale's IPv4 range. It adds the scoped rules before removing the old unrestricted SSH rule. It also drops IGMP queries from `router`, sets zsh as your shell and configures logging, limits, disk checks and monitoring. Docker's default log driver is set to the rotating `local` driver without replacing other daemon settings. It takes effect after a Docker daemon restart and applies to newly created containers.
+Test SSH key login on port 22 first. `system: true` keeps sudo passwordless for your user. It disables root SSH login, requires public keys, and limits TCP port 22 to the configured RFC1918 `lan` and Tailscale peers on `tailscale0`. Apply from the console or a tested LAN or Tailscale IPv4 SSH session. Before tightening UFW, the installer refuses SSH clients outside the configured LAN and Tailscale's IPv4 range. It adds the scoped rules before removing the old unrestricted SSH rule. It also drops IGMP queries from `router`, sets zsh as your shell and configures logging, limits, disk checks and monitoring, and takes system services off systemd-oomd's list. Docker's default log driver is set to the rotating `local` driver without replacing other daemon settings. It takes effect after a Docker daemon restart and applies to newly created containers.
 
 ### Media share
 
@@ -111,6 +111,18 @@ systemd-run --user --scope --slice=app-benchbatch.slice -- bun run check
 ```
 
 The slice drops CPU weight under contention and caps all wrapped jobs together at 24 logical CPUs' worth of time. It does not change runner settings, cap worker counts or affect unwrapped jobs. Use it for the top-level batch command so its children inherit the limit. To add it on an existing setup without restarting T3, run `stow --dir=linux --target="$HOME" --no-folding --restow home && systemctl --user daemon-reload` from the bench checkout. Once a wrapped job is running, `systemctl --user show app-benchbatch.slice -p CPUWeight -p CPUQuotaPerSecUSec` should show weight 20 and a 24-second CPU budget per second.
+
+## Memory shortage: `app-benchtest.slice`
+
+Start a test run that may be ended when memory runs out in its own scope in this slice:
+
+```sh
+systemd-run --user --scope --slice=app-benchtest.slice -- choom -n 1000 -- bun run test
+```
+
+systemd-oomd ends only scopes in this slice: one at a time, once memory and swap are both over 90 % full, or once the slice's tasks stood still for memory 40 % of the time over 10 seconds. The swap rule passes over a run that holds less than 5 % of all swap. Agent sessions, T3, the desktop and, with `system`, system services are not candidates. `choom` covers the case oomd misses: the kernel's own killer then takes a test process first. With no test run in the slice, only the kernel's killer is left, which ends the largest process among those with the highest `oom_score_adj`.
+
+CachyOS turns this on for every slice, so bench replaces its `10-oomd-per-slice-defaults.conf` with a file of the same name: for the user through Stow, for `system.slice` through the system policy. On an existing setup, without restarting anything, run `stow --dir=linux --target="$HOME" --no-folding home && systemctl --user daemon-reload` from the bench checkout for the user part; `./install.sh` adds the system part. `oomctl` lists the monitored groups, and `bench-doctor` warns about any besides this slice.
 
 ## GitLab runner
 

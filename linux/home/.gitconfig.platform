@@ -9,3 +9,5 @@
 [credential "https://gitlab.com"]
 	helper =
 	helper = !glab auth git-credential
+[grep]
+	threads = 1
