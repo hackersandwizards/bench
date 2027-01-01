@@ -2881,6 +2881,25 @@ assert_eq "a localised error is a failed update" "1 no-restart:pacman reported a
 sys_reset; echo 1 > "$tdir/syu.rc"
 assert_eq "a pacman exit 1 is a failed update" "1 no-restart:pacman exited 1" "$(sysu_run)"
 
+sys_reset
+mirror_error="error: failed retrieving file 'systemd-263-2-x86_64.pkg.tar.zst' from fastly.mirror.pkgbuild.com : Recv failure: Connection reset by peer"
+printf '%s\n' ':: Retrieving packages...' "$mirror_error" > "$tdir/syu.out"
+assert_eq "a download error without a completed transaction still blocks" "1 no-restart:pacman reported an error" "$(sysu_run)"
+printf '%s\n' 'checking package integrity...' ':: Processing package changes...' 'upgrading systemd...' \
+  ':: Running post-transaction hooks...' >> "$tdir/syu.out"
+assert_eq "a recovered mirror download does not block the restart decision" "0 restart:kernel 6.2-c" "$(sysu_run)"
+assert_eq "a recovered mirror download stays visible" "$mirror_error" "$(grep -F "$mirror_error" "$tdir/out")"
+assert_eq "a recovered mirror download is labeled" "warning: pacman recovered from package mirror download failures" \
+  "$(grep '^warning: pacman recovered' "$tdir/out")"
+echo 1 > "$tdir/syu.rc"
+assert_eq "a mirror error cannot excuse a nonzero pacman exit" "1 no-restart:pacman exited 1" "$(sysu_run)"
+echo 0 > "$tdir/syu.rc"
+printf '%s\n' 'error: command failed to execute correctly' >> "$tdir/syu.out"
+assert_eq "mirror recovery cannot excuse a failed hook" "1 no-restart:pacman reported an error" "$(sysu_run)"
+printf '%s\n' ':: Retrieving packages...' 'checking package integrity...' ':: Processing package changes...' \
+  ':: Running post-transaction hooks...' "$mirror_error" > "$tdir/syu.out"
+assert_eq "a mirror error outside the download phase still blocks" "1 no-restart:pacman reported an error" "$(sysu_run)"
+
 sys_reset; stamp $((now - 1750)) "$sr/boot/mid/linux-cachyos/initramfs-linux-cachyos"
 assert_eq "a boot image older than the kernel: unknown" "0 unknown:stale boot image $sr/boot/mid/linux-cachyos/initramfs-linux-cachyos" "$(sysu_run)"
 sys_reset; rm "$sr/boot/mid/linux-cachyos/initramfs-linux-cachyos"
