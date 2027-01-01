@@ -66,7 +66,7 @@ fi
 if (( ! profile_only )); then
   step "T3 Code provider"
   if [[ $OSTYPE == darwin* ]]; then
-    configure_t3_settings --claude-defense || { fail "T3 settings not applied"; exit 1; }
+    configure_t3_settings --claude-defense || { rc=$?; fail "T3 settings not applied"; exit "$rc"; }
   else
     python3 -B "$REPO_ROOT/linux/services.py" --claude-defense
   fi

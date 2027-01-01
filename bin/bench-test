@@ -2554,12 +2554,19 @@ assert_eq "a Claude Defense project and its memory link follow the move" "{\"cwd
   "$(cat "$H/.claude-defense/projects/$n-sub/s.jsonl") $(readlink "$H/.claude-defense/projects/$n-sub/memory")"
 
 rm -rf "$H/.claude-defense"; mkdir "$H/.claude-defense" "$H/opt/target"
-ln -s "$H/.claude/projects" "$H/.claude-defense/projects"
+ln -s "$H/opt/gone/linked-projects" "$H/.claude-defense/projects"
 printf '{"projects":{"%s/opt/gone":{}}}\n' "$H" > "$H/.claude-defense/.claude.json"
 out=$(bpx --apply "$H/opt/gone" "$H/opt/target")
 assert_eq "a linked Claude Defense store leaves the whole profile alone" "{\"projects\":{\"$H/opt/gone\":{}}}" \
   "$(cat "$H/.claude-defense/.claude.json")"
+assert_eq "and does not rewrite symlinks inside the skipped profile" "$H/opt/gone/linked-projects" \
+  "$(readlink "$H/.claude-defense/projects")"
 assert_ok "and is a manual step" grep -q -- '- Claude Defense stores skipped: .*/projects is a symlink' <<< "$out"
+rm -rf "$H/.claude-defense"
+ln -s "$H/opt/gone/defense-root" "$H/.claude-defense"
+out=$(bpx --apply "$H/opt/gone" "$H/opt/target")
+assert_eq "nor does it rewrite a rejected profile root symlink" "$H/opt/gone/defense-root" \
+  "$(readlink "$H/.claude-defense")"
 
 unset _ZO_DATA_DIR
 if [[ $zo_db == */db.txt ]]; then
@@ -3142,6 +3149,10 @@ touch "$H/t3-runs"
 out=$(mac_t3)
 assert_eq "a running T3 server is not success" 2 "$?"
 assert_ok "and is named" grep -qF 'Stop the local T3 server' <<< "$out"
+mac_standalone_rc() { bash -c "fail() { echo \"fail \$1\"; }; configure_t3_settings() { return $1; }
+  set -e; $(grep 'configure_t3_settings --claude-defense' "$REPO_ROOT/bin/bench-claude-defense")" >/dev/null 2>&1; echo "$?"; }
+assert_eq "standalone setup preserves status 2 when a Mac T3 server runs" 2 "$(mac_standalone_rc 2)"
+assert_eq "and preserves status 1 on other failures" 1 "$(mac_standalone_rc 1)"
 mac_install_t3() { bash -c "warn() { echo \"warn \$1\"; }; configure_t3_settings() { return $1; }
   set -e; $(grep '^configure_t3_settings ||' "$REPO_ROOT/macos/install.sh"); echo continued"; }
 assert_eq "the installer continues without a second warning" continued "$(mac_install_t3 2)"
@@ -3172,7 +3183,7 @@ done
 rmdir "$p"; ln -s "$tdir/without" "$p"
 assert_fail "and a linked profile folder" mac_t3
 assert_eq "leaving the settings as they were" "$custom" "$(cat "$t3_settings")"
-unset -f bcd links mac_t3 mac_install_t3
+unset -f bcd links mac_t3 mac_install_t3 mac_standalone_rc
 fi
 rm -rf "$tdir"
 }

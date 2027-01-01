@@ -314,11 +314,14 @@ class Move:
     def symlinks(self):
         step(f"Symlinks pointing into {self.old}")
         roots = [*self.projects, self.home / ".claude-swap-backup/sessions"]
-        links = list(walk(self.home, 3, tuple(self.home / name for name in ("Library", "dev", "opt"))))
+        pruned = tuple(self.home / name for name in ("Library", "dev", "opt"))
+        if self.skipped:
+            pruned += (self.skipped,)
+        links = list(walk(self.home, 3, pruned))
         for root in roots:
             links.extend(link for link in walk(root, 2) if link.parent != root)
         for link in links:
-            if not link.is_symlink():
+            if not link.is_symlink() or (self.skipped and link.is_relative_to(self.skipped)):
                 continue
             target = os.readlink(link)
             absolute = os.path.normpath(os.path.join(link.parent, target))

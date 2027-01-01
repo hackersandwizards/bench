@@ -454,7 +454,13 @@ class InstallTest(unittest.TestCase):
         }
         stop = call("systemctl", "--user", "stop", "t3code.service")
         start = call("systemctl", "--user", "start", "t3code.service")
-        for state, expected in (("active", [stop, start]), ("inactive", []), ("failed", []), ("activating", [stop, start])):
+        for state, expected in (
+            ("active", [stop, start]),
+            ("reloading", [stop, start]),
+            ("inactive", []),
+            ("failed", []),
+            ("activating", [stop, start]),
+        ):
             with (
                 self.subTest(state=state), tempfile.TemporaryDirectory() as folder,
                 patch.object(sys, "argv", ["services.py", "--claude-defense"]),
@@ -498,6 +504,34 @@ class InstallTest(unittest.TestCase):
                     run.reset_mock()
                     services.main()
                     run.assert_not_called()
+
+        for label, script in (
+            ("deactivating", "#!/bin/sh\necho deactivating\nexit 3\n"),
+            ("failed query", "#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n"),
+        ):
+            with (
+                self.subTest(ambiguous=label), tempfile.TemporaryDirectory() as folder,
+                patch.object(sys, "argv", ["services.py", "--claude-defense"]),
+                patch("sys.stdin", io.StringIO("{}")), patch("services.require_outside_t3"),
+                patch("services.run") as run,
+            ):
+                home = Path(folder).resolve()
+                (home / ".claude-defense").mkdir()
+                (home / "bin").mkdir()
+                systemctl = home / "bin/systemctl"
+                systemctl.write_text(script)
+                systemctl.chmod(0o755)
+                path = home / ".t3/userdata/settings.json"
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps(local))
+                with (
+                    patch.dict(os.environ, {"PATH": f"{home / 'bin'}:{os.environ['PATH']}"}),
+                    patch("services.Path.home", return_value=home),
+                    self.assertRaisesRegex(SystemExit, "Cannot change T3 settings"),
+                ):
+                    services.main()
+                run.assert_not_called()
+                self.assertEqual(json.loads(path.read_text()), local)
 
     def test_claude_defense_symlinks_stop_trust_and_provider_setup(self):
         manager = ("systemctl", "--user")

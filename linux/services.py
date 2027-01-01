@@ -292,10 +292,20 @@ def claude_defense_provider(manager, home):
     if settings == current:
         return
     require_outside_t3()
-    state = sp.run(
+    query = sp.run(
         [*manager, "is-active", "t3code.service"], capture_output=True, text=True, check=False,
-    ).stdout.strip()
-    running = state not in ("inactive", "failed")
+    )
+    state = query.stdout.strip()
+    if state in ("active", "activating", "reloading"):
+        running = True
+    elif state in ("inactive", "failed"):
+        running = False
+    else:
+        detail = state or query.stderr.strip() or f"exit {query.returncode}"
+        sys.exit(
+            f"Cannot change T3 settings while t3code.service is {detail}; "
+            "wait or check systemctl --user status t3code.service."
+        )
     if running:
         run(*manager, "stop", "t3code.service")
     try:
